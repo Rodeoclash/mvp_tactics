@@ -6,6 +6,8 @@ defmodule TacticsWeb.DemoControllerTest do
   import Tactics.SimHelpers, only: [draft: 1]
 
   alias Tactics.Matches
+  alias Tactics.Matches.Match
+  alias Tactics.Repo
 
   # Names that appear nowhere else.
   @players [{"zebedee", :a}, {"quillon", :a}, {"wilhelmina", :b}]
@@ -57,6 +59,14 @@ defmodule TacticsWeb.DemoControllerTest do
     assert %{"format" => 2, "build" => "dev", "turns" => [_, _]} = Jason.decode!(json)
     assert :ok = json |> Matches.read_demo!() |> Matches.verify()
     refute json =~ ~r/zebedee|quillon|wilhelmina/i
+  end
+
+  test "says of a demo of an older format that it cannot be played again", %{conn: conn} do
+    id = play()
+    Repo.update_all(Match, set: [format: 1])
+    page = conn |> get(~p"/demos") |> html_response(200) |> LazyHTML.from_document()
+    assert page |> LazyHTML.query("#demo-#{id}") |> LazyHTML.text() =~ "1 (cannot be played again)"
+    assert conn |> get(~p"/demos/#{id}") |> response(200)
   end
 
   test "knows nothing of a demo that does not exist", %{conn: conn} do

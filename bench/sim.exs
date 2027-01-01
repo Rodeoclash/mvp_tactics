@@ -10,27 +10,25 @@ alias Tactics.Sim
 # Nobody dies, so that every turn has 16 characters who act.
 constants = :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants) |> Keyword.put(:health, 1_000_000)
 
+guns = Enum.map(Sim.guns(constants), & &1.id)
 kinds = [:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol]
 
 roster =
-  for(id <- 1..4, do: %{id: id, side: :a, kind: :player}) ++
-    for(id <- 5..8, do: %{id: id, side: :b, kind: :player}) ++
-    for({kind, id} <- Enum.with_index(kinds, 9), do: %{id: id, side: :hostile, kind: kind})
+  for(id <- 1..8, do: %{id: id, side: if(id <= 4, do: :a, else: :b), kind: :player, gun: Enum.at(guns, rem(id, 3))}) ++
+    for {kind, id} <- Enum.with_index(kinds, 9) do
+      %{id: id, side: :hostile, kind: kind, gun: Sim.default_gun(constants, kind)}
+    end
 
-widths = ["narrow", "medium", "wide"]
-
-# A walk into the middle of the map and then a cone, drawn again until the rules allow it
-# and it fills more than half of the turn.
+# A move of at least three tiles towards the middle of the map and then an aim, drawn again
+# until the rules allow it.
 draft = fn draft, state, id ->
-  orders = [
-    ["go", [Enum.random(8..27), Enum.random(1..22)]],
-    ["overwatch", [Enum.random(0..35), Enum.random(0..23)], Enum.random(widths)]
-  ]
-
-  candidate = %{"hold" => false, "orders" => orders}
+  candidate = %{
+    "move" => [Enum.random(8..27), Enum.random(1..22)],
+    "aim" => [Enum.random(0..35), Enum.random(0..23)]
+  }
 
   case Sim.plan(state, id, candidate) do
-    {:ok, %{plan: plan, preview: %{orders: [%{steps: steps}, _]}}} when steps >= 3 -> {candidate, plan}
+    {:ok, %{plan: plan, preview: %{move: %{steps: steps}}}} when steps >= 3 -> {candidate, plan}
     _ -> draft.(draft, state, id)
   end
 end
@@ -63,7 +61,7 @@ IO.puts("#{length(scenes)} turns, #{div(shots, length(scenes))} shots in each on
 Benchee.run(
   %{
     "resolve/2, one turn" => fn %{state: state, plans: plans} -> Sim.resolve(state, plans) end,
-    "plan/3, a walk and a cone" => fn %{state: state, id: id, draft: draft} -> Sim.plan(state, id, draft) end,
+    "plan/3, a move and an aim" => fn %{state: state, id: id, draft: draft} -> Sim.plan(state, id, draft) end,
     "hostile_plan/3, one hostile" => fn %{state: state, hostile: id, memory: memory} ->
       Sim.hostile_plan(state, id, memory)
     end,

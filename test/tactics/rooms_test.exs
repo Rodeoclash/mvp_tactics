@@ -3,7 +3,7 @@ defmodule Tactics.RoomsTest do
   use Tactics.DataCase, async: false
 
   import Tactics.RoomHelpers
-  import Tactics.SimHelpers, only: [constants: 0, draft: 1, draft: 2]
+  import Tactics.SimHelpers, only: [constants: 0, draft: 1]
 
   alias Tactics.Matches
   alias Tactics.Matches.Match

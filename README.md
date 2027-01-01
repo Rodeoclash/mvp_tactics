@@ -19,11 +19,11 @@ just start       # run the server on http://localhost:4010
 ## Play
 
 1. Open <http://localhost:4010>, press **Create room**, and enter a name.
-2. Join a squad, and add hostiles to play against. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
+2. Join a squad, pick a gun, and add hostiles to play against. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
 3. Press **Ready**. The match starts when everybody is ready.
-4. Each turn, plan 8 steps on the board and press **Ready**, or wait for the clock. Then all plans play out at once.
+4. Each turn, plan one move and one aim on the board and press **Ready**, or wait for the clock. Then all plans play out at once, in 8 steps.
 
-A match ends when one side is left, or as a draw after 40 turns. Reloading the page gives your place back. The constants are in `config/config.exs`; restart the server after a change.
+A match ends when one side is left, or as a draw after 40 turns. Reloading the page gives your place back. The constants, the guns among them, are in `config/config.exs`; restart the server after a change.
 
 ## Controls
 
@@ -58,7 +58,7 @@ Zoomed in, the small map shows the whole board. Click on it to look somewhere el
 
 Every match is recorded when it ends. <http://localhost:4010/demos>, or `/demos` on the live site, lists the last 100, newest first, and each can be downloaded as a JSON file. There is no password, and no names of players are in the files.
 
-A demo holds the constants, the map, the seed, who was on which side, every plan of every turn, and a hash of the state after each turn. It names the version of its `format` and the `build`, the git commit that recorded it, which is `dev` outside the production image. It plays again exactly only on that build, or on one with the same rules. There is no viewer. To check that one plays again the same, put the file in the repository and run:
+A demo holds the constants, the map, the seed, who was on which side with which gun, every plan of every turn, and a hash of the state after each turn. It names the version of its `format` and the `build`, the git commit that recorded it, which is `dev` outside the production image. It plays again exactly only on that build, or on one with the same rules. A demo of format 1 is from before guns: it is still listed and can be downloaded, but it cannot be played again. There is no viewer. To check that one plays again the same, put the file in the repository and run:
 
 ```sh
 docker compose run --rm app mix run --no-start -e 'File.read!("demo.json") |> Tactics.Matches.read_demo!() |> Tactics.Matches.verify() |> IO.inspect()'

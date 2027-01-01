@@ -49,8 +49,9 @@ defmodule Tactics.MatchesTest do
 
     demo = Jason.decode!(json)
     assert demo |> Map.keys() |> Enum.sort() == ~w(build constants format map outcome roster seed turns)
-    assert %{"format" => 1, "build" => build, "turns" => turns} = demo
+    assert %{"format" => 2, "build" => build, "turns" => turns} = demo
     assert build == record.build
+    assert Enum.map(demo["roster"], & &1["gun"]) == Enum.map(record.roster, & &1.gun)
 
     # It is the file that is played, so one that was changed does not pass.
     changed = put_in(demo["turns"], List.replace_at(turns, 3, %{Enum.at(turns, 3) | "plans" => %{}}))
@@ -60,19 +61,36 @@ defmodule Tactics.MatchesTest do
   test "a demo of another format is not read" do
     {:ok, id} = Matches.record(played(1))
     {:ok, %{json: json}} = Matches.fetch_demo(id)
-    other = json |> Jason.decode!() |> Map.put("format", 2) |> Jason.encode!()
+    other = json |> Jason.decode!() |> Map.put("format", 3) |> Jason.encode!()
     assert_raise ArgumentError, fn -> Matches.read_demo!(other) end
   end
 
-  # As the commit before the columns does while the new one migrates.
-  test "a row without a format and a build gets them" do
-    row = Map.take(Match.from_record(played(1)), [:map, :seed, :outcome, :constants, :roster, :turns])
-    now = DateTime.utc_now(:second)
-    {1, [%{id: id}]} = Repo.insert_all(Match, [Map.put(row, :inserted_at, now)], returning: [:id])
+  # The plan and the constants of a match from before guns, as its row has them.
+  @old_plan %{"hold" => false, "steps" => List.duplicate(["wait"], 8)}
 
-    assert [%{id: ^id, format: 1, build: "unknown"}] = Matches.list(1)
+  # A row without a format and a build is from before those columns.
+  test "a match of an older format is listed and can be downloaded, but not played again" do
+    row = %{
+      map: "yard01",
+      seed: 42,
+      outcome: :hostile,
+      constants: %{steps_per_turn: 8, points_per_turn: 8},
+      roster: [%{id: 1, side: :a, kind: :player}, %{id: 2, side: :hostile, kind: :sentry}],
+      turns: [%{plans: %{1 => @old_plan, 2 => @old_plan}, hash: "abc"}],
+      inserted_at: DateTime.utc_now(:second)
+    }
+
+    {1, [%{id: id}]} = Repo.insert_all(Match, [row], returning: [:id])
+
+    assert [%{id: ^id, format: 1, build: "unknown", turns: 1, squads: %{a: 1}, hostiles: 1, replays: false}] =
+             Matches.list(1)
+
     assert {:ok, %{json: json}} = Matches.fetch_demo(id)
-    assert :ok = json |> Matches.read_demo!() |> Matches.verify()
+    assert %{"format" => 1, "turns" => [%{"plans" => %{"1" => @old_plan}}]} = Jason.decode!(json)
+    assert_raise ArgumentError, fn -> Matches.read_demo!(json) end
+
+    assert {:ok, record} = Matches.fetch(id)
+    assert Matches.verify(record) == {:error, {:turn, 1}}
   end
 
   test "the list has the newest first, and no more than asked for" do
@@ -82,20 +100,21 @@ defmodule Tactics.MatchesTest do
 
     assert [newest, %{id: ^second} = older] = Matches.list(2)
     assert %{id: ^third, outcome: :draw, turns: 0, squads: %{a: 4, b: 1}, hostiles: 0} = newest
-    assert %{outcome: {:won, :hostile}, turns: 2, squads: %{a: 4, b: 4}, hostiles: 8, map: "yard01"} = older
+
+    assert %{outcome: {:won, :hostile}, turns: 2, replays: true, squads: %{a: 4, b: 4}, hostiles: 8, map: "yard01"} =
+             older
+
     assert older.build == record.build
   end
 
   test "a record that was changed fails at the turn that was changed" do
     record = played(4)
-    wait = List.duplicate(["wait"], 8)
-
     # Allowed by the rules, but not what was played.
-    walk = %{"hold" => false, "steps" => [["move", [0, 1]] | tl(wait)]}
+    walk = %{"move" => [[0, 1]], "aim" => nil}
     assert verify_with(record, 2, walk) == {:error, {:turn, 3}}
 
     # Not allowed by the rules.
-    assert verify_with(record, 1, %{"hold" => false, "steps" => []}) == {:error, {:turn, 2}}
+    assert verify_with(record, 1, %{"move" => [], "aim" => [99, 0]}) == {:error, {:turn, 2}}
   end
 
   defp verify_with(record, index, plan) do

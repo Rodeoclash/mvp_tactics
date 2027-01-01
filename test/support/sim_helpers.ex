@@ -170,6 +170,12 @@ defmodule Tactics.SimHelpers do
     draft(move, aim)
   end
 
+  @doc "Whether somebody sees a tile by the arc and the range of the match, worked out without what it remembers."
+  def looks_at?(state, doors, eye, tile) do
+    %{sight_arc_deg: arc, sight_range: range} = state.constants
+    Board.in_arc?(eye.facing, arc, eye.tile, tile) and Board.sees?(state.board, doors, eye.tile, tile, range)
+  end
+
   def random_tile(board) do
     tile = {:rand.uniform(board.width) - 1, :rand.uniform(board.height) - 1}
     if Board.walkable?(board, tile), do: Tuple.to_list(tile), else: random_tile(board)

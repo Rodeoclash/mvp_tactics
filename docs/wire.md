@@ -21,6 +21,7 @@ Actions:
 | Action | When | Reply |
 | --- | --- | --- |
 | `{:side, :a \| :b}` | lobby | `:ok`, or `{:error, :full}` |
+| `{:gun, gun_id}` | lobby | `:ok`, or `{:error, :no_such_gun}`. Nobody's Ready is taken back |
 | `{:ready, boolean}` | lobby: ready to start. Planning: the plan is locked in | `:ok` |
 | `{:add_hostile, :sentry \| :patrol \| :hunter}` | lobby | `:ok`, or `{:error, :full}` |
 | `{:remove_hostile, char_id}` | lobby | `:ok` |
@@ -36,8 +37,8 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, ready, connected}], hostiles: [%{id, kind}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
-| `:planning` | `%{turn, max_turns, max_health, constants, you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
+| `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, gun: gun_id, ready, connected}], hostiles: [%{id, kind, gun: gun_id}], guns: [gun], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
+| `:planning` | `%{turn, max_turns, max_health, constants, guns: [gun], you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
 | `:team_draft` | `%{id, preview}` | a teammate's draft changed |
 | `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
 | `:action` | `%{turn, names, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one, after the `:planning` of that turn |
@@ -46,11 +47,11 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 
 - `you` is nil for nobody; a player without a side cannot be in a match. `alive: false` means a dead player who watches.
 - `names` labels every character the squad may see: the names of players, and `H<id>` for hostiles.
-- `draft` and `preview` are the player's own, as the room holds them: an empty draft (`%{"hold" => <whether a cone is up and can be paid for>, "orders" => []}`) as a turn begins.
+- `draft` and `preview` are the player's own, as the room holds them: an empty draft (`%{"move" => nil, "aim" => nil}`) as a turn begins.
 - `team` has the previews of the living teammates, never of anybody else.
 - `seconds_left` is nil when `planning_seconds` is 0, and on a join during an action phase. The `:planning` sent then has the view that the turn began with.
 - `max_health` is the constant `health`.
-- `constants` is `%{steps_per_turn, points_per_turn, sight_arc_deg, weapon_range, sight_range, face_points, cone_narrow_setup, cone_medium_setup, cone_wide_setup}`, for labels only. The hook works out nothing from them.
+- `constants` is `%{steps_per_turn, move_max, sight_arc_deg, sight_range}`, and `guns` has what there is to carry, both for labels only. The hook works out nothing from them.
 - Hostiles get their numbers, and with them their posts, in an order that follows from the seed of the match, so an `H<id>` cannot be matched to the list in the lobby.
 - `names` of an `:action` labels the characters in its steps. Merge it into the names of the `:planning`.
 - The room waits `length(steps) * step_ms` plus a short pause before the next `:planning`.
@@ -75,31 +76,34 @@ The hook is named `Board`, on an element with `id="board"` and `phx-update="igno
 
 | Event | Payload | Reply |
 | --- | --- | --- |
-| `draft` | `{hold, orders}` | `{ok: true, preview}` or `{ok: false, reason, text}`, where `text` is the reason in words |
-| `probe` | `{hold, orders}` | the same |
+| `draft` | `{move, aim}` | `{ok: true, preview}` or `{ok: false, reason, text}`, where `text` is the reason in words |
+| `probe` | `{move, aim}` | the same |
 
 Ready is a button of the page, not of the hook. The hook must stop sending drafts once the page says the plan is locked; the page tells it with `push_event("locked", {locked: boolean})`.
 
-The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
+The hook works out nothing. It keeps the move and the aim that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe with the tile under the cursor in its place.
 
-The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for the panel is in `docs/hud.md`.
+The page sees every draft and its preview go by, and draws the plan and the steps from the preview. What the page and the hook tell each other for the panel is in `docs/hud.md`.
 
-### 3.25 Changes for build 4 (FIXED before the work is split; it replaces what section 3.3 says of drafts, previews, `own`, and step views)
+### 3.3 Shapes
 
-A plan is one move and one aim (SPEC.md 2.1 to 3.3). Whoever changes the rules folds this into sections 1 to 3.3 and deletes it.
+Tiles are `[x, y]`, from the top left, from 0, until a map has a second level. A `facing` is a direction `[dx, dy]`, each of -1, 0, and 1, and never both 0.
 
-Lobby:
+Gun, for labels only:
 
-- A new action of a room, `{:gun, gun_id}`, in the lobby: `:ok`, or `{:error, :no_such_gun}`. Each entry of `players` in `:lobby` gains `gun: gun_id`, and the payload gains `guns: [gun]`. Each entry of `hostiles` gains `gun`.
-- A `gun` is `{id: "shotgun"|"smg"|"rifle", name, cone: "narrow"|"medium"|"wide", range, arm, cycle, damage}`.
+```
+{id: "shotgun"|"smg"|"rifle", name, cone: "narrow"|"medium"|"wide", range, arm, cycle, damage}
+```
 
-Draft, in `draft` and `probe`:
+Everywhere else a `gun_id` stands for one. The list of `guns` has them in the order of `config/config.exs`.
+
+Draft, in `draft` and `probe`. A plan is one move and then one aim (SPEC.md 2.1 to 3.3):
 
 ```
 {move: [x, y] | null, aim: [x, y] | null}
 ```
 
-Both null keeps a cone that is up. A move that is too long or cannot be walked to its end is cut short, never refused. An aim beyond the range of the gun is refused.
+Both null keeps a cone that is up. A move to the tile on which the character stands is no move. A move that is too long, or that runs out of steps at doors, is cut short, never refused. An aim beyond the range of the gun, from where the move ends, is refused.
 
 Preview:
 
@@ -116,60 +120,15 @@ Preview:
                from_step: int,         // first step in which it is armed; more than steps_per_turn = only in a later turn
                kept: boolean},         // true = the one that was up before, untouched
  shots: int,                           // how often the cone could fire in this turn at most
- end: {tile, facing,
-       sees: [tile],
-       chances: [[x, y, pct]]}}        // of this gun from there at a target that stands; only tiles in the cone
-```
-
-Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `outside_map`, `not_walkable`, `no_path`, `own_tile` (an aim at one's own tile), `out_of_range`, `not_now`.
-
-View: each entry of `own` is `{id, tile, facing, health, alive, gun: gun_id, cone: null | {target, tiles, armed: boolean}}`. Each entry of `enemies` and `ghosts` gains `gun: gun_id`. `points`, `bank`, and `width` are gone everywhere.
-
-Step view: each entry of `own` is `{id, tile, facing, health, alive, gun, cone, did: "move"|"open"|"arm"|"armed"|"idle", path: [tile] (0 or 1 tile), stopped: boolean}`. `enemies` gain `gun`. Each entry of `shots` gains `gun: gun_id | null` (null if the shooter was not seen). There is no action `sprint`, `wait`, `face`, `overwatch`, or `shot` any more.
-
-`constants` of `:planning` is `{steps_per_turn, move_max, sight_arc_deg, sight_range}`, and `:planning` gains `guns: [gun]`.
-
-Demos have `format` 2, and hold the gun of every character in the setup.
-
-### 3.3 Shapes
-
-Tiles are `[x, y]`, from the top left, from 0, until a map has a second level. A `facing` is a direction `[dx, dy]`, each of -1, 0, and 1, and never both 0.
-
-Draft:
-
-```
-{hold: boolean, orders: [
-  ["go", [x,y]] | ["wait"] | ["face", [x,y]] |
-  ["overwatch", [x,y], "narrow"|"medium"|"wide"] | ["shot", [x,y]]]}
-```
-
-`["wait"]` is one step. `["face", [x,y]]` turns towards that tile, and the server picks the nearest of the 8 directions. `go` is cut short, never refused, when steps or points run out. It spends banked points by itself (SPEC.md 2.3): its first steps with two more tiles of its way ahead take one each and cover both, until the bank is empty. Any other order, `sprint` among them, is `invalid_draft`. In a preview and in a step view, a step that was planned to cover two tiles has the action `"sprint"`; `path` has those that were entered.
-
-Preview:
-
-```
-{start: {tile, facing, points, bank},  // points after the upkeep
- upkeep: int,
- steps: [{step: 1.., action: "move"|"open"|"sprint"|"wait"|"face"|"overwatch"|"shot",
-          target: tile|null,           // of a cone, a shot, or a turn
-          width: w|null,
-          order: index from 0 | null,  // null = a wait that fills the turn
-          tile, facing, points, bank,  // after the step
-          path: [tile],                // 0 to 2 tiles entered
-          hit_pct: int|null}],         // shots only
- orders: [{steps: int, complete: boolean}],   // false = the walk was cut short
- banks: int,                           // what the turn would bank
- cones: [{target, width, from_step, to_step, tiles: [tile]}],
- end: {tile, facing,                   // where and how the orders leave the character
+ end: {tile, facing,                   // as the turn ends
        sees: [tile],                   // from there, by the layout and the doors that the squad knows
-       chances: [[x, y, pct]]}}        // from there, at a target that stands
+       chances: [[x, y, pct]]}}        // of this gun from there at a target that stands; the tiles of the cone
 ```
 
-`chances` has only tiles in the arc. To shoot at another one, the character has to turn first.
+- If a move uses up every step of the turn, the aim begins in step 1 of the next one. `from_step` is then `steps_per_turn + arm + 1`, and `end.facing` is still the way that the character walked.
+- `shots` is for somebody who is in the cone all the time, and counts that the gun may still have to get ready after a shot in the turn before.
 
-`from_step` is one more than the steps of a turn when a cone is armed only for the next turn. `to_step` is null when the cone is still up as the turn ends.
-
-Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `no_cone`, `not_enough_points`, `no_steps_left`, `outside_map`, `not_walkable`, `no_path`, `own_tile`, `out_of_range`, `out_of_arc`, `not_now`. `out_of_arc` is for a cone or a shot at a tile outside the arc faced at that step of the plan.
+Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `outside_map`, `not_walkable`, `no_path`, `own_tile` (an aim at the tile on which the move ends), `out_of_range`, `not_now`.
 
 View:
 
@@ -181,9 +140,10 @@ View:
        types: {id: {height: int,         // in quarters of a level: 0 flat, 2 low cover, 4 a wall
                     colour: "#rrggbb",
                     walk: boolean, see: boolean, cover: boolean}}},
- own: [{id, tile, facing, health, alive, bank, cone: null | {target, width, tiles}}],
- enemies: [{id, side, tile, facing, health}],
- ghosts: [{id, side, tile, facing, turn}], // as last seen, and the turn in which that was
+ own: [{id, tile, facing, health, alive, gun: gun_id,
+        cone: null | {target, tiles, armed: boolean}}],   // armed = from step 1 of the turn
+ enemies: [{id, side, tile, facing, health, gun: gun_id}],
+ ghosts: [{id, side, tile, facing, gun: gun_id, turn}],   // as last seen, and the turn in which that was
  trails: [{id, side, pieces: [[tile]]}], // never join two pieces
  bodies: [{id, side, tile}],
  doors: [{tile, open}],                  // as last known
@@ -196,49 +156,53 @@ Step view, one for each step of an action phase:
 
 ```
 {step,
- own: [{id, tile, facing, health, alive, points, bank, cone,   // after the step
-        did: {action, target, width}, path: [tile], stopped: boolean}],
- enemies: [{id, side, tile, facing, health, from: tile|null}],
- shots: [{from, shooter, to, target, hit, pct}],
+ own: [{id, tile, facing, health, alive, gun: gun_id, // after the step
+        cone,                                         // as in a view, but armed = in this step
+        did: "move"|"open"|"arm"|"armed"|"idle",
+        path: [tile],                                 // the tile entered, or none
+        stopped: boolean}],                           // did is "move" then, and path is empty
+ enemies: [{id, side, tile, facing, health, gun: gun_id, from: tile|null}],
+ shots: [{from, shooter, gun: gun_id|null, to, target, hit, pct}],
  deaths: [{id, side, tile}],
  ghosts, bodies, doors, visible}         // as in a view
 ```
 
 - `enemies.from` is the tile of the step before, or null if the enemy was not seen then: do not animate from it.
-- In `shots`, `from` and `shooter` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only. A shot with a `to` and no `target` hit nobody.
+- In `shots`, `from`, `shooter`, and `gun` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only.
 - An enemy who dies in a step is still listed in it, with health 0.
-- Sight works one way: an enemy who sees the squad from behind is in nothing that the squad is sent. If it shoots, the squad gets the end that lands, with `from` and `shooter` null.
+- Sight works one way: an enemy who sees the squad from behind is in nothing that the squad is sent. If it shoots, the squad gets the end that lands, with `from`, `shooter`, and `gun` null.
 
 ## 4. `Tactics.Matches`, called by a room and by the demos page
 
 ```elixir
-record(%{build: String.t(), constants: keyword, map: String.t(), seed: integer, roster: Tactics.Sim.roster(),
+record(%{build: String.t(), constants: Tactics.Sim.constants(), map: String.t(), seed: integer, roster: Tactics.Sim.roster(),
          turns: [%{plans: %{char_id => plan}, hash: String.t()}], outcome: :draw | {:won, side}})
   :: {:ok, match_id}
 fetch(match_id) :: {:ok, record} | {:error, :not_found}
 verify(record) :: :ok | {:error, {:turn, pos_integer}}
 list(limit) :: [%{id, ended_at: DateTime.t(), map, turns: integer, squads: %{a: integer, b: integer},
-                  hostiles: integer, outcome, build, format: integer}]
+                  hostiles: integer, outcome, build, format: integer, replays: boolean}]
 fetch_demo(match_id) :: {:ok, %{file_name: String.t(), json: String.t()}} | {:error, :not_found}
 read_demo!(json) :: record
 ```
 
-A room records a match once, when it ends. `build` is the full git commit, from `config :tactics, Tactics.Matches, :build`. `verify/1` plays a record again through `Tactics.Sim` and compares the hash of every turn. What `fetch/1` and `read_demo!/1` return has the same shape as what `record/1` took, with integer character ids again. `list/1` has the newest first.
+A room records a match once, when it ends. `build` is the full git commit, from `config :tactics, Tactics.Matches, :build`. `verify/1` plays a record again through `Tactics.Sim` and compares the hash of every turn. What `fetch/1` and `read_demo!/1` return has the same shape as what `record/1` took, with integer character ids again. `list/1` has the newest first. `replays` is false for a match of an older format: it is listed and can be downloaded, but `read_demo!/1` refuses it and `verify/1` fails at turn 1.
 
 ## 5. Demos
 
 `GET /demos` is a page with the last 100 matches. `GET /demos/:id` sends one as an attachment, `tactics-<id>-<map>-<date>.json`, or is a 404. Neither needs a session or a password.
 
 ```
-{format: 1,                 // the version of this shape
+{format: 2,                 // the version of this shape
  build: string,             // the full git commit, "dev" outside the image, or "unknown" for
                             // a match from before builds were recorded
  map: string,               // a file in priv/maps/ of that build, without its ending
  seed: int,
  outcome: "draw" | "a" | "b" | "hostile",
- constants: {name: int},    // those of the rules
- roster: [{id, side: "a" | "b" | "hostile", kind: "player" | "sentry" | "patrol" | "hunter"}],
+ constants: {name: int | gun_id | [object]},   // those of the rules, the guns as in config/config.exs
+ roster: [{id, side: "a" | "b" | "hostile", kind: "player" | "sentry" | "patrol" | "hunter",
+          gun: gun_id}],
  turns: [{plans: {id: plan}, hash: string}]}   // the hash of the state after the turn
 ```
 
-Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `lib/tactics/sim/plan.ex`, not a draft. There are no names of players in it. The format counts up when this shape or that of a plan changes; a change of the rules alone is what `build` is for.
+Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `lib/tactics/sim/plan.ex`, not a draft: `{move: [direction], aim: tile | null}`, with a direction for each tile of the way. There are no names of players in it. The format counts up when this shape or that of a plan changes; a change of the rules alone is what `build` is for. Format 1 is from before guns, and cannot be played again.
