@@ -1,25 +1,23 @@
+import { enemyName, nameOf, squadColor, TEAM_STRENGTH } from "./plans";
+import { aimAt, aimBetween, blend, DOWN, swell } from "./poses";
 import type {
-  Clip,
+  Aim,
   Flight,
   Mark,
   Motion,
   Pawn,
   Pose,
   Scene,
+  SceneCone,
   SceneDoor,
 } from "./scene";
-import {
-  clamp,
-  headingBetween,
-  headingOf,
-  shortWay,
-  smooth,
-  Track,
-} from "./tracks";
+import { clamp, headingOf, smooth, Track } from "./tracks";
 import type {
   ActionEvent,
   Direction,
+  Enemy,
   Ghost,
+  GunId,
   PlanningEvent,
   Shot,
   Side,
@@ -42,30 +40,27 @@ const RECOIL = 0.6;
 const REACTION = 0.5;
 const FALL = 1.3;
 const FLASH = 0.35;
+/** That a cone takes to calm down after it fired. */
+const FIRED = 0.7;
 /** That a health bar takes to go down. */
 const DRAIN = 0.25;
 /** That doors, light, and cones take to change. */
 const CHANGE = 0.5;
+/** That a cone takes to look armed. It can fire in the step in which it begins to. */
+const ARMED = 0.3;
 const MARK = 1;
 /** That everything takes to come to rest after the last step. */
 const REST = 1;
 
 /** Of the clip for standing. */
 const IDLE_MS = 1700;
+/** Rounds of the walk for each tile. */
+const WALK_ROUNDS = 0.75;
 
-/**
- * An action phase, and the planning phase before it, which has the map, the names, and the
- * preview of the plan that was played.
- */
+/** An action phase, and the planning phase before it, which has the map and the names. */
 export interface Recording {
   before: PlanningEvent;
   action: ActionEvent;
-}
-
-interface Aim {
-  weight: number;
-  /** Away from the heading. */
-  twist: number;
 }
 
 /** A member of the squad, or an enemy for as long as it is seen without a break. */
@@ -73,6 +68,7 @@ interface Actor {
   id: number;
   side: Side;
   facing: Direction;
+  gun: GunId;
   track: Track;
   /** When an enemy comes into sight, and goes out of it. */
   enters: number | null;
@@ -125,7 +121,9 @@ export class Playback {
     const pawns: Pawn[] = [];
     const bodies: Scene["bodies"] = [];
     for (const actor of this.actors) {
-      const { id, side, track, facing, dies } = actor;
+      const { id, side, track, facing, gun, dies } = actor;
+      const name =
+        side === before.view.side ? label(id) : enemyName(before, id, gun);
       const at = track.at(time);
       if (dies !== null && time >= dies) {
         const fall = {
@@ -133,6 +131,7 @@ export class Playback {
           heading: track.headingAt(dies),
           part: clamp((time - dies) / FALL),
           flash: flashOf(actor, time),
+          gun,
         };
         const tile: Tile = [Math.round(at[0]), Math.round(at[1])];
         bodies.push({ id, side, tile, label: label(id), fall });
@@ -145,17 +144,15 @@ export class Playback {
         side,
         at: bumped(actor, time),
         facing,
-        label: label(id),
+        label: name,
         health: healthOf(actor, time),
+        gun,
         you: id === before.you,
-        aim: null,
+        aim: DOWN,
         motion,
       });
     }
-    const own = [
-      ...before.view.own.map(({ id, tile, alive }) => ({ id, tile, alive })),
-    ];
-    for (const { id, tile, alive } of own) {
+    for (const { id, tile, alive } of before.view.own) {
       if (!alive)
         bodies.push({ id, side: before.view.side, tile, label: label(id) });
     }
@@ -174,13 +171,13 @@ export class Playback {
       fading: { tiles: last.visible, part: change },
       squad: before.view.side,
       maxHealth: before.max_health,
-      tints: conesOf(step, last, change, before.you),
+      tints: [],
+      cones: conesOf(step, last, time - index, before.you),
       pawns,
-      stands: [],
       bodies,
       ghosts: step.ghosts.map((ghost) => ({
         ...ghost,
-        label: label(ghost.id),
+        label: enemyName(before, ghost.id, ghost.gun),
       })),
       trails: this.trails(time, step.ghosts),
       ways: [],
@@ -200,30 +197,23 @@ export class Playback {
   private motionOf(actor: Actor, time: number): Motion {
     const { track, fired, hits, opened, stopped } = actor;
     const aim = aimOf(actor, time);
-    const pace = track.paceAt(time);
-    const rounds = track.roundsAt(time) % 1;
+    const rounds = (track.walkedAt(time) * WALK_ROUNDS) % 1;
     const idle = this.idlePart(time);
 
     const poses: Pose[] = [{ clip: "Idle_Gun", part: idle, weight: 1 }];
-    const mix = (clip: Clip, part: number, weight: number) => {
-      if (weight <= 0) return;
-      for (const pose of poses) pose.weight *= 1 - weight;
-      poses.push({ clip, part, weight });
-    };
-    mix("Idle_Gun_Pointing", idle, aim.weight);
-    mix("Walk", rounds, clamp(pace));
-    mix("Run", rounds, clamp(pace - 1));
+    blend(poses, "Idle_Gun_Pointing", idle, aim.weight);
+    blend(poses, "Walk", rounds, track.paceAt(time));
     for (const at of opened) {
       const part = time - at;
-      mix("Interact", clamp(part), swell(part, 0.2));
+      blend(poses, "Interact", clamp(part), swell(part, 0.2));
     }
     for (const at of fired) {
       const part = (time - at) / RECOIL;
-      mix("Idle_Gun_Shoot", clamp(part), swell(part, 0.1));
+      blend(poses, "Idle_Gun_Shoot", clamp(part), swell(part, 0.1));
     }
     for (const at of hits) {
       const part = (time - at) / REACTION;
-      mix("HitRecieve", clamp(part), swell(part, 0.15));
+      blend(poses, "HitRecieve", clamp(part), swell(part, 0.15));
     }
 
     // Somebody who is stopped looks left and right.
@@ -281,9 +271,16 @@ export class Playback {
     const show = (at: number, mark: Mark) => {
       if (time >= at && time < at + MARK) marks.push(mark);
     };
-    this.recording.action.steps.forEach((step, index) => {
-      for (const { tile, stopped } of step.own) {
+    const { before, action } = this.recording;
+    action.steps.forEach((step, index) => {
+      const last = index === 0 ? before.view : action.steps[index - 1];
+      for (const { id, tile, stopped, cone } of step.own) {
         if (stopped) show(index, { tile, text: "stopped", color: "#ffb35c" });
+        const was = last.own.find((other) => other.id === id)?.cone;
+        if (cone?.armed && !was?.armed) {
+          const color = squadColor(id === before.you);
+          show(index, { tile, text: "armed", color });
+        }
       }
       for (const shot of step.shots) {
         const { from, to, hit, pct } = shot;
@@ -302,32 +299,17 @@ export class Playback {
   }
 }
 
-export function nameOf(planning: PlanningEvent, id: number): string {
-  return planning.names[String(id)] ?? `#${id}`;
-}
-
-export function coneTint(
-  tiles: Tile[],
-  yours: boolean,
-  bright: boolean,
-): Scene["tints"][number] {
-  return {
-    tiles,
-    color: yours ? "#ffe14d" : "#4de1c8",
-    alpha: bright ? 0.35 : 0.13,
-  };
-}
-
 // Who takes part
 
 function squadOf({ before, action }: Recording): Actor[] {
   return before.view.own
     .filter(({ alive }) => alive)
     .map((first) => {
-      const { id, tile, facing, health, cone } = first;
-      const actor = newActor(id, before.view.side, tile, facing, health);
-      const held = cone ? aimAt(tile, facing, cone.target) : null;
-      if (held) actor.aims.set(-1, held);
+      const { id, tile, facing, cone } = first;
+      const actor = newActor({ ...first, side: before.view.side });
+      if (cone) {
+        actor.aims.set(-1, aimAt(tile, facing, cone.target, cone.armed));
+      }
 
       let place = tile;
       for (const [index, step] of action.steps.entries()) {
@@ -338,22 +320,24 @@ function squadOf({ before, action }: Recording): Actor[] {
           const walking = actor.track.isWalkingAt(index);
           actor.stopped.push({ at: index, walking });
         }
-        path.forEach((next, nth) => {
-          const start = index + nth / path.length;
-          actor.track.go(place, next, start, index + (nth + 1) / path.length);
+        for (const next of path) {
+          actor.track.go(place, next, index, index + 1);
           place = next;
-        });
+        }
         turnAt(actor, own.facing, index, path.length > 0);
-        if (did.action === "open") actor.opened.push(index);
+        if (did === "open") actor.opened.push(index);
 
+        // Whoever fires turns to whom it fires at, and then back to its cone.
         const shot = step.shots.find(({ shooter }) => shooter === id);
-        const target =
-          shot?.to ??
-          own.cone?.target ??
-          (did.action === "overwatch" || did.action === "shot"
-            ? did.target
-            : null);
-        if (target) actor.aims.set(index, aimAt(own.tile, own.facing, target));
+        const target = shot?.to ?? own.cone?.target;
+        if (target) {
+          const armed = did === "armed";
+          actor.aims.set(index, aimAt(own.tile, own.facing, target, armed));
+        } else if (!own.alive) {
+          // Until the shot lands.
+          const held = actor.aims.get(index - 1);
+          if (held) actor.aims.set(index, held);
+        }
         takePart(actor, step, index, own.health);
       }
       return actor;
@@ -363,19 +347,19 @@ function squadOf({ before, action }: Recording): Actor[] {
 function enemiesOf({ before, action }: Recording): Actor[] {
   const actors: Actor[] = [];
   const inSight = new Map<number, Actor>();
-  for (const { id, side, tile, facing, health } of before.view.enemies) {
-    const actor = newActor(id, side, tile, facing, health);
-    actor.seen.push({ at: 0, tile });
-    inSight.set(id, actor);
+  for (const enemy of before.view.enemies) {
+    const actor = newActor(enemy);
+    actor.seen.push({ at: 0, tile: enemy.tile });
+    inSight.set(enemy.id, actor);
     actors.push(actor);
   }
 
   for (const [index, step] of action.steps.entries()) {
     for (const enemy of step.enemies) {
-      const { id, side, tile, facing, from, health } = enemy;
+      const { id, tile, facing, from, health } = enemy;
       let actor = inSight.get(id);
       if (!actor || !from) {
-        actor = newActor(id, side, tile, facing, health);
+        actor = newActor(enemy);
         actor.enters = index;
         inSight.set(id, actor);
         actors.push(actor);
@@ -388,7 +372,11 @@ function enemiesOf({ before, action }: Recording): Actor[] {
       const shot = step.shots.find(({ shooter }) => shooter === id);
       if (shot) {
         const target = shot.to ?? [tile[0] + facing[0], tile[1] + facing[1]];
-        actor.aims.set(index, aimAt(tile, facing, target));
+        actor.aims.set(index, aimAt(tile, facing, target, true));
+      } else if (!moved) {
+        // Whoever fired and did not move since still has its gun up.
+        const held = actor.aims.get(index - 1);
+        if (held) actor.aims.set(index, held);
       }
       takePart(actor, step, index, health);
     }
@@ -401,17 +389,19 @@ function enemiesOf({ before, action }: Recording): Actor[] {
   return actors;
 }
 
-function newActor(
-  id: number,
-  side: Side,
-  tile: Tile,
-  facing: Direction,
-  health: number,
-): Actor {
+function newActor({
+  id,
+  side,
+  tile,
+  facing,
+  health,
+  gun,
+}: Omit<Enemy, "from">): Actor {
   return {
     id,
     side,
     facing,
+    gun,
     track: new Track(tile, facing),
     enters: null,
     leaves: null,
@@ -470,30 +460,13 @@ function hitAt({ shots }: StepView, index: number, id: number): number {
   return landed.length > 0 ? Math.min(...landed) : index + HURT;
 }
 
-/** From 0 up to 1 and back to 0, with `edge` as the part that each of these takes. */
-function swell(part: number, edge: number): number {
-  return Math.min(smooth(part / edge), smooth((1 - part) / (2 * edge)));
-}
-
 // How somebody is at a time
 
-function aimAt(from: Tile, facing: Direction, target: Tile): Aim {
-  const same = from.join() === target.join();
-  const heading = headingOf(facing);
-  const twist = same ? 0 : shortWay(headingBetween(from, target) - heading);
-  return { weight: 1, twist };
-}
-
 function aimOf({ aims }: Actor, time: number): Aim {
-  const down = { weight: 0, twist: 0 };
   const index = Math.floor(time);
-  const from = aims.get(index - 1) ?? down;
-  const to = aims.get(index) ?? down;
-  const part = smooth((time - index) / AIM);
-  return {
-    weight: from.weight + (to.weight - from.weight) * part,
-    twist: from.twist + (to.twist - from.twist) * part,
-  };
+  const from = aims.get(index - 1) ?? DOWN;
+  const to = aims.get(index) ?? DOWN;
+  return aimBetween(from, to, smooth((time - index) / AIM));
 }
 
 function alphaOf({ enters, leaves }: Actor, time: number): number {
@@ -539,7 +512,7 @@ function doorsOf(step: StepView, last: Before, change: number): SceneDoor[] {
   const closed = new Set(
     last.doors.filter(({ open }) => !open).map(({ tile }) => tile.join()),
   );
-  const opening = step.own.some(({ did }) => did.action === "open");
+  const opening = step.own.some(({ did }) => did === "open");
   return step.doors.map((door) => {
     const key = door.tile.join();
     const swings = door.open && closed.has(key) && (opening || seen.has(key));
@@ -547,29 +520,44 @@ function doorsOf(step: StepView, last: Before, change: number): SceneDoor[] {
   });
 }
 
+/** The cones of the squad, `into` a step. */
 function conesOf(
   step: StepView,
   last: Before,
-  change: number,
+  into: number,
   you: number | null,
-): Scene["tints"] {
-  const key = ({ id, cone }: Before["own"][number]) =>
-    `${id} ${cone?.tiles.join()}`;
-  const tints = (own: Before["own"], others: Before["own"], part: number) => {
-    const stays = new Set(others.map(key));
-    return own.flatMap((character) => {
-      const { id, cone } = character;
-      if (!cone) return [];
-      const tint = coneTint(cone.tiles, id === you, true);
-      const alpha = stays.has(key(character)) ? tint.alpha : tint.alpha * part;
-      return alpha > 0 ? [{ ...tint, alpha }] : [];
-    });
-  };
-  const gone = last.own.filter(
-    (one) => !step.own.some((other) => key(other) === key(one)),
-  );
-  return [
-    ...tints(gone, step.own, 1 - change),
-    ...tints(step.own, last.own, change),
-  ];
+): SceneCone[] {
+  return step.own.flatMap(({ id, alive, cone, did }) => {
+    const before = last.own.find((other) => other.id === id)?.cone ?? null;
+    const color = squadColor(id === you);
+    const strength = id === you ? 1 : TEAM_STRENGTH;
+    // That of somebody who dies stays until the shot lands.
+    const change = smooth((alive ? into : into - HURT) / CHANGE);
+    const fires = step.shots.some(({ shooter }) => shooter === id);
+    const sinceFired = (into - FIRE) / FIRED;
+    const flash = fires && sinceFired >= 0 ? clamp(1 - sinceFired) : 0;
+    const stays = cone !== null && before?.target.join() === cone.target.join();
+    const shown: SceneCone[] = [];
+    if (before && !stays && change < 1) {
+      shown.push({
+        tiles: before.tiles,
+        color,
+        armed: before.armed ? 1 : 0,
+        alpha: strength * (1 - change),
+        flash,
+      });
+    }
+    if (cone) {
+      const wasArmed = stays && before?.armed && did !== "arm" ? 1 : 0;
+      const part = smooth(into / ARMED);
+      shown.push({
+        tiles: cone.tiles,
+        color,
+        armed: wasArmed + ((cone.armed ? 1 : 0) - wasArmed) * part,
+        alpha: strength * (stays ? 1 : change),
+        flash,
+      });
+    }
+    return shown;
+  });
 }

@@ -1,11 +1,15 @@
 import {
   BoxGeometry,
   Color,
+  EdgesGeometry,
   Group,
+  LineBasicMaterial,
+  LineSegments,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
 } from "three";
+import { lineColor, opacityOf } from "./panes";
 import { LEVEL_HEIGHT, type SceneDoor } from "./scene";
 import type { Door, GameMap, TileType } from "./wire";
 
@@ -15,10 +19,9 @@ const FACE = -0.3;
 const DEPTH = 0.26;
 const THICK = 0.08;
 const WIDE_OPEN = (88 * Math.PI) / 180;
-/** Of a door that would hide somebody. */
-const CLEAR = 0.3;
 
 const BOX = new BoxGeometry();
+const EDGES = new EdgesGeometry(BOX);
 const FRAME = new Color("#39414f");
 const HANDLE = new Color("#ffe9b0");
 
@@ -43,17 +46,17 @@ export class Doors {
     return this.doors.has(index);
   }
 
-  /** `lightOf` is from 0 to 1, and `cutOf` says how much a door has to let through. */
+  /** Both answer from 0 to 1: how much light is on a door, and how clear it is. */
   show(
     doors: SceneDoor[],
     width: number,
     lightOf: (index: number) => number,
-    cutOf: (index: number) => number,
+    clearOf: (index: number) => number,
   ): void {
     for (const { tile, open, swing } of doors) {
       const index = tile[1] * width + tile[0];
       const turned = open ? (swing ?? 1) : 0;
-      this.doors.get(index)?.show(turned, lightOf(index), cutOf(index));
+      this.doors.get(index)?.show(turned, lightOf(index), clearOf(index));
     }
   }
 
@@ -69,6 +72,8 @@ class Leaf {
   private readonly frame = new MeshLambertMaterial();
   private readonly leaf = new MeshLambertMaterial();
   private readonly handle = new MeshBasicMaterial();
+  /** Of the outline, which is there while the door is clear. */
+  private readonly line = new LineBasicMaterial({ transparent: true });
   private readonly color: Color;
   /** Which way it opens, as the post it hangs on can be either. */
   private readonly way: number;
@@ -130,21 +135,25 @@ class Leaf {
     );
   }
 
-  show(turned: number, light: number, cut: number): void {
+  show(turned: number, light: number, clear: number): void {
     this.hinge.rotation.y = this.way * turned * WIDE_OPEN;
     this.frame.color.copy(FRAME).multiplyScalar(light);
     this.leaf.color.copy(this.color).multiplyScalar(light);
     this.handle.color.copy(HANDLE).multiplyScalar(light);
     for (const material of [this.frame, this.leaf, this.handle]) {
-      const clear = cut > 0;
-      if (material.transparent !== clear) material.needsUpdate = true;
-      material.transparent = clear;
-      material.opacity = 1 - (1 - CLEAR) * cut;
+      const isClear = clear > 0;
+      if (material.transparent !== isClear) material.needsUpdate = true;
+      material.transparent = isClear;
+      material.depthWrite = !isClear;
+      material.opacity = opacityOf(clear);
     }
+    this.line.visible = clear > 0;
+    this.line.color.copy(lineColor(this.leaf.color));
+    this.line.opacity = clear;
   }
 
   dispose(): void {
-    for (const material of [this.frame, this.leaf, this.handle]) {
+    for (const material of [this.frame, this.leaf, this.handle, this.line]) {
       material.dispose();
     }
   }
@@ -158,6 +167,8 @@ class Leaf {
     const box = new Mesh(BOX, material);
     box.scale.set(...size);
     box.position.set(...at);
+    // Those of the frame would be lost in those of the walls beside it.
+    if (material === this.leaf) box.add(new LineSegments(EDGES, this.line));
     to.add(box);
   }
 }

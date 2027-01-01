@@ -13,17 +13,11 @@ const SET_OFF = 0.35;
 /** Before and after a moment, the time over which the pace is taken. */
 const PACE = 0.2;
 
-/** Rounds of the walk, and of the run, for each tile. */
-const WALK_ROUNDS = 0.75;
-const RUN_ROUNDS = 0.5;
-
 interface Leg {
   from: Tile;
   to: Tile;
   start: number;
   end: number;
-  /** Tiles in a step. */
-  pace: number;
 }
 
 interface Turn {
@@ -60,11 +54,7 @@ export class Track {
     } else {
       this.turn(heading, start, SET_OFF);
     }
-    const tiles = Math.max(
-      Math.abs(to[0] - from[0]),
-      Math.abs(to[1] - from[1]),
-    );
-    this.legs.push({ from, to, start, end, pace: tiles / (end - start) });
+    this.legs.push({ from, to, start, end });
   }
 
   /** The short way round. */
@@ -87,24 +77,23 @@ export class Track {
     );
   }
 
-  /** Tiles in a step. */
+  /** From 0, standing, to 1, on its way. */
   paceAt(time: number): number {
     let pace = 0;
-    for (const { start, end, pace: own } of this.legs) {
+    for (const { start, end } of this.legs) {
       const shared = Math.min(end, time + PACE) - Math.max(start, time - PACE);
-      if (shared > 0) pace += (own * shared) / (2 * PACE);
+      if (shared > 0) pace += shared / (2 * PACE);
     }
     return pace;
   }
 
-  /** How many rounds of the walk, or the run, it has made since the beginning. */
-  roundsAt(time: number): number {
+  /** How many tiles it has walked since the beginning. */
+  walkedAt(time: number): number {
     const eased = this.ease(time);
-    return this.legs.reduce((rounds, { start, end, pace }) => {
-      const walked = pace * (Math.min(eased, end) - start);
-      if (walked <= 0) return rounds;
-      return rounds + walked * (pace > 1 ? RUN_ROUNDS : WALK_ROUNDS);
-    }, 0);
+    return this.legs.reduce(
+      (tiles, { start, end }) => tiles + clamp((eased - start) / (end - start)),
+      0,
+    );
   }
 
   at(time: number): Tile {

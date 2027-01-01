@@ -4,6 +4,7 @@ import type {
   Door,
   GameMap,
   Ghost,
+  GunId,
   Shot,
   Side,
   Tile,
@@ -38,6 +39,12 @@ export interface Motion {
   flash: number;
 }
 
+/** How much a character aims, from 0 to 1, and how far its body turns from its heading for it. */
+export interface Aim {
+  weight: number;
+  twist: number;
+}
+
 export interface Pawn {
   id: number;
   side: Side;
@@ -46,17 +53,25 @@ export interface Pawn {
   facing: Direction;
   label: string;
   health: number;
+  gun: GunId;
   you: boolean;
-  /** What its cone points at. */
-  aim: Tile | null;
+  aim: Aim;
   /** If it does not just stand there. */
   motion?: Motion;
+  /** Where it really stands, if it is drawn where its plan puts it. */
+  really?: Tile;
 }
 
 export interface SceneBody extends Body {
   label: string;
   /** While it falls, and after that as it fell. */
-  fall?: { at: Tile; heading: number; part: number; flash: number };
+  fall?: {
+    at: Tile;
+    heading: number;
+    part: number;
+    flash: number;
+    gun: GunId;
+  };
 }
 
 /** An open door without `swing` is wide open. */
@@ -72,32 +87,29 @@ export interface Flight extends Shot {
   travel: number;
 }
 
-/** Where a plan puts a character. */
-export interface Stand {
-  /** Of the character. */
-  id: number;
-  tile: Tile;
-  facing: Direction;
-  color: string;
-  /** Whether that is another tile than the one it stands on now. */
-  moved: boolean;
-  /** Whose plan it is, if it is not one's own. */
-  label?: string;
-}
-
 export interface Tint {
   tiles: Tile[];
   color: string;
   alpha: number;
 }
 
+export interface SceneCone {
+  tiles: Tile[];
+  color: string;
+  /** From 0, arming, to 1, armed. */
+  armed: number;
+  /** From 0 to 1: how much of it is there, and how strongly it is drawn. */
+  alpha: number;
+  /** Of a shot that it fires, from 0 to 1. */
+  flash: number;
+}
+
 export interface Way {
   /** The tile it starts from, and then every tile entered. */
   tiles: Tile[];
-  /** The step in which each of `tiles` is entered, the first one left out. */
-  steps: number[];
   color: string;
-  strong: boolean;
+  /** `offered` is what a click would do. */
+  kind: "own" | "team" | "offered";
 }
 
 export interface Mark {
@@ -117,12 +129,14 @@ export interface Scene {
   maxHealth: number;
   /** Later ones lie over earlier ones. */
   tints: Tint[];
+  /** Over all tints. */
+  cones: SceneCone[];
   pawns: Pawn[];
-  stands: Stand[];
   bodies: SceneBody[];
   ghosts: (Ghost & { label: string })[];
   /** The ways of enemies, as far as they were seen. Pieces are never joined. */
   trails: { side: Side; pieces: Tile[][] }[];
+  /** Planned ones. */
   ways: Way[];
   shots: Flight[];
   marks: Mark[];

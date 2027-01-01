@@ -3,8 +3,8 @@ import {
   FIGURE_HEIGHT,
   type Mark,
   type Scene,
+  type SceneCone,
   SIDE_COLORS,
-  type Stand,
   type Way,
 } from "./scene";
 import type { Side, Tile } from "./wire";
@@ -12,6 +12,10 @@ import type { Side, Tile } from "./wire";
 /** In tiles. Of the band of a trail, and from one of its arrows to the next. */
 const TRAIL_WIDTH = 0.34;
 const TRAIL_ARROWS = 0.7;
+/** In tiles. Of the mark where somebody really stands whose plan is walked. */
+const PLACE = 0.36;
+/** How strongly the ways of plans are drawn. */
+const WAYS: Record<Way["kind"], number> = { own: 0.8, team: 0.5, offered: 0.6 };
 
 /**
  * What lies over the 3D scene: lines and texts, which keep their size at every zoom and are
@@ -27,13 +31,11 @@ export function drawOverlay(
   context.textBaseline = "middle";
 
   for (const trail of scene.trails) drawTrail(context, eye, trail);
+  for (const cone of scene.cones) drawCone(context, eye, cone);
   for (const way of scene.ways) drawWay(context, eye, way);
-  for (const stand of scene.stands) {
-    drawArrow(context, eye, stand);
-    // One that stays where it is has its name there.
-    if (!stand.label || !stand.moved) continue;
-    const { x, y } = middle(eye, stand.tile, FIGURE_HEIGHT);
-    write(context, stand.label, { x, y: y - 10 }, stand.color);
+  for (const { really, you, side } of scene.pawns) {
+    if (!really) continue;
+    drawPlace(context, eye, really, you ? "#ffffff" : SIDE_COLORS[side]);
   }
   if (scene.hover) outline(context, eye, scene.hover, "#ffffff", 2);
   if (scene.spot) outline(context, eye, scene.spot, "#ffe14d", 4);
@@ -48,8 +50,13 @@ export function drawOverlay(
     write(context, `${label}, turn ${turn}`, { x, y: y - 10 }, "#bbbbbb");
   }
   for (const pawn of scene.pawns) {
-    context.globalAlpha = pawn.motion?.alpha ?? 1;
     const { x, y } = middle(eye, pawn.at, FIGURE_HEIGHT);
+    if (pawn.really) {
+      context.globalAlpha = 0.75;
+      write(context, `${pawn.label}, planned`, { x, y: y - 10 }, "#ffffff");
+      continue;
+    }
+    context.globalAlpha = pawn.motion?.alpha ?? 1;
     const width = 32;
     context.fillStyle = "#000000";
     context.fillRect(x - width / 2 - 1, y - 9, width + 2, 6);
@@ -138,53 +145,82 @@ function line(
   }
 }
 
-function drawWay(context: CanvasRenderingContext2D, eye: Eye, way: Way): void {
-  if (way.steps.length === 0) return;
-  context.globalAlpha = way.strong ? 1 : 0.6;
-  context.strokeStyle = way.color;
-  context.fillStyle = way.color;
-  context.lineWidth = way.strong ? 3 : 2;
-  line(context, eye, way.tiles, 2);
-
-  // A way may come back to a tile, which then has several numbers.
-  const numbers = new Map<string, { tile: Tile; steps: number[] }>();
-  way.steps.forEach((step, index) => {
-    const tile = way.tiles[index + 1];
-    const entry = numbers.get(tile.join());
-    if (entry) entry.steps.push(step);
-    else numbers.set(tile.join(), { tile, steps: [step] });
-  });
-  for (const { tile, steps } of numbers.values()) {
-    write(context, steps.join(","), middle(eye, tile), way.color, 13);
-  }
+function drawWay(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  { tiles, color, kind }: Way,
+): void {
+  const offered = kind === "offered";
+  context.globalAlpha = WAYS[kind];
+  context.strokeStyle = color;
+  context.fillStyle = color;
+  context.lineWidth = kind === "own" ? 3 : 2;
+  if (offered) context.setLineDash([6, 5]);
+  line(context, eye, tiles, 2);
+  const end = tiles.at(-1);
+  if (offered && end) outline(context, eye, end, color, 2);
+  context.setLineDash([]);
   context.globalAlpha = 1;
 }
 
-/** Which way a plan leaves somebody facing. */
-function drawArrow(
+/** The edge of the tiles of a cone: dashed until it is armed. */
+function drawCone(
   context: CanvasRenderingContext2D,
   eye: Eye,
-  { tile: [x, y], facing: [dx, dy], color }: Stand,
+  { tiles, color, armed, alpha, flash }: SceneCone,
 ): void {
-  const length = Math.hypot(dx, dy);
-  const [ux, uy] = [dx / length, dy / length];
-  // So far ahead, and so far to the side.
-  const at = (ahead: number, aside: number) =>
-    eye.project(
-      x + 0.5 + ux * ahead - uy * aside,
-      y + 0.5 + uy * ahead + ux * aside,
-    );
-  const points = [at(0.5, 0), at(1.1, 0), at(0.8, 0.25), at(0.8, -0.25)];
-  const [tail, tip, right, left] = points;
+  const covered = new Set(tiles.map((tile) => tile.join()));
+  context.globalAlpha = alpha;
   context.strokeStyle = color;
-  context.lineWidth = 4;
+  context.lineWidth = 2 + 2 * flash;
+  const dash = eye.tileSize / 6;
+  context.setLineDash(armed < 0.5 ? [dash, dash] : []);
   context.beginPath();
-  context.moveTo(tail.x, tail.y);
-  context.lineTo(tip.x, tip.y);
-  context.moveTo(left.x, left.y);
-  context.lineTo(tip.x, tip.y);
-  context.lineTo(right.x, right.y);
+  for (const [x, y] of tiles) {
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      if (covered.has([x + dx, y + dy].join())) continue;
+      const at = (end: number) =>
+        eye.project(x + 0.5 + dx / 2 + dy * end, y + 0.5 + dy / 2 + dx * end);
+      const [from, to] = [at(-0.5), at(0.5)];
+      context.moveTo(from.x, from.y);
+      context.lineTo(to.x, to.y);
+    }
+  }
   context.stroke();
+  context.setLineDash([]);
+  context.globalAlpha = 1;
+}
+
+/** A disc on the ground. */
+function drawPlace(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  [x, y]: Tile,
+  color: string,
+): void {
+  context.beginPath();
+  for (let corner = 0; corner < 24; corner++) {
+    const angle = (corner * Math.PI) / 12;
+    const at = eye.project(
+      x + 0.5 + PLACE * Math.cos(angle),
+      y + 0.5 + PLACE * Math.sin(angle),
+    );
+    context.lineTo(at.x, at.y);
+  }
+  context.closePath();
+  context.fillStyle = color;
+  context.strokeStyle = color;
+  context.lineWidth = 2;
+  context.globalAlpha = 0.25;
+  context.fill();
+  context.globalAlpha = 0.6;
+  context.stroke();
+  context.globalAlpha = 1;
 }
 
 function outline(

@@ -55,10 +55,16 @@ export class Minimap {
       context.lineWidth = 1.5;
       context.stroke();
     }
-    for (const { at, side, you } of scene.pawns) {
-      this.trace(circle(at));
-      context.fillStyle = you ? "#ffffff" : SIDE_COLORS[side];
+    for (const { at, really, side, you } of scene.pawns) {
+      const color = you ? "#ffffff" : SIDE_COLORS[side];
+      this.trace(circle(really ?? at));
+      context.fillStyle = color;
       context.fill();
+      if (!really) continue;
+      this.trace(circle(at));
+      context.strokeStyle = color;
+      context.lineWidth = 1.5;
+      context.stroke();
     }
 
     this.trace(view.frame());

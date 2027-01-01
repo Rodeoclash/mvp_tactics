@@ -12,15 +12,28 @@ import {
 } from "three";
 import { FIGURE_HEIGHT, type Flight, type Scene } from "./scene";
 import { clamp } from "./tracks";
-import type { Tile } from "./wire";
+import type { GunId, Tile } from "./wire";
 
 const CHEST = 0.62 * FIGURE_HEIGHT;
 /** How long things last, in steps. */
 const MUZZLE_FLASH = 0.16;
 const BURST = 0.4;
 const PUFF = 0.7;
-/** In tiles. */
-const TRACER = 1.6;
+/** What the tracers of a gun look like. */
+interface Tracer {
+  /** In tiles. */
+  long: number;
+  /** Next to that of an SMG. */
+  width: number;
+  /** One for each bullet: how far to the side it goes for each tile of its way. */
+  aside: number[];
+}
+const SMG: Tracer = { long: 1.6, width: 1, aside: [0] };
+const TRACERS: Record<GunId, Tracer> = {
+  shotgun: { long: 0.55, width: 1.3, aside: [-0.16, -0.08, 0, 0.08, 0.16] },
+  smg: SMG,
+  rifle: { long: 4, width: 0.7, aside: [0] },
+};
 /** How far from the middle of the tile a miss lands, to go past whoever stands there. */
 const ASIDE = 0.33;
 
@@ -45,7 +58,7 @@ export class Effects {
   }
 
   private fly(
-    { shooter, from, to, target, hit, age, travel }: Flight,
+    { shooter, gun, from, to, target, hit, age, travel }: Flight,
     scene: Scene,
     camera: Camera,
     muzzleOf: (id: number) => Vector3 | null,
@@ -63,7 +76,10 @@ export class Effects {
     const end = hit
       ? above(placeOf(scene, target) ?? to, CHEST)
       : above(to, 0.08).add(asideOf(from, to));
-    if (start && age < travel) this.tracer(start, end, age / travel);
+    if (start && age < travel) {
+      const look = gun ? TRACERS[gun] : SMG;
+      this.tracers(start, end, age / travel, look);
+    }
     const landed = age - travel;
     if (landed < 0) return;
     if (hit) {
@@ -86,17 +102,27 @@ export class Effects {
     }
   }
 
-  /** Its head leaves the muzzle at 0 and lands at 1. */
-  private tracer(start: Vector3, end: Vector3, part: number): void {
-    const way = end.clone().sub(start);
-    const length = way.length();
-    const head = start.clone().addScaledVector(way, clamp(part + 0.15));
-    const long = Math.min(TRACER, head.distanceTo(start), length);
-    for (const [width, color, opacity] of BEAMS) {
-      const beam = this.take(BEAM, color, opacity);
-      beam.position.copy(head);
-      beam.lookAt(end.clone().addScaledVector(way, 1));
-      beam.scale.set(width, width, long);
+  /** Their heads leave the muzzle at 0 and land at 1. */
+  private tracers(
+    start: Vector3,
+    end: Vector3,
+    part: number,
+    { long, width, aside }: Tracer,
+  ): void {
+    for (const side of aside) {
+      const way = end.clone().sub(start);
+      way.add(new Vector3(-way.z, 0, way.x).multiplyScalar(side));
+      const head = start.clone().addScaledVector(way, clamp(part + 0.15));
+      for (const [wide, color, opacity] of BEAMS) {
+        const beam = this.take(BEAM, color, opacity);
+        beam.position.copy(head);
+        beam.lookAt(head.clone().add(way));
+        beam.scale.set(
+          wide * width,
+          wide * width,
+          Math.min(long, head.distanceTo(start)),
+        );
+      }
     }
   }
 

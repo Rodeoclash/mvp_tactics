@@ -17,6 +17,7 @@ import {
 } from "three";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { blend } from "./poses";
 import {
   type Clip,
   FIGURE_HEIGHT,
@@ -24,8 +25,8 @@ import {
   type Scene,
   SIDE_COLORS,
 } from "./scene";
-import { headingBetween, headingOf, shortWay } from "./tracks";
-import type { Direction, Tile } from "./wire";
+import { headingOf } from "./tracks";
+import type { GunId, Tile } from "./wire";
 
 const BODY_URL = "/models/trooper.glb";
 const GUN_URL = "/models/gun.glb";
@@ -39,15 +40,21 @@ const LIGHTER = 2;
 const HAND = "WristR";
 const GUN_SCALE = 0.0032;
 const GUN_GRIP = 0.0012;
+/** There is one model for all guns: how long, how high, and how thick each of them is. */
+const GUN_SHAPES: Record<GunId, [number, number, number]> = {
+  shotgun: [1.15, 1.35, 1.9],
+  smg: [0.9, 1, 1],
+  rifle: [1.75, 0.95, 0.9],
+};
 
 const GHOST = 0.6;
-const STAND = 0.4;
+/** How much a figure glows that stands where its plan puts it. */
+const GLOW = 0.45;
 const DEAD = 0.65;
 const HURT = new Color("#ff3b30");
 const WHITE = new Color("#ffffff");
 
 const RESTING: Pose = { clip: "Idle_Gun", part: 0, weight: 1 };
-const AIMING: Pose = { clip: "Idle_Gun_Pointing", part: 0, weight: 1 };
 const LYING: Pose = { clip: "Death", part: 1, weight: 1 };
 
 // Flat on the ground. The front of the model is towards +z, and so is that of the pointer.
@@ -69,6 +76,9 @@ interface Look {
   color: string;
   alpha: number;
   flash: number;
+  glow: number;
+  /** Null if nobody knows, as with the heading. */
+  gun: GunId | null;
   /** Of the ring around the feet. */
   ring: string | null;
   /** Nobody who is dead points anywhere. */
@@ -143,33 +153,38 @@ function characterKey(id: number): string {
 
 function looksOf(scene: Scene): Map<string, Look> {
   const looks = new Map<string, Look>();
-  const still = { twist: 0, poses: [RESTING], flash: 0, pointer: true };
+  const still = {
+    twist: 0,
+    poses: [RESTING],
+    flash: 0,
+    glow: 0,
+    pointer: true,
+  };
 
   for (const pawn of scene.pawns) {
-    const { id, side, at, facing, you, motion, aim } = pawn;
+    const { id, side, at, facing, gun, you, motion, aim, really } = pawn;
     const heading = headingOf(facing);
+    const poses = [{ ...RESTING }];
+    blend(poses, "Idle_Gun_Pointing", 0, aim.weight);
     looks.set(characterKey(id), {
       ...still,
       at,
       heading,
       color: SIDE_COLORS[side],
       alpha: 1,
+      glow: really ? GLOW : 0,
+      gun,
       ring: you ? "#ffffff" : null,
-      ...(aim && { poses: [AIMING], twist: twistTo(at, facing, aim) }),
+      poses,
+      twist: aim.twist,
       ...motion,
     });
   }
-  for (const { id, side, tile, facing } of scene.ghosts) {
+  for (const { id, side, tile, facing, gun } of scene.ghosts) {
     const color = SIDE_COLORS[side];
     const heading = headingOf(facing);
-    const look = { at: tile, heading, color, alpha: GHOST, ring: color };
+    const look = { at: tile, heading, color, alpha: GHOST, gun, ring: color };
     looks.set(`ghost ${id}`, { ...still, ...look });
-  }
-  for (const { id, tile, facing, color, moved } of scene.stands) {
-    if (!moved) continue;
-    const heading = headingOf(facing);
-    const look = { at: tile, heading, color, alpha: STAND, ring: null };
-    looks.set(`stand ${id}`, { ...still, ...look });
   }
   for (const { id, side, tile, fall } of scene.bodies) {
     const part = fall?.part ?? 1;
@@ -181,6 +196,7 @@ function looksOf(scene: Scene): Map<string, Look> {
       color: SIDE_COLORS[side],
       alpha: 1 - (1 - DEAD) * part,
       flash: fall?.flash ?? 0,
+      gun: fall?.gun ?? null,
       ring: null,
       pointer: false,
     });
@@ -188,15 +204,11 @@ function looksOf(scene: Scene): Map<string, Look> {
   return looks;
 }
 
-function twistTo(at: Tile, facing: Direction, aim: Tile): number {
-  if (at.join() === aim.join()) return 0;
-  return shortWay(headingBetween(at, aim) - headingOf(facing));
-}
-
 class Figure {
   readonly root = new Group();
   readonly muzzle = new Object3D();
   private readonly body: Object3D;
+  private readonly held: Object3D;
   private readonly mixer: AnimationMixer;
   private readonly clips: AnimationClip[];
   private readonly actions = new Map<Clip, AnimationAction>();
@@ -208,7 +220,7 @@ class Figure {
   constructor({ body, gun, scale, muzzle }: Model, color: string) {
     this.body = clone(body.scene);
     this.body.scale.setScalar(scale);
-    this.addGun(gun, muzzle);
+    this.held = this.addGun(gun, muzzle);
     this.body.traverse((part) => this.paint(part, color));
     this.mixer = new AnimationMixer(this.body);
     this.clips = body.animations;
@@ -221,10 +233,14 @@ class Figure {
   }
 
   show(look: Look): void {
-    const { at, heading, twist, poses, alpha, flash, ring, pointer } = look;
+    const { at, heading, twist, poses, alpha, flash, glow, ring, pointer } =
+      look;
     this.root.position.set(at[0] + 0.5, 0, at[1] + 0.5);
     if (heading !== null) this.root.rotation.y = heading;
     this.body.rotation.y = twist;
+    if (look.gun) {
+      this.held.scale.set(...GUN_SHAPES[look.gun]).multiplyScalar(GUN_SCALE);
+    }
 
     this.ring.visible = ring !== null;
     this.pointer.visible = pointer;
@@ -238,7 +254,11 @@ class Figure {
       material.transparent = clear;
       material.opacity = alpha;
       if (material instanceof MeshLambertMaterial) {
-        material.emissive.copy(HURT).multiplyScalar(flash);
+        material.emissive
+          .set(look.color)
+          .lerp(WHITE, 0.3)
+          .multiplyScalar(glow)
+          .lerp(HURT, flash);
       }
     }
     this.pose(poses);
@@ -274,17 +294,17 @@ class Figure {
     return action;
   }
 
-  private addGun(gun: GLTF, muzzle: Vector3): void {
+  private addGun(gun: GLTF, muzzle: Vector3): Object3D {
     const hand = this.body.getObjectByName(HAND);
     if (!hand) throw new Error(`the model has no bone ${HAND}`);
     const held = gun.scene.clone();
-    held.scale.setScalar(GUN_SCALE);
     held.position.y = GUN_GRIP;
     // The barrel goes along the hand.
     held.rotation.z = Math.PI / 2;
     this.muzzle.position.copy(muzzle);
     held.add(this.muzzle);
     hand.add(held);
+    return held;
   }
 
   private paint(part: Object3D, side: string): void {
