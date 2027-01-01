@@ -8,7 +8,6 @@ export type Side = "a" | "b" | "hostile";
 
 export type Order =
   | ["go", Tile]
-  | ["sprint", Tile]
   | ["wait"]
   | ["face", Tile]
   | ["overwatch", Tile, Width]
@@ -168,6 +167,10 @@ export interface PlanningEvent {
     sight_arc_deg: number;
     weapon_range: number;
     sight_range: number;
+    face_points: number;
+    cone_narrow_setup: number;
+    cone_medium_setup: number;
+    cone_wide_setup: number;
   };
   view: View;
   draft: Draft | null;
@@ -200,4 +203,6 @@ export interface LockedEvent {
 }
 
 export type Reply =
-  { ok: true; preview: Preview } | { ok: false; reason: string };
+  | { ok: true; preview: Preview }
+  /** `text` is the reason in words. */
+  | { ok: false; reason: string; text: string };

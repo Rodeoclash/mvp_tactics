@@ -1,22 +1,7 @@
 import { Eye, type Point } from "./eye";
 import { Minimap } from "./minimap";
 import { drawOverlay } from "./overlay";
-import {
-  type ButtonState,
-  type Command,
-  commandForKey,
-  Panel,
-  type PanelState,
-  type Strip,
-  type ViewCommand,
-} from "./panel";
-import {
-  actionText,
-  coneTint,
-  nameOf,
-  Playback,
-  type Recording,
-} from "./playback";
+import { coneTint, nameOf, Playback, type Recording } from "./playback";
 import type { Mark, Scene, Stand, Way } from "./scene";
 import { Stage } from "./stage";
 import type {
@@ -39,47 +24,35 @@ const YOUR_COLOR = "#ffe14d";
 const TEAM_COLOR = "#4de1c8";
 const SEES_COLOR = "#6fb7ff";
 
-/** Pixels in a millisecond, while an arrow key is down. */
-const SCROLL_SPEED = 0.9;
-/** Which way the board moves. */
-const ARROWS: Record<string, [number, number]> = {
-  ArrowLeft: [1, 0],
-  ArrowRight: [-1, 0],
-  ArrowUp: [0, 1],
-  ArrowDown: [0, -1],
+/** Which way the view goes, to the right and down. */
+const SCROLL_KEYS: Record<string, [number, number]> = {
+  arrowleft: [-1, 0],
+  a: [-1, 0],
+  arrowright: [1, 0],
+  d: [1, 0],
+  arrowup: [0, -1],
+  w: [0, -1],
+  arrowdown: [0, 1],
+  s: [0, 1],
 };
+/** Pixels that the mouse may move in a right click. More is a drag. */
+const CLICK_SLACK = 5;
 /** For each pixel of the wheel. */
 const ZOOM_SPEED = 0.0015;
 /** Pixels of a wheel that counts in lines. */
 const WHEEL_LINE = 33;
 
-const REASONS: Record<string, string> = {
-  no_such_character: "You have no character in this match",
-  dead: "You are dead",
-  invalid_draft: "The server did not understand the order",
-  no_cone: "You have no cone up to hold",
-  not_enough_points: "Not enough points",
-  no_steps_left: "No steps left in this turn",
-  outside_map: "Outside the map",
-  not_walkable: "Nobody can stand there",
-  no_path: "No way there",
-  own_tile: "You will be standing there yourself",
-  out_of_range: "Out of range",
-  out_of_arc: "Not in front of you at that step: face it first (T)",
-  not_now: "Not now: the plan is locked or the phase is over",
-  no_answer: "No answer from the server",
-};
-
-const OUTCOMES: Record<EndedEvent["outcome"], string> = {
-  a: "Squad A wins",
-  b: "Squad B wins",
-  hostile: "The hostiles win",
-  draw: "Draw",
-};
-
-type Tool = "go" | "sprint" | "narrow" | "medium" | "wide" | "shot" | "face";
+/** What the next click on a tile does. Each is the command of a button, too. */
+const TOOLS = ["move", "narrow", "medium", "wide", "shot", "face"] as const;
+type Tool = (typeof TOOLS)[number];
 type Phase = "waiting" | "planning" | "action" | "ended";
 type Push = (event: "draft" | "probe", draft: Draft) => Promise<Reply>;
+
+const NO_ANSWER = {
+  ok: false,
+  reason: "no_answer",
+  text: "No answer from the server",
+} as const;
 
 declare global {
   interface Window {
@@ -88,9 +61,16 @@ declare global {
   }
 }
 
+interface Edit {
+  change: (draft: Draft) => Draft;
+  /** What was chosen for it. It is chosen again if the server refuses. */
+  tool: Tool;
+}
+
 /**
- * The board of one player. It keeps what it was sent and the orders that were given, and
- * shows both. Nothing about the game is worked out here.
+ * The board of one player, and what the keys and the buttons of the panel do. It keeps what
+ * it was sent and the orders that were given. Nothing about the game is worked out here.
+ * docs/hud.md says how it shares the work with the page.
  */
 export class BoardClient {
   private readonly canvas = document.createElement("canvas");
@@ -99,16 +79,17 @@ export class BoardClient {
   private readonly stage: Stage;
   private readonly eye = new Eye();
   private readonly minimap: Minimap;
-  private readonly panel: Panel;
+  private readonly caption = document.createElement("div");
   private readonly observer: ResizeObserver;
   private frame: number | null = null;
 
   /** Where the mouse is on the canvas. */
   private mouse: Point | null = null;
   private dragging = false;
-  /** Arrow keys that are down, and until when the board has followed them. */
-  private readonly arrows = new Set<string>();
-  private scrolledAt = 0;
+  /** Pixels since the button went down. */
+  private dragged = 0;
+  /** Keys that are down and scroll. */
+  private readonly scrolling = new Set<string>();
 
   private phase: Phase = "waiting";
   private planning: PlanningEvent | null = null;
@@ -121,14 +102,15 @@ export class BoardClient {
   private preview: Preview | null = null;
   private team = new Map<number, Preview>();
   private locked = false;
-  private refusal: string | null = null;
+  /** The last draft got no answer. What the server refuses, the page shows. */
+  private unanswered = false;
 
-  private tool: Tool = "go";
+  private tool: Tool = "move";
   private hover: Tile | null = null;
   private pointedStep: number | null = null;
 
   /** Changes of the draft that wait for the answer to the one before them. */
-  private edits: ((draft: Draft) => Draft)[] = [];
+  private edits: Edit[] = [];
   private sending = false;
   /** Goes up with each planning phase, so that answers to an earlier one are dropped. */
   private epoch = 0;
@@ -140,30 +122,49 @@ export class BoardClient {
   private probeTimer: number | undefined;
   private probedAt = 0;
 
+  /** By the `data-command` of the buttons. */
+  private readonly commands: Record<string, () => void> = {
+    "view-left": () => this.turnView(-1),
+    "view-right": () => this.turnView(1),
+    centre: () => this.centreOnYou(true),
+    wait: () => this.give(["wait"]),
+    undo: () =>
+      this.edit(({ hold, orders }) => ({ hold, orders: orders.slice(0, -1) })),
+    clear: () => this.edit(({ hold }) => ({ hold, orders: [] })),
+    hold: () => this.edit(({ hold, orders }) => ({ hold: !hold, orders })),
+    replay: () => this.toggleReplay(),
+    ...Object.fromEntries(
+      TOOLS.map((tool) => [
+        tool,
+        () => this.choose(tool === this.tool ? "move" : tool),
+      ]),
+    ),
+  };
+
   constructor(
     private readonly board: HTMLElement,
+    private readonly panel: HTMLElement,
     private readonly push: Push,
   ) {
     const context = this.overlay.getContext("2d");
     if (!context) throw new Error("the browser has no 2d canvas");
     this.context = context;
     this.overlay.className = "board-overlay";
+    this.caption.className = "board-caption";
 
-    board.append(this.canvas, this.overlay);
+    board.append(this.canvas, this.overlay, this.caption);
     this.stage = new Stage(this.canvas, () => this.requestDraw());
     this.minimap = new Minimap(board, ({ x, y }) => {
       this.eye.centre(x, y);
       this.viewMoved();
     });
-    this.panel = new Panel(board, this.run, (step) => {
-      this.pointedStep = step;
-      this.requestDraw();
-    });
 
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
     this.canvas.addEventListener("pointermove", this.onPointerMove);
     this.canvas.addEventListener("pointerup", this.onPointerUp);
-    this.canvas.addEventListener("pointercancel", this.onPointerUp);
+    this.canvas.addEventListener("pointercancel", () => {
+      this.dragging = false;
+    });
     this.canvas.addEventListener("pointerleave", () => {
       this.mouse = null;
       this.setHover(null);
@@ -177,6 +178,16 @@ export class BoardClient {
     this.canvas.addEventListener("mousedown", (event) => {
       if (event.button === 1) event.preventDefault();
     });
+    panel.addEventListener("click", this.onPanelClick);
+    // A button that had the focus would be pressed again by Enter, the key for Ready.
+    panel.addEventListener("mousedown", (event) => {
+      const { target } = event;
+      if (target instanceof Element && target.closest("button")) {
+        event.preventDefault();
+      }
+    });
+    panel.addEventListener("mouseover", ({ target }) => this.pointAt(target));
+    panel.addEventListener("mouseleave", () => this.pointAt(null));
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.onBlur);
@@ -201,6 +212,7 @@ export class BoardClient {
   // Events of the server
 
   onPlanning(event: PlanningEvent): void {
+    const first = this.planning === null;
     this.epoch++;
     this.edits = [];
     this.sending = false;
@@ -213,10 +225,11 @@ export class BoardClient {
     this.preview = event.preview;
     this.team = new Map(event.team.map(({ id, preview }) => [id, preview]));
     this.locked = event.you !== null && event.ready.includes(event.you);
-    this.refusal = null;
+    this.unanswered = false;
+    this.tool = "move";
     const { map } = event.view;
     this.eye.setMap(map.width, map.height, map.levels.length);
-    this.centreOnYou();
+    this.centreOnYou(!first);
     this.askProbe();
     this.refresh();
   }
@@ -228,7 +241,10 @@ export class BoardClient {
 
   onLocked({ locked }: LockedEvent): void {
     this.locked = locked;
-    if (locked) this.edits = [];
+    if (locked) {
+      this.edits = [];
+      this.tool = "move";
+    }
     this.askProbe();
     this.refresh();
   }
@@ -236,7 +252,8 @@ export class BoardClient {
   onAction(event: ActionEvent): void {
     this.phase = "action";
     this.edits = [];
-    this.refusal = null;
+    this.unanswered = false;
+    this.tool = "move";
     // The planning phase always comes first, also for somebody who joins late.
     if (this.planning) {
       const names = { ...this.planning.names, ...event.names };
@@ -261,6 +278,7 @@ export class BoardClient {
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (event.button === 0) return;
     this.dragging = true;
+    this.dragged = 0;
     this.canvas.setPointerCapture(event.pointerId);
   };
 
@@ -268,15 +286,20 @@ export class BoardClient {
     const before = this.mouse;
     this.mouse = { x: event.offsetX, y: event.offsetY };
     if (this.dragging && before) {
-      this.eye.drag(this.mouse.x - before.x, this.mouse.y - before.y);
+      const dx = this.mouse.x - before.x;
+      const dy = this.mouse.y - before.y;
+      this.dragged += Math.abs(dx) + Math.abs(dy);
+      this.eye.drag(dx, dy);
       this.viewMoved();
     } else {
       this.setHover(this.tileAt(this.mouse));
     }
   };
 
-  private readonly onPointerUp = (): void => {
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    const clicked = this.dragging && this.dragged <= CLICK_SLACK;
     this.dragging = false;
+    if (clicked && event.button === 2) this.choose("move");
   };
 
   private readonly onWheel = (event: WheelEvent): void => {
@@ -289,17 +312,54 @@ export class BoardClient {
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    this.arrows.delete(event.key);
+    if (this.scrolling.delete(event.key.toLowerCase())) this.steer();
   };
 
   private readonly onBlur = (): void => {
-    this.arrows.clear();
+    this.scrolling.clear();
+    this.steer();
   };
+
+  private steer(): void {
+    let [dx, dy] = [0, 0];
+    for (const key of this.scrolling) {
+      dx += SCROLL_KEYS[key][0];
+      dy += SCROLL_KEYS[key][1];
+    }
+    this.eye.steer(dx, dy);
+    this.requestDraw();
+  }
 
   private readonly onClick = (event: MouseEvent): void => {
     const tile = this.tileAt({ x: event.offsetX, y: event.offsetY });
-    if (tile) this.give(orderFor(this.tool, tile));
+    if (!tile) return;
+    if (this.playback?.isReplay) {
+      // The click was at the board of the turn before.
+      this.stopReplay();
+      return;
+    }
+    this.give(orderFor(this.tool, tile));
+    // A choice is for one click.
+    this.tool = "move";
+    this.refresh();
   };
+
+  private readonly onPanelClick = ({ target }: MouseEvent): void => {
+    const button =
+      target instanceof Element &&
+      target.closest("button[data-command]:enabled");
+    if (!(button instanceof HTMLButtonElement)) return;
+    this.commands[button.dataset.command ?? ""]();
+  };
+
+  /** Shows where the character is after the order of the list that the mouse is on. */
+  private pointAt(target: EventTarget | null): void {
+    const row = target instanceof Element && target.closest("[data-step]");
+    const step = row instanceof HTMLElement ? Number(row.dataset.step) : null;
+    if (step === this.pointedStep) return;
+    this.pointedStep = step;
+    this.requestDraw();
+  }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     const { target } = event;
@@ -308,64 +368,40 @@ export class BoardClient {
       (target.isContentEditable || target.matches("input, textarea, select"));
     if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
 
-    if (event.key in ARROWS) {
+    const key = event.key === " " ? "space" : event.key.toLowerCase();
+    // Somebody who got to a button by Tab presses that one.
+    const onButton = target instanceof HTMLButtonElement;
+    if (onButton && (key === "enter" || key === "space")) return;
+
+    if (key in SCROLL_KEYS) {
       event.preventDefault();
-      if (this.arrows.size === 0) this.scrolledAt = performance.now();
-      this.arrows.add(event.key);
-      this.requestDraw();
+      this.scrolling.add(key);
+      this.steer();
       return;
     }
-    const command = commandForKey(event.key);
-    if (!command) return;
+    if (key === "escape") {
+      this.choose("move");
+      return;
+    }
+    const button = [
+      ...this.panel.querySelectorAll<HTMLButtonElement>("button[data-keys]"),
+    ].find(({ dataset }) => dataset.keys?.split(" ").includes(key));
+    if (!button) return;
     event.preventDefault();
-    if (!event.repeat) this.run(command);
+    if (!event.repeat) button.click();
   };
 
-  private readonly run = (command: Command | ViewCommand): void => {
-    switch (command) {
-      case "turn-left":
-        this.eye.setSide(this.eye.side - 1);
-        this.viewMoved();
-        break;
-      case "turn-right":
-        this.eye.setSide(this.eye.side + 1);
-        this.viewMoved();
-        break;
-      case "centre":
-        this.centreOnYou();
-        this.viewMoved();
-        break;
-      case "wait":
-        this.give(["wait"]);
-        break;
-      case "undo":
-        if (this.draft.orders.length > 0) {
-          this.edit(({ hold, orders }) => ({
-            hold,
-            orders: orders.slice(0, -1),
-          }));
-        }
-        break;
-      case "clear":
-        this.edit(({ hold }) => ({ hold, orders: [] }));
-        break;
-      case "hold":
-        if (this.hasConeUp()) {
-          this.edit(({ hold, orders }) => ({ hold: !hold, orders }));
-        }
-        break;
-      case "replay":
-        this.toggleReplay();
-        break;
-      case "help":
-        this.panel.toggleHelp();
-        break;
-      default:
-        this.tool = command;
-        this.askProbe();
-        this.refresh();
-    }
-  };
+  private choose(tool: Tool): void {
+    this.stopReplay();
+    this.tool = tool;
+    this.askProbe();
+    this.refresh();
+  }
+
+  private turnView(quarters: number): void {
+    this.eye.setSide(this.eye.side + quarters);
+    this.viewMoved();
+  }
 
   /** What is under the mouse is another tile now. */
   private viewMoved(): void {
@@ -373,11 +409,15 @@ export class BoardClient {
     this.requestDraw();
   }
 
-  private centreOnYou(): void {
+  private centreOnYou(gliding: boolean): void {
     const you = this.planning?.you;
     const pawns = this.scene(performance.now())?.pawns;
     const pawn = pawns?.find(({ id }) => id === you);
-    if (pawn) this.eye.centre(pawn.at[0] + 0.5, pawn.at[1] + 0.5);
+    if (!pawn) return;
+    const [x, y] = [pawn.at[0] + 0.5, pawn.at[1] + 0.5];
+    if (gliding) this.eye.moveTo(x, y);
+    else this.eye.centre(x, y);
+    this.viewMoved();
   }
 
   private setHover(tile: Tile | null): void {
@@ -399,18 +439,14 @@ export class BoardClient {
     );
   }
 
-  private hasConeUp(): boolean {
-    const { you, view } = this.planning ?? {};
-    return view?.own.some(({ id, cone }) => id === you && cone) ?? false;
-  }
-
   private give(order: Order): void {
     this.edit(({ hold, orders }) => ({ hold, orders: [...orders, order] }));
   }
 
   private edit(change: (draft: Draft) => Draft): void {
+    this.stopReplay();
     if (!this.canPlan()) return;
-    this.edits.push(change);
+    this.edits.push({ change, tool: this.tool });
     if (!this.sending) void this.sendEdits();
   }
 
@@ -418,18 +454,18 @@ export class BoardClient {
   private async sendEdits(): Promise<void> {
     const { epoch } = this;
     this.sending = true;
-    for (let change = this.edits.shift(); change; change = this.edits.shift()) {
-      const draft = change(this.draft);
+    for (let edit = this.edits.shift(); edit; edit = this.edits.shift()) {
+      const draft = edit.change(this.draft);
       const reply = await this.ask("draft", draft);
       if (epoch !== this.epoch) return;
 
       if (reply.ok) {
         this.draft = draft;
         this.preview = reply.preview;
-        this.refusal = null;
-      } else {
-        this.refusal = reply.reason;
+      } else if (this.tool === "move" && this.edits.length === 0) {
+        this.tool = edit.tool;
       }
+      this.unanswered = !reply.ok && reply.reason === NO_ANSWER.reason;
       // The next question waits until the mouse moves on. Asked now, the order that was
       // just given would show twice.
       this.probeNumber++;
@@ -444,7 +480,7 @@ export class BoardClient {
       return await this.push(event, draft);
     } catch {
       // The connection is gone, or the page did not answer in time.
-      return { ok: false, reason: "no_answer" };
+      return NO_ANSWER;
     }
   }
 
@@ -487,8 +523,18 @@ export class BoardClient {
   // Playback
 
   private toggleReplay(): void {
-    if (this.playback?.isReplay) this.playback = null;
-    else if (this.recording && this.phase !== "action") this.play(true);
+    if (this.playback?.isReplay) {
+      this.stopReplay();
+    } else if (this.recording && this.phase !== "action") {
+      this.play(true);
+      this.askProbe();
+      this.refresh();
+    }
+  }
+
+  private stopReplay(): void {
+    if (!this.playback?.isReplay) return;
+    this.playback = null;
     this.askProbe();
     this.refresh();
   }
@@ -503,8 +549,17 @@ export class BoardClient {
 
   private refresh(): void {
     this.mirror();
-    this.panel.show(this.panelState());
+    this.caption.textContent = this.captionText();
+    for (const tool of TOOLS) this.press(tool, tool === this.tool);
+    this.press("replay", this.playback?.isReplay === true);
     this.requestDraw();
+  }
+
+  /** The page leaves `aria-pressed` of these buttons alone. */
+  private press(command: string, pressed: boolean): void {
+    this.panel
+      .querySelector(`[data-command="${command}"]`)
+      ?.setAttribute("aria-pressed", String(pressed));
   }
 
   /**
@@ -515,10 +570,6 @@ export class BoardClient {
     const { dataset } = this.board;
     dataset.phase = this.phase;
     dataset.turn = String(this.planning?.turn ?? "");
-    dataset.orders = String(this.draft.orders.length);
-    dataset.refusal = this.refusal ?? "";
-    dataset.locked = String(this.locked);
-    dataset.tool = this.tool;
     dataset.playingStep = String(this.playingStep() ?? "");
   }
 
@@ -528,87 +579,16 @@ export class BoardClient {
     return this.playback.recording.action.steps[this.playback.index(now)].step;
   }
 
-  private panelState(): PanelState {
-    const idle = !this.canPlan();
-    const noOrders = idle || this.draft.orders.length === 0;
-    const tool = (name: Tool): ButtonState => ({
-      active: this.tool === name,
-      disabled: idle,
-    });
-    return {
-      buttons: {
-        go: tool("go"),
-        sprint: tool("sprint"),
-        narrow: tool("narrow"),
-        medium: tool("medium"),
-        wide: tool("wide"),
-        shot: tool("shot"),
-        face: tool("face"),
-        wait: { disabled: idle },
-        undo: { disabled: noOrders },
-        clear: { disabled: noOrders },
-        hold: {
-          hidden: !this.hasConeUp(),
-          disabled: idle,
-          ...this.holdState(),
-        },
-        replay: {
-          active: this.playback?.isReplay,
-          disabled: !this.recording || this.phase === "action",
-        },
-      },
-      ...this.messageState(),
-      strip: this.stripState(),
-    };
-  }
-
-  /** Only a cone that is paid for is held, whatever the plan asks for. */
-  private holdState(): ButtonState {
-    if (!this.draft.hold) return { active: false, label: "Hold: no" };
-    const upkeep = this.preview?.upkeep ?? 0;
-    return upkeep > 0
-      ? { active: true, label: `Hold: yes, ${upkeep} pts` }
-      : { active: false, label: "Hold: no, acts in step 1" };
-  }
-
-  private messageState(): Pick<PanelState, "message" | "tone"> {
-    const plain = (message: string) => ({ message, tone: "plain" as const });
-
+  private captionText(): string {
     if (this.playback) {
-      const { action } = this.playback.recording;
+      const { isReplay, recording } = this.playback;
       const step = this.playingStep();
-      const what = this.playback.isReplay ? "Replay of turn" : "Turn";
+      const what = isReplay ? "Replay of turn" : "Turn";
       const where = step === null ? "" : `, step ${step}`;
-      return plain(`${what} ${action.turn}${where}`);
+      const stop = isReplay ? ". V stops it" : "";
+      return `${what} ${recording.action.turn}${where}${stop}`;
     }
-    if (this.ended) {
-      return { message: OUTCOMES[this.ended.outcome], tone: "outcome" };
-    }
-    if (this.phase !== "planning" || !this.planning) return plain("");
-    if (this.refusal) {
-      const message = REASONS[this.refusal] ?? this.refusal;
-      return { message, tone: "refused" };
-    }
-    if (this.planning.you === null) return plain("You are watching");
-    if (!this.planning.alive) return plain("You are dead, and watch");
-    if (this.locked) return plain("Your plan is locked in");
-
-    const short = this.preview?.orders.findIndex((order) => !order.complete);
-    if (short !== undefined && short >= 0) {
-      const upkeep = this.preview?.upkeep
-        ? `. Holding the cone costs ${this.preview.upkeep} points (K to drop it)`
-        : "";
-      const text = `Order ${short + 1} is cut short: no steps or points left`;
-      return plain(text + upkeep);
-    }
-    return plain("");
-  }
-
-  private stripState(): Strip | null {
-    if (this.playback) return this.playback.strip(performance.now());
-    const preview = this.shownPreview();
-    if (this.phase !== "planning" || !preview) return null;
-    return previewStrip(preview, this.draft.orders.length);
+    return this.unanswered ? NO_ANSWER.text : "";
   }
 
   private scene(now: number): Scene | null {
@@ -634,7 +614,13 @@ export class BoardClient {
         scene.tints.push(coneTint(cone.tiles, false, false));
       }
       scene.ways.push(wayOf(preview, TEAM_COLOR, false));
-      scene.stands.push(...standOf(id, preview, preview.end, TEAM_COLOR));
+      const label = nameOf(planning, id);
+      scene.stands.push(
+        ...standOf(id, preview, preview.end, TEAM_COLOR).map((stand) => ({
+          ...stand,
+          label,
+        })),
+      );
     }
 
     if (preview && planning.you !== null) {
@@ -664,10 +650,9 @@ export class BoardClient {
 
     scene.hover = this.hover;
     if (this.probe && !this.probe.reply.ok) {
-      const { reason } = this.probe.reply;
       scene.marks.push({
         tile: this.probe.tile,
-        text: REASONS[reason] ?? reason,
+        text: this.probe.reply.text,
         color: "#ff8f8f",
       });
     }
@@ -718,16 +703,14 @@ export class BoardClient {
       const shown = over ? null : this.playback.index(now);
       if (shown !== this.shownStep) {
         this.shownStep = shown ?? -1;
-        this.mirror();
-        this.panel.show(this.panelState());
+        this.refresh();
       }
       if (!over) this.requestDraw();
     }
 
-    if (this.arrows.size > 0) this.scroll(now);
-
     const scene = this.scene(now);
     if (!scene) return;
+    if (this.eye.advance(now, scene.follow ?? null)) this.viewMoved();
     this.stage.draw(scene, this.eye);
     const scale = window.devicePixelRatio;
     this.context.setTransform(scale, 0, 0, scale, 0, 0);
@@ -736,31 +719,17 @@ export class BoardClient {
     this.minimap.draw(scene, this.eye);
   }
 
-  private scroll(now: number): void {
-    const distance = (now - this.scrolledAt) * SCROLL_SPEED;
-    this.scrolledAt = now;
-    for (const key of this.arrows) {
-      const [dx, dy] = ARROWS[key];
-      this.eye.drag(dx * distance, dy * distance);
-    }
-    this.viewMoved();
-  }
-
   private resize(): void {
     const scale = window.devicePixelRatio;
-    const { top, bottom } = this.panel.margins();
     const width = this.board.clientWidth;
-    // Only down to the strip: a canvas that goes on behind something opaque was shown
-    // without its top by the browser of the test, which draws in software.
-    const height = this.board.clientHeight - bottom;
+    const height = this.board.clientHeight;
     this.stage.resize(width, height);
     this.overlay.width = Math.round(width * scale);
     this.overlay.height = Math.round(height * scale);
     this.overlay.style.width = `${width}px`;
     this.overlay.style.height = `${height}px`;
-    this.panel.layOut();
-    this.eye.setArea({ width, height, top });
-    this.minimap.layOut(top);
+    this.eye.setArea({ width, height });
+    this.minimap.layOut();
     // At once, because a canvas is empty after its size was set.
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.drawFrame();
@@ -780,8 +749,8 @@ export class BoardClient {
 
 function orderFor(tool: Tool, tile: Tile): Order {
   switch (tool) {
-    case "go":
-    case "sprint":
+    case "move":
+      return ["go", tile];
     case "shot":
     case "face":
       return [tool, tile];
@@ -803,7 +772,7 @@ function viewScene(view: View, planning: PlanningEvent): Scene {
     pawns: [
       ...view.own
         .filter(({ alive }) => alive)
-        .map(({ id, tile, facing, health }) => ({
+        .map(({ id, tile, facing, health, cone }) => ({
           id,
           side,
           at: tile,
@@ -811,7 +780,7 @@ function viewScene(view: View, planning: PlanningEvent): Scene {
           health,
           label: label(id),
           you: id === planning.you,
-          walked: null,
+          aim: cone?.target ?? null,
         })),
       ...view.enemies.map(({ id, side, tile, facing, health }) => ({
         id,
@@ -821,7 +790,7 @@ function viewScene(view: View, planning: PlanningEvent): Scene {
         health,
         label: label(id),
         you: false,
-        walked: null,
+        aim: null,
       })),
     ],
     stands: [],
@@ -859,41 +828,5 @@ function wayOf(preview: Preview, color: string, strong: boolean): Way {
     steps: preview.steps.flatMap(({ path, step }) => path.map(() => step)),
     color,
     strong,
-  };
-}
-
-/** `given` is how many orders the draft has. Any after them are only a probe. */
-function previewStrip(preview: Preview, given: number): Strip {
-  const { start, upkeep, steps, cones, banks } = preview;
-  const end = ["End", `banks ${banks}`];
-  for (const { width, from_step, to_step } of cones) {
-    if (from_step > steps.length) end.push(`${width}: armed next turn`);
-    else if (to_step === null) end.push(`${width}: still up`);
-  }
-
-  return {
-    start: [
-      "Start",
-      `${start.points} pts`,
-      `bank ${start.bank}`,
-      `upkeep paid ${upkeep}`,
-    ],
-    cells: steps.map((step) => ({
-      step: step.step,
-      action:
-        actionText(step.action, step.width) +
-        (step.hit_pct === null ? "" : ` ${step.hit_pct}%`),
-      order: step.order === null ? null : step.order + 1,
-      tentative: step.order !== null && step.order >= given,
-      points: step.points,
-      bank: step.bank,
-      cones: cones.map(({ width, from_step, to_step }) => {
-        if (step.step < from_step) return { label: width, armed: false };
-        if (to_step !== null && step.step > to_step) return null;
-        return { label: `${width}: armed`, armed: true };
-      }),
-      playing: false,
-    })),
-    end,
   };
 }

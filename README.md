@@ -25,13 +25,16 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 
 ## Controls
 
+The panel at the bottom has a button for everything that a character can do, with its key and its cost. Click a tile to move there. For anything else, press a button and then click a tile; the next click is a move again.
+
 | Key | What it does |
 | --- | --- |
-| `G`, `S` | Go, or sprint, to the tile that you click next |
+| `G` | Move to the tile that you click next. That is also what a click does when nothing is chosen |
 | `1`, `2`, `3` | Overwatch towards the tile that you click next: narrow, medium, wide |
 | `F` | Shoot at the tile that you click next |
 | `T` | Turn on the spot towards the tile that you click next |
-| `W` | Wait one step |
+| `Esc`, right click | Back to moving |
+| `X` | Wait one step |
 | `K` | Hold the cone that is up, or not |
 | `Z` or `Backspace` | Take back the last order |
 | `C` | Take back all orders |
@@ -39,11 +42,13 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 | `V` | Show the last action phase again; once more to stop |
 | `H` | Show or hide the keys |
 | Wheel | Zoom |
-| Arrow keys, or drag with the right or middle button | Scroll |
+| `W`, `A`, `S`, `D`, the arrow keys, or drag with the right or middle button | Scroll |
 | `Q`, `E` | Turn the view by a quarter |
 | `Space` | Bring the view back to your character |
 
-Point at a tile to see what a click would do, and at a step of the strip to see where you are then. The tiles with a blue tint are those that you would see from where the plan leaves you, and the yellow arrow is the way you would face.
+Each dot is a point of this turn: a full one is left, an empty one is spent by your plan, and a crossed one pays for the cone that you hold. The green diamonds are banked points. They are spent by themselves: the first steps of a move take one each and cover two tiles.
+
+Point at a tile to see what a click would do, and at an order of the list to see where you are after it. The tiles with a blue tint are those that you would see from where the plan leaves you, and the yellow arrow is the way you would face.
 
 Zoomed in, the small map shows the whole board. Click on it to look somewhere else.
 

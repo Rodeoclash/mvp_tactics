@@ -2,6 +2,8 @@ defmodule TacticsWeb.RoomLive do
   @moduledoc false
   use TacticsWeb, :live_view
 
+  import TacticsWeb.Panel
+
   alias Tactics.Rooms
 
   @kinds %{"sentry" => :sentry, "patrol" => :patrol, "hunter" => :hunter}
@@ -48,31 +50,10 @@ defmodule TacticsWeb.RoomLive do
   @impl true
   def render(%{page: :match} = assigns) do
     ~H"""
-    <main
-      id="match"
-      phx-window-keydown={can_ready?(@match) && "ready"}
-      phx-key="Enter"
-      phx-throttle="500"
-      phx-value-ready={to_string(not ready?(@match))}
-    >
-      <header id="match-header" data-phase={@match.phase} data-turn={@match.turn}>
-        <span id="turn">Turn {@match.turn} of {@match.max_turns}</span>
-        <span id="phase">{phase_text(@match)}</span>
-        <span :if={@match.seconds_left} id="seconds-left">{@match.seconds_left} s</span>
-        <span :if={@match.phase == :planning} id="ready-list">Ready: {ready_names(@match)}</span>
-        <button
-          :if={can_ready?(@match)}
-          id="ready-button"
-          phx-click="ready"
-          phx-value-ready={to_string(not ready?(@match))}
-        >
-          {if ready?(@match), do: "Unready", else: "Ready"} (Enter)
-        </button>
-        <span :if={not @match.alive} id="dead">You are dead, and watch</span>
-        <strong :if={@match.outcome} id="outcome">{outcome_text(@match.outcome)}</strong>
-        <button :if={@match.outcome} id="back-to-lobby" phx-click="back_to_lobby">Back to the lobby</button>
-      </header>
+    <main id="match">
       <div id="board" phx-hook="Board" phx-update="ignore"></div>
+      <.keys_help />
+      <.panel match={@match} />
     </main>
     """
   end
@@ -207,29 +188,28 @@ defmodule TacticsWeb.RoomLive do
   defp notice(:match_running), do: "A match is running. You can join when it has ended."
   defp notice(:replaced), do: "You opened this room in another tab, and play there now."
 
-  defp phase_text(%{phase: :planning}), do: "Planning"
-  defp phase_text(%{phase: :action}), do: "Action"
-  defp phase_text(%{phase: :ended}), do: "Ended"
-
-  defp outcome_text(:draw), do: "Draw"
-  defp outcome_text({:won, :a}), do: "Squad A won"
-  defp outcome_text({:won, :b}), do: "Squad B won"
-  defp outcome_text({:won, :hostile}), do: "The hostiles won"
-
-  defp can_ready?(match), do: match.phase == :planning and match.alive
-  defp ready?(match), do: match.you in match.ready
-
-  defp ready_names(%{ready: []}), do: "nobody"
-  defp ready_names(match), do: Enum.map_join(match.ready, ", ", &match.names[&1])
-
   ## From the browser
 
   @impl true
-  def handle_event("draft", params, socket), do: {:reply, plan(:draft, params, socket), socket}
-  def handle_event("probe", params, socket), do: {:reply, plan(:probe, params, socket), socket}
+  def handle_event("draft", params, socket) do
+    draft = Map.take(params, ["hold", "orders"])
+    reply = plan(:draft, draft, socket)
+
+    changes =
+      case reply do
+        %{ok: true, preview: preview} -> %{draft: draft, preview: preview, refusal: nil}
+        %{ok: false, reason: reason} -> %{refusal: reason}
+      end
+
+    {:reply, reply, update_match(socket, changes)}
+  end
+
+  def handle_event("probe", params, socket) do
+    {:reply, plan(:probe, Map.take(params, ["hold", "orders"]), socket), socket}
+  end
 
   def handle_event("ready", %{"ready" => ready}, socket) when ready in ["true", "false"] do
-    act(socket, {:ready, ready == "true"})
+    socket |> update_match(%{refusal: nil}) |> act({:ready, ready == "true"})
   end
 
   def handle_event("side", %{"side" => side}, socket) when is_map_key(@sides, side) do
@@ -262,12 +242,16 @@ defmodule TacticsWeb.RoomLive do
     end
   end
 
-  defp plan(kind, params, socket) do
-    case Rooms.act(socket.assigns.room_id, socket.assigns.token, {kind, Map.take(params, ["hold", "orders"])}) do
+  defp plan(kind, draft, socket) do
+    case Rooms.act(socket.assigns.room_id, socket.assigns.token, {kind, draft}) do
       {:ok, preview} -> %{ok: true, preview: preview}
-      {:error, reason} -> %{ok: false, reason: reason}
+      {:error, reason} -> %{ok: false, reason: reason, text: refusal_text(reason)}
     end
   end
+
+  # A draft can still be on its way when the match leaves the page.
+  defp update_match(%{assigns: %{match: nil}} = socket, _changes), do: socket
+  defp update_match(socket, changes), do: update(socket, :match, &Map.merge(&1, changes))
 
   ## From the room
 
@@ -286,10 +270,22 @@ defmodule TacticsWeb.RoomLive do
   defp room_event({:lobby, lobby}, socket), do: assign(socket, page: :lobby, lobby: lobby, match: nil)
 
   defp room_event({:planning, payload}, socket) do
+    %{match: last_match} = socket.assigns
+
     match =
       payload
-      |> Map.take([:turn, :max_turns, :you, :alive, :names, :ready])
-      |> Map.merge(%{phase: :planning, outcome: nil, seconds_left: nil})
+      |> Map.take([:turn, :max_turns, :max_health, :constants, :you, :alive, :names, :ready, :draft, :preview])
+      |> Map.merge(%{
+        phase: :planning,
+        side: payload.view.side,
+        squad: squad(payload.view),
+        # Why the last order was refused
+        refusal: nil,
+        outcome: nil,
+        seconds_left: nil,
+        # Whether there is a turn to show again
+        played?: last_match != nil and last_match.played?
+      })
 
     socket
     |> assign(page: :match, match: match)
@@ -301,13 +297,13 @@ defmodule TacticsWeb.RoomLive do
   defp room_event({:team_draft, payload}, socket), do: push_event(socket, "team_draft", payload)
 
   defp room_event({:ready, %{ready: ready}}, socket) do
-    socket |> update(:match, &%{&1 | ready: ready}) |> push_locked()
+    socket |> update_match(%{ready: ready}) |> push_locked()
   end
 
   defp room_event({:action, payload}, socket) do
     socket
     |> assign(tick: nil)
-    |> update(:match, &%{&1 | phase: :action, seconds_left: nil})
+    |> update_match(%{phase: :action, seconds_left: nil, refusal: nil, played?: true})
     |> push_event("action", payload)
   end
 
@@ -315,13 +311,23 @@ defmodule TacticsWeb.RoomLive do
     %{outcome: outcome, view: view} = payload
 
     socket
-    |> update(:match, &%{&1 | phase: :ended, outcome: outcome})
+    |> update_match(%{phase: :ended, outcome: outcome, squad: squad(view)})
     |> push_event("ended", %{outcome: with({:won, side} <- outcome, do: side), view: view})
   end
 
   defp room_event({:replaced, _}, socket), do: assign(socket, page: :replaced, match: nil, tick: nil)
 
-  defp push_locked(socket), do: push_event(socket, "locked", %{locked: ready?(socket.assigns.match)})
+  # Health changes only once a turn has been played, so the panel never runs ahead of the board.
+  defp squad(view) do
+    for %{id: id, health: health, alive: alive, cone: cone} <- view.own do
+      %{id: id, health: health, alive: alive, cone?: cone != nil}
+    end
+  end
+
+  defp push_locked(socket) do
+    %{you: you, ready: ready} = socket.assigns.match
+    push_event(socket, "locked", %{locked: you in ready})
+  end
 
   defp count_down(socket, seconds) do
     tick =
@@ -331,6 +337,6 @@ defmodule TacticsWeb.RoomLive do
         ref
       end
 
-    socket |> assign(tick: tick) |> update(:match, &%{&1 | seconds_left: seconds})
+    socket |> assign(tick: tick) |> update_match(%{seconds_left: seconds})
   end
 end

@@ -11,6 +11,7 @@ defmodule TacticsWeb.HomeLive do
       <h1>Isometric tactics</h1>
       <p>Create a room and share its link. Play alone against hostiles, or with others.</p>
       <button id="create-room" phx-click="create">Create room</button>
+      <p><.link href={~p"/demos"}>Recorded matches</.link></p>
     </main>
     """
   end
