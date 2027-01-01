@@ -49,22 +49,23 @@ defmodule TacticsWeb.RoomLiveTest do
     assert Enum.sort(shown) == constants |> Keyword.take(Map.keys(shown)) |> Enum.sort()
     assert_push_event(ann, "locked", %{locked: false})
     assert has_element?(ann, "#board[phx-hook=Board]")
-    assert dots(ann) == %{"left" => 8}
+    assert steps(ann) == List.duplicate("idle", 8)
+    assert has_element?(ann, "#clock", "Turn 1 of")
 
-    walk = %{"hold" => false, "orders" => [["go", [3, 11]]]}
+    walk = %{"move" => [3, 11], "aim" => nil}
     render_hook(ann, "draft", walk)
     assert_reply(ann, %{ok: true, preview: %{end: %{tile: [3, 11]}}})
-    assert dots(ann) == %{"left" => 7, "spent" => 1}
-    assert has_element?(ann, "#order-1[data-step='1']", "Move 1 tile")
+    assert steps(ann) == ["move" | List.duplicate("idle", 7)]
+    assert has_element?(ann, "#plan-words", "Move 1 tile, without an aim.")
 
     # A probe is for the board alone.
-    nowhere = %{walk | "orders" => [["go", [0, 0]]]}
+    nowhere = %{walk | "move" => [0, 0]}
     render_hook(ann, "probe", nowhere)
     assert_reply(ann, %{ok: false, reason: :not_walkable, text: "Nobody can stand there"})
     refute has_element?(ann, "#refusal")
     render_hook(ann, "draft", nowhere)
     assert has_element?(ann, "#refusal", "Nobody can stand there")
-    assert has_element?(ann, "#order-1", "Move 1 tile")
+    assert has_element?(ann, "#plan-words", "Move 1 tile")
     render_hook(ann, "draft", walk)
     refute has_element?(ann, "#refusal")
 
@@ -72,7 +73,7 @@ defmodule TacticsWeb.RoomLiveTest do
     catch_up(room_id, [ann])
     assert_push_event(ann, "locked", %{locked: true})
     assert has_element?(ann, "#status", "locked in")
-    assert has_element?(ann, "#action-wait[disabled]")
+    assert has_element?(ann, "#action-aim[disabled]")
     # Of another squad nothing is told.
     refute has_element?(bob, "#panel", "Ann")
 
@@ -86,21 +87,25 @@ defmodule TacticsWeb.RoomLiveTest do
     assert has_element?(cat, "#notice", "A match is running")
   end
 
-  test "the panel tells where points went: the plan, a held cone, and the bank" do
+  test "the panel tells the plan, and that an aim is held over the end of a turn" do
     room_id = room()
     path = ~p"/r/#{room_id}"
     {_, ann} = enter(path, "Ann")
     {_, bob} = enter(path, "Bob")
     for {view, squad} <- [{ann, "a"}, {bob, "a"}], do: view |> element("#join-#{squad}") |> render_click()
     ann |> element("#add-sentry") |> render_click()
+
+    ann |> element("#gun-shotgun") |> render_click()
+    assert has_element?(ann, "#gun-shotgun[aria-pressed=true]")
+    assert has_element?(bob, "#player-1 .player-gun", "Shotgun")
     for view <- [ann, bob], do: view |> element("#lobby-ready") |> render_click()
 
-    assert has_element?(ann, "#action-hold[disabled]")
-    watch = %{"hold" => false, "orders" => [["wait"], ["overwatch", [5, 11], "medium"]]}
-    render_hook(ann, "draft", watch)
-    assert has_element?(ann, "#order-2[data-step='3']", "Overwatch medium, up from step 4")
-    assert has_element?(ann, "#order-2 b", "2 points")
-    assert has_element?(ann, "#banks", "4")
+    assert has_element?(ann, "#gun", "Shotgun")
+    assert has_element?(bob, "#mate-1 .mate-gun", "Shotgun")
+    assert has_element?(ann, "#action-clear[disabled]")
+    render_hook(ann, "draft", %{"move" => [4, 11], "aim" => [5, 9]})
+    assert has_element?(ann, "#plan-words", "Move 2 tiles, then aim. Armed in step 4. Up to 3 shots.")
+    assert steps(ann) == ["move", "move", "arm" | List.duplicate("armed", 5)]
 
     ann |> element("#ready-button") |> render_click()
     assert has_element?(ann, "#status", "Waiting for Bob")
@@ -109,23 +114,18 @@ defmodule TacticsWeb.RoomLiveTest do
     catch_up(room_id, [ann])
     assert_push_event(ann, "planning", %{turn: 2})
 
-    # The cone is held unless the player says otherwise, until the plan acts in step 1.
-    assert dots(ann) == %{"left" => 2, "upkeep" => 6, "banked" => 4}
-    assert has_element?(ann, "#action-hold[aria-pressed=true]", "6 points")
-    render_hook(ann, "draft", %{"hold" => true, "orders" => [["go", [5, 11]]]})
-    assert dots(ann) == %{"left" => 6, "spent" => 2, "banked" => 3, "banked-spent" => 1}
-    assert has_element?(ann, "#order-1 b", "2 points + 1 banked")
-    assert has_element?(ann, "#action-hold[aria-pressed=false]", "drops")
+    assert has_element?(ann, "#plan-words", "Holding your aim. Armed in step 1. Up to 4 shots.")
+    render_hook(ann, "draft", %{"move" => [5, 11], "aim" => nil})
+    assert has_element?(ann, "#plan-words", "Move 1 tile, without an aim.")
   end
 
-  # How many there are of each.
-  defp dots(view) do
+  # What the bar says of each step.
+  defp steps(view) do
     view
     |> render()
     |> LazyHTML.from_document()
-    |> LazyHTML.query(".dots [data-state]")
+    |> LazyHTML.query("#steps [data-state]")
     |> LazyHTML.attribute("data-state")
-    |> Enum.frequencies()
   end
 
   test "says so when there is no such room" do

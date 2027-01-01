@@ -27,19 +27,15 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 
 ## Controls
 
-The panel at the bottom has a button for everything that a character can do, with its key and its cost. Click a tile to move there. For anything else, press a button and then click a tile; the next click is a move again.
+Pick a gun in the lobby: it decides how wide and how far you aim, and how fast you fire. In a match, a plan is one move and then one aim. Click a tile to move there, then click a tile to aim at. The gun fires by itself at enemies in its cone once it is armed, so the shorter the move, the sooner and the more often it fires. Either can be left out: for an aim without a move, press **Aim** first. A plan without both keeps the cone that is up.
 
 | Key | What it does |
 | --- | --- |
-| `G` | Move to the tile that you click next. That is also what a click does when nothing is chosen |
-| `1`, `2`, `3` | Overwatch towards the tile that you click next: narrow, medium, wide |
-| `F` | Shoot at the tile that you click next |
-| `T` | Turn on the spot towards the tile that you click next |
-| `Esc`, right click | Back to moving |
-| `X` | Wait one step |
-| `K` | Hold the cone that is up, or not |
-| `Z` or `Backspace` | Take back the last order |
-| `C` | Take back all orders |
+| Click | Moves to the tile, and with Aim chosen, aims at it. Another click with Aim chosen moves the aim |
+| `G` | Choose Move, to replace the move. The aim stays if it is still in range |
+| `F` | Choose Aim |
+| `Esc`, right click | Back from Aim to Move |
+| `C` | Clear the plan |
 | `Enter` | Ready, or not |
 | `V` | Show the last action phase again; once more to stop |
 | `H` | Show or hide the keys |
@@ -48,9 +44,7 @@ The panel at the bottom has a button for everything that a character can do, wit
 | `Q`, `E` | Turn the view by a quarter |
 | `Space` | Bring the view back to your character |
 
-Each dot is a point of this turn: a full one is left, an empty one is spent by your plan, and a crossed one pays for the cone that you hold. The green diamonds are banked points. They are spent by themselves: the first steps of a move take one each and cover two tiles.
-
-Point at a tile to see what a click would do, and at an order of the list to see where you are after it. The tiles with a blue tint are those that you would see from where the plan leaves you, and the yellow arrow is the way you would face.
+The bar in the panel has a cell for each step of the turn, coloured by what your character does in it: moving, opening a door, arming, armed, or standing. Point at a cell to see where you are after that step, and at a tile to see what a click would do. The tiles with a blue tint are those that you would see from where the plan leaves you.
 
 Zoomed in, the small map shows the whole board. Click on it to look somewhere else.
 

@@ -13,13 +13,67 @@ main {
   text-align: left;
 }
 
-/* A match: the board, and the panel under it */
+/* The numbers of a gun, in the lobby and in the panel */
+
+.gun-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin: 0;
+}
+.gun-numbers div {
+  display: flex;
+  gap: 4px;
+}
+.gun-numbers dd {
+  margin: 0;
+  font-weight: bold;
+}
+
+/* The lobby */
+
+#squads {
+  display: flex;
+  gap: 48px;
+}
+#guns button {
+  width: 180px;
+  margin-right: 8px;
+  padding: 8px 12px;
+  border: 2px solid #b6bdc9;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #14171c;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+#guns button[aria-pressed="true"] {
+  border-color: #1d6fd0;
+  background: #e3eefb;
+}
+#guns .gun-numbers {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+}
+#guns .gun-numbers div {
+  justify-content: space-between;
+}
+.player-gun {
+  color: #59606c;
+}
+
+/* A match: the board with the clock over it, and the panel under it */
 
 #match {
+  /* Of the board at least. In a window that is too short for it the page scrolls. */
+  --least-board: 260px;
+  --panel: 176px;
   position: relative;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 224px;
-  height: 100vh;
+  grid-template-rows: minmax(0, 1fr) var(--panel);
+  height: max(100vh, calc(var(--least-board) + var(--panel)));
   padding: 0;
   overflow: hidden;
   background: #14171c;
@@ -63,6 +117,40 @@ main {
   display: none;
 }
 
+#clock {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 130px;
+  padding: 4px 16px 6px;
+  translate: -50%;
+  border-radius: 0 0 6px 6px;
+  background: #0d1014d9;
+  line-height: 1.1;
+  pointer-events: none;
+}
+#clock #turn {
+  color: #b6bdc9;
+  font-size: 14px;
+}
+#clock #seconds-left {
+  font-size: 44px;
+  font-variant-numeric: tabular-nums;
+}
+#clock #phase {
+  padding: 4px 0;
+  font-size: 24px;
+}
+#clock.urgent {
+  background: #b3262b;
+}
+#clock.urgent #turn {
+  color: inherit;
+}
+
 #keys-help {
   /* Shown by the button, which makes it a grid */
   display: none;
@@ -89,7 +177,7 @@ main {
 
 #panel {
   display: grid;
-  grid-template-columns: 212px minmax(0, 1fr) 168px 136px;
+  grid-template-columns: 232px minmax(0, 1fr) 126px 180px 148px;
   min-height: 0;
   background: #1c2027;
   border-top: 2px solid #59606c;
@@ -125,6 +213,9 @@ main {
   color: #7d8694;
   cursor: default;
 }
+#panel button:enabled:not([aria-pressed="true"]):hover {
+  background: #434b59;
+}
 #panel kbd {
   padding: 0 4px;
   border: 1px solid currentColor;
@@ -157,12 +248,28 @@ main {
   color: var(--side);
   font-weight: bold;
 }
+#gun {
+  margin-top: auto;
+}
+#gun .gun-numbers {
+  margin-top: 2px;
+  font-size: 12px;
+}
+#gun .gun-numbers dt {
+  color: #b6bdc9;
+}
+
 #view-buttons {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 4px;
-  margin-top: auto;
   font-size: 12px;
+}
+#panel #view-buttons button {
+  flex: 1;
+  padding: 0 6px;
+  text-align: left;
 }
 
 #panel .health {
@@ -197,70 +304,23 @@ main {
   flex-direction: column;
   gap: 5px;
 }
-#points {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 14px;
-}
-#panel .dots {
-  display: inline-flex;
-  gap: 5px;
-}
-#panel .dots i {
-  width: 16px;
-  height: 16px;
-  box-sizing: border-box;
-  border: 2px solid #ffffff;
-  border-radius: 50%;
-}
-#panel .dots [data-state="left"] {
-  background: #ffffff;
-}
-#panel .dots [data-state="spent"] {
-  border-color: #7d8694;
-}
-/* A cross in the colour of a cone: taken before the plan began */
-#panel .dots [data-state="upkeep"] {
-  border-color: #ffb35c;
-  background:
-    linear-gradient(45deg, #0000 42%, #ffb35c 42% 58%, #0000 58%),
-    linear-gradient(-45deg, #0000 42%, #ffb35c 42% 58%, #0000 58%);
-}
-#panel .dots [data-state^="banked"] {
-  width: 13px;
-  height: 13px;
-  border-color: #4de1c8;
-  border-radius: 0;
-  rotate: 45deg;
-}
-#panel .dots [data-state="banked"] {
-  background: #4de1c8;
-}
-#points-text {
-  font-size: 15px;
+#plan-words {
+  margin: 0;
+  font-size: 17px;
   font-weight: bold;
-}
-#bank {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding-left: 14px;
-  border-left: 1px solid #59606c;
-  color: #4de1c8;
-  font-weight: bold;
-}
-#banks {
-  margin-left: auto;
-  color: #b6bdc9;
+  line-height: 1.2;
 }
 
 #status,
 #refusal {
   height: 20px;
   margin: 0;
+  flex: none;
+  overflow: hidden;
   line-height: 20px;
   color: #b6bdc9;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #refusal {
   align-self: flex-start;
@@ -270,74 +330,66 @@ main {
   font-weight: bold;
 }
 
-#orders {
+/* One cell for each step of the turn, in the colour of what the character does in it */
+#steps {
   display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 4px;
-  min-height: 0;
-  margin: 0;
+  gap: 3px;
+  margin: 2px 0 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
-#orders li {
+#steps [data-step] {
+  flex: 1;
+  height: 10px;
+  background: var(--step);
+}
+#steps [data-step]:hover {
+  outline: 2px solid #ffffff;
+}
+#panel [data-state="move"] {
+  --step: #4d9bf0;
+}
+#panel [data-state="open"] {
+  --step: #b58cf0;
+}
+#panel [data-state="arm"] {
+  --step: #a8742c;
+}
+#panel [data-state="armed"] {
+  --step: #ffe14d;
+}
+#panel [data-state="idle"] {
+  --step: #4a515d;
+}
+#steps-legend i {
+  background: var(--step);
+}
+#steps-legend {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 2px 8px;
-  border: 1px solid #4a515d;
-  background: #282d36;
-}
-#orders li[data-step]:hover {
-  border-color: #ffe14d;
-}
-#orders small {
+  gap: 14px;
+  margin: 0;
+  padding: 0;
   color: #b6bdc9;
+  font-size: 11px;
+  list-style: none;
 }
-#orders em {
-  color: #ffb35c;
-  font-style: normal;
+#steps-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 8px;
+  margin-right: 5px;
 }
 
 #actions {
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
+  margin-top: auto;
 }
-#actions > * {
+#panel #actions button {
   flex: 1;
-  min-width: 0;
-}
-#actions > fieldset {
-  display: flex;
-  flex: 3;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-#actions legend {
-  width: 100%;
-  padding: 0;
-  color: #b6bdc9;
-  font-size: 11px;
-  text-align: center;
-}
-#actions .action {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  min-width: 0;
-  height: 58px;
-  padding: 4px 2px;
-  white-space: nowrap;
-}
-#actions .cost {
-  font-size: 11px;
+  height: 44px;
+  font-size: 16px;
+  font-weight: bold;
 }
 
 #panel .big-notice {
@@ -351,10 +403,6 @@ main {
 }
 #panel .big-notice strong {
   font-size: 26px;
-}
-
-#panel button:enabled:not([aria-pressed="true"]):hover {
-  background: #434b59;
 }
 
 #squad {
@@ -400,29 +448,16 @@ main {
   color: #8f98a6;
 }
 
-#turn-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-#turn {
-  font-weight: bold;
-}
-#phase {
+#squad .mate-gun {
   color: #b6bdc9;
+  font-size: 12px;
 }
-#seconds-left {
-  font-size: 30px;
-  font-weight: bold;
-}
-#seconds-left.urgent {
-  color: #ff7a7a;
+
+#ready-box {
+  display: flex;
 }
 #panel #ready-button {
   width: 100%;
-  height: 58px;
-  margin-top: auto;
   border-color: #6fdc6f;
   background: #2f6b3a;
   font-size: 17px;

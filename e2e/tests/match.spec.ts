@@ -2,14 +2,65 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { clickTile, enterRoom, recordSteps } from "./board";
 
 type Tile = [number, number];
+interface Plan {
+  move: Tile | null;
+  aim: Tile | null;
+  words: string;
+}
 
-/** Where each of them walks, turn by turn, and how many tiles that is. */
-const WALKS: { ada: Tile; bob: Tile; tiles: number }[] = [
-  { ada: [4, 14], bob: [31, 14], tiles: 3 },
-  { ada: [4, 17], bob: [31, 17], tiles: 3 },
-  { ada: [6, 17], bob: [29, 17], tiles: 2 },
-  { ada: [4, 17], bob: [31, 17], tiles: 2 },
-  { ada: [4, 14], bob: [31, 14], tiles: 3 },
+/**
+ * Turn by turn, in the room that squad A starts in, where no sentry sees them. Ada has a
+ * shotgun, and Bob has a rifle.
+ */
+const TURNS: { ada: Plan; bob: Plan }[] = [
+  {
+    ada: {
+      move: [4, 10],
+      aim: [4, 8],
+      words: "Move 2 tiles, then aim. Armed in step 4. Up to 3 shots.",
+    },
+    bob: {
+      move: [4, 13],
+      aim: [4, 15],
+      words: "Move 2 tiles, then aim. Armed in step 5. Up to 2 shots.",
+    },
+  },
+  {
+    ada: {
+      move: [2, 9],
+      aim: [5, 9],
+      words: "Move 2 tiles, then aim. Armed in step 4. Up to 3 shots.",
+    },
+    bob: {
+      move: [2, 14],
+      aim: null,
+      words: "Move 2 tiles, without an aim.",
+    },
+  },
+  {
+    ada: {
+      move: null,
+      aim: null,
+      words: "Holding your aim. Armed in step 1. Up to 4 shots.",
+    },
+    bob: {
+      move: null,
+      aim: [5, 14],
+      words: "Stay and aim. Armed in step 3. Up to 3 shots.",
+    },
+  },
+  {
+    ada: {
+      move: [5, 10],
+      aim: null,
+      words: "Move 3 tiles, without an aim.",
+    },
+    bob: {
+      move: [5, 13],
+      aim: [2, 13],
+      words: "Move 3 tiles, then aim. Armed in step 6. Up to 2 shots.",
+    },
+  },
 ];
 /** What the board shows in an action phase, one after the other. */
 const STEPS = ["1", "2", "3", "4", "5", "6", "7", "8", ""];
@@ -22,23 +73,22 @@ async function openPage(browser: Browser): Promise<Page> {
   return context.newPage();
 }
 
-async function planWalk(page: Page, turn: number, tile: Tile, tiles: number) {
+async function makePlan(page: Page, turn: number, plan: Plan) {
   const board = page.locator("#board");
   await expect(board).toHaveAttribute("data-turn", String(turn), {
     timeout: 15_000,
   });
   await expect(board).toHaveAttribute("data-phase", "planning");
-  await expect(page.locator("#orders li")).toHaveCount(0);
-  await clickTile(page, ...tile);
-  await expect(page.locator("#orders li")).toHaveText([
-    new RegExp(`Move ${tiles} tiles`),
-  ]);
+  if (plan.move) await clickTile(page, ...plan.move);
+  else await page.keyboard.press("f");
+  if (plan.aim) await clickTile(page, ...plan.aim);
+  await expect(page.locator("#plan-words")).toHaveText(plan.words);
 }
 
-test("two players play several turns, and reload while one plays", async ({
+test("two of a squad play several turns, and reload while one plays", async ({
   browser,
 }) => {
-  // Five turns, and the playback of each takes 4.5 seconds.
+  // Four turns, and the playback of each takes 4.5 seconds.
   test.setTimeout(90_000);
 
   const ada = await openPage(browser);
@@ -47,23 +97,33 @@ test("two players play several turns, and reload while one plays", async ({
   await ada.locator("#create-room").click();
   await enterRoom(ada, "Ada");
   await ada.locator("#join-a").click();
+  await ada.locator("#add-sentry").click();
+  await ada.locator("#gun-shotgun").click();
 
   const bob = await openPage(browser);
   await bob.goto(ada.url());
   await enterRoom(bob, "Bob");
-  await bob.locator("#join-b").click();
-  await expect(ada.locator("#side-b")).toContainText("Bob");
+  await expect(bob.locator("#side-a")).toContainText("Shotgun");
+  await bob.locator("#join-a").click();
+  await bob.locator("#gun-rifle").click();
+  await expect(ada.locator("#side-a")).toContainText("Rifle");
 
   await ada.locator("#lobby-ready").click();
   await expect(bob.locator("#side-a")).toContainText("ready");
   await bob.locator("#lobby-ready").click();
 
-  for (const [index, walk] of WALKS.entries()) {
+  for (const [index, plans] of TURNS.entries()) {
     const turn = index + 1;
     await Promise.all([
-      planWalk(ada, turn, walk.ada, walk.tiles),
-      planWalk(bob, turn, walk.bob, walk.tiles),
+      makePlan(ada, turn, plans.ada),
+      makePlan(bob, turn, plans.bob),
     ]);
+    const { move } = plans.bob;
+    if (move) {
+      await expect
+        .poll(() => ada.evaluate(() => window.__board?.mateEnds()))
+        .toEqual({ 2: move });
+    }
     const reloads = RELOADS[turn];
     const pages = { ada, bob };
     const stays = reloads === "ada" ? bob : ada;

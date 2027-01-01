@@ -3,65 +3,71 @@
 export type Tile = [number, number];
 /** Each of them -1, 0, or 1, and never both 0. */
 export type Direction = [number, number];
-export type Width = "narrow" | "medium" | "wide";
 export type Side = "a" | "b" | "hostile";
 
-export type Order =
-  | ["go", Tile]
-  | ["wait"]
-  | ["face", Tile]
-  | ["overwatch", Tile, Width]
-  | ["shot", Tile];
+export type GunId = "shotgun" | "smg" | "rifle";
 
-export interface Draft {
-  hold: boolean;
-  orders: Order[];
+export interface Gun {
+  id: GunId;
+  name: string;
+  cone: "narrow" | "medium" | "wide";
+  range: number;
+  /** Steps that it takes to come up, and from one shot to the next. */
+  arm: number;
+  cycle: number;
+  damage: number;
 }
 
-export type Action =
-  "move" | "open" | "sprint" | "wait" | "face" | "overwatch" | "shot";
+/** Without either, a cone that is up stays up. */
+export interface Draft {
+  move: Tile | null;
+  aim: Tile | null;
+}
+
+/** What somebody does in a step. */
+export type Action = "move" | "open" | "arm" | "armed" | "idle";
 
 export interface PreviewStep {
   step: number;
   action: Action;
-  target: Tile | null;
-  width: Width | null;
-  order: number | null;
+  /** After the step. */
   tile: Tile;
   facing: Direction;
-  points: number;
-  bank: number;
-  path: Tile[];
-  hit_pct: number | null;
 }
 
 export interface PreviewCone {
   target: Tile;
-  width: Width;
-  from_step: number;
-  to_step: number | null;
+  /** From where the plan leaves the character. */
   tiles: Tile[];
+  /** The first step in which it is armed. Past the last one, it is so in a later turn. */
+  from_step: number;
+  /** Whether it is the one that was up before. */
+  kept: boolean;
 }
 
 export interface Preview {
-  start: { tile: Tile; facing: Direction; points: number; bank: number };
-  upkeep: number;
+  start: { tile: Tile; facing: Direction };
+  gun: Gun;
+  /** `path` has the tiles entered, and `steps` counts those for doors too. */
+  move: { path: Tile[]; steps: number; complete: boolean } | null;
+  /** One for every step of the turn. */
   steps: PreviewStep[];
-  orders: { steps: number; complete: boolean }[];
-  banks: number;
-  cones: PreviewCone[];
+  cone: PreviewCone | null;
+  /** How often it could fire in this turn at most. */
+  shots: number;
   end: {
     tile: Tile;
     facing: Direction;
-    chances: [number, number, number][];
     sees: Tile[];
+    /** Of tiles in the cone only. */
+    chances: [number, number, number][];
   };
 }
 
 export interface Cone {
   target: Tile;
-  width: Width;
   tiles: Tile[];
+  armed: boolean;
 }
 
 export interface Body {
@@ -72,6 +78,7 @@ export interface Body {
 
 export interface Ghost extends Body {
   facing: Direction;
+  gun: GunId;
   turn: number;
 }
 
@@ -105,13 +112,14 @@ export interface OwnCharacter {
   facing: Direction;
   health: number;
   alive: boolean;
-  bank: number;
+  gun: GunId;
   cone: Cone | null;
 }
 
 export interface Enemy extends Body {
   facing: Direction;
   health: number;
+  gun: GunId;
 }
 
 export interface View {
@@ -130,6 +138,8 @@ export interface View {
 export interface Shot {
   from: Tile | null;
   shooter: number | null;
+  /** Null if the shooter was not seen. */
+  gun: GunId | null;
   to: Tile | null;
   target: number | null;
   hit: boolean | null;
@@ -139,8 +149,8 @@ export interface Shot {
 export interface StepView {
   step: number;
   own: (OwnCharacter & {
-    points: number;
-    did: { action: Action; target: Tile | null; width: Width | null };
+    did: Action;
+    /** The tile entered, if one was. */
     path: Tile[];
     stopped: boolean;
   })[];
@@ -163,15 +173,11 @@ export interface PlanningEvent {
   /** For texts only. */
   constants: {
     steps_per_turn: number;
-    points_per_turn: number;
+    move_max: number;
     sight_arc_deg: number;
-    weapon_range: number;
     sight_range: number;
-    face_points: number;
-    cone_narrow_setup: number;
-    cone_medium_setup: number;
-    cone_wide_setup: number;
   };
+  guns: Gun[];
   view: View;
   draft: Draft | null;
   preview: Preview | null;

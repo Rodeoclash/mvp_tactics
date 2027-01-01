@@ -52,6 +52,7 @@ defmodule TacticsWeb.RoomLive do
     ~H"""
     <main id="match">
       <div id="board" phx-hook="Board" phx-update="ignore"></div>
+      <.clock match={@match} />
       <.keys_help />
       <.panel match={@match} />
     </main>
@@ -72,28 +73,45 @@ defmodule TacticsWeb.RoomLive do
         <input id="share-link" type="text" readonly value={@share_link} size="50" />
       </p>
 
-      <section
-        :for={{side, title} <- [a: "Squad A", b: "Squad B", nil: "No squad yet"]}
-        id={"side-#{side || "none"}"}
-      >
-        <h2>{title}</h2>
-        <button
-          :if={side}
-          id={"join-#{side}"}
-          phx-click="side"
-          phx-value-side={side}
-          disabled={@me.side == side}
+      <div id="squads">
+        <section
+          :for={{side, title} <- [a: "Squad A", b: "Squad B", nil: "No squad yet"]}
+          id={"side-#{side || "none"}"}
         >
-          Join {title}
+          <h2>{title}</h2>
+          <button
+            :if={side}
+            id={"join-#{side}"}
+            phx-click="side"
+            phx-value-side={side}
+            disabled={@me.side == side}
+          >
+            Join {title}
+          </button>
+          <ul>
+            <li :for={player <- @lobby.players} :if={player.side == side} id={"player-#{player.id}"}>
+              {player.name}
+              <span :if={player.id == @me.id}>(you)</span>
+              <span class="player-gun">{find_gun(@lobby.guns, player.gun).name}</span>
+              <span :if={player.ready}>ready</span>
+              <span :if={not player.connected}>disconnected</span>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <section id="guns">
+        <h2>Your gun</h2>
+        <button
+          :for={gun <- @lobby.guns}
+          id={"gun-#{gun.id}"}
+          phx-click="gun"
+          phx-value-gun={gun.id}
+          aria-pressed={to_string(@me.gun == gun.id)}
+        >
+          <strong>{gun.name}</strong>
+          <.gun_numbers gun={gun} />
         </button>
-        <ul>
-          <li :for={player <- @lobby.players} :if={player.side == side} id={"player-#{player.id}"}>
-            {player.name}
-            <span :if={player.id == @me.id}>(you)</span>
-            <span :if={player.ready}>ready</span>
-            <span :if={not player.connected}>disconnected</span>
-          </li>
-        </ul>
       </section>
 
       <section id="side-hostile">
@@ -192,7 +210,7 @@ defmodule TacticsWeb.RoomLive do
 
   @impl true
   def handle_event("draft", params, socket) do
-    draft = Map.take(params, ["hold", "orders"])
+    draft = Map.take(params, ["move", "aim"])
     reply = plan(:draft, draft, socket)
 
     changes =
@@ -205,7 +223,7 @@ defmodule TacticsWeb.RoomLive do
   end
 
   def handle_event("probe", params, socket) do
-    {:reply, plan(:probe, Map.take(params, ["hold", "orders"]), socket), socket}
+    {:reply, plan(:probe, Map.take(params, ["move", "aim"]), socket), socket}
   end
 
   def handle_event("ready", %{"ready" => ready}, socket) when ready in ["true", "false"] do
@@ -215,6 +233,8 @@ defmodule TacticsWeb.RoomLive do
   def handle_event("side", %{"side" => side}, socket) when is_map_key(@sides, side) do
     act(socket, {:side, @sides[side]})
   end
+
+  def handle_event("gun", %{"gun" => gun}, socket), do: act(socket, {:gun, gun})
 
   def handle_event("add_hostile", %{"kind" => kind}, socket) when is_map_key(@kinds, kind) do
     act(socket, {:add_hostile, @kinds[kind]})
@@ -274,12 +294,12 @@ defmodule TacticsWeb.RoomLive do
 
     match =
       payload
-      |> Map.take([:turn, :max_turns, :max_health, :constants, :you, :alive, :names, :ready, :draft, :preview])
+      |> Map.take([:turn, :max_turns, :max_health, :constants, :guns, :you, :alive, :names, :ready, :draft, :preview])
       |> Map.merge(%{
         phase: :planning,
         side: payload.view.side,
         squad: squad(payload.view),
-        # Why the last order was refused
+        # Why the last change of the plan was refused
         refusal: nil,
         outcome: nil,
         seconds_left: nil,
@@ -319,9 +339,7 @@ defmodule TacticsWeb.RoomLive do
 
   # Health changes only once a turn has been played, so the panel never runs ahead of the board.
   defp squad(view) do
-    for %{id: id, health: health, alive: alive, cone: cone} <- view.own do
-      %{id: id, health: health, alive: alive, cone?: cone != nil}
-    end
+    for character <- view.own, do: Map.take(character, [:id, :health, :alive, :gun])
   end
 
   defp push_locked(socket) do

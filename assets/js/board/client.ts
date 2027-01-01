@@ -1,28 +1,23 @@
 import { Eye, type Point } from "./eye";
 import { Minimap } from "./minimap";
 import { drawOverlay } from "./overlay";
-import { coneTint, nameOf, Playback, type Recording } from "./playback";
-import type { Mark, Scene, Stand, Way } from "./scene";
+import { Plans } from "./plans";
+import { Playback, type Recording } from "./playback";
+import type { Scene } from "./scene";
 import { Stage } from "./stage";
 import type {
   ActionEvent,
   Draft,
   EndedEvent,
   LockedEvent,
-  Order,
   PlanningEvent,
   Preview,
   Reply,
   TeamDraftEvent,
   Tile,
-  View,
 } from "./wire";
 
 const PROBE_INTERVAL_MS = 80;
-
-const YOUR_COLOR = "#ffe14d";
-const TEAM_COLOR = "#4de1c8";
-const SEES_COLOR = "#6fb7ff";
 
 /** Which way the view goes, to the right and down. */
 const SCROLL_KEYS: Record<string, [number, number]> = {
@@ -43,10 +38,12 @@ const ZOOM_SPEED = 0.0015;
 const WHEEL_LINE = 33;
 
 /** What the next click on a tile does. Each is the command of a button, too. */
-const TOOLS = ["move", "narrow", "medium", "wide", "shot", "face"] as const;
+const TOOLS = ["move", "aim"] as const;
 type Tool = (typeof TOOLS)[number];
 type Phase = "waiting" | "planning" | "action" | "ended";
 type Push = (event: "draft" | "probe", draft: Draft) => Promise<Reply>;
+
+const NO_PLAN: Draft = { move: null, aim: null };
 
 const NO_ANSWER = {
   ok: false,
@@ -60,21 +57,20 @@ declare global {
     __board?: {
       /** Where the middle of a tile is, in pixels of the viewport. */
       tileCenter(x: number, y: number): Point;
-      /** Whether nothing is moving, or about to: no other picture was asked for. */
+      /** Whether the view is at rest, so that a tile stays where it is. */
       isStill(): boolean;
+      /** Where the plan of each teammate ends, by its id, as it is drawn. */
+      mateEnds(): Record<string, Tile>;
     };
   }
 }
 
-interface Edit {
-  change: (draft: Draft) => Draft;
-  /** What was chosen for it. It is chosen again if the server refuses. */
-  tool: Tool;
-}
+/** A click on a tile, or no tile to take the whole plan back. */
+type Edit = { tool: Tool; tile: Tile } | { tool: null };
 
 /**
  * The board of one player, and what the keys and the buttons of the panel do. It keeps what
- * it was sent and the orders that were given. Nothing about the game is worked out here.
+ * it was sent and the plan that was made. Nothing about the game is worked out here.
  * docs/hud.md says how it shares the work with the page.
  */
 export class BoardClient {
@@ -87,6 +83,8 @@ export class BoardClient {
   private readonly caption = document.createElement("div");
   private readonly observer: ResizeObserver;
   private frame: number | null = null;
+  /** The view was moved, or still moves. */
+  private viewMoves = false;
 
   /** Where the mouse is on the canvas. */
   private mouse: Point | null = null;
@@ -103,21 +101,23 @@ export class BoardClient {
   private playback: Playback | null = null;
   private shownStep = -1;
 
-  private draft: Draft = { hold: false, orders: [] };
+  private draft = NO_PLAN;
   private preview: Preview | null = null;
   private team = new Map<number, Preview>();
+  private readonly plans = new Plans();
   private locked = false;
   /** The last draft got no answer. What the server refuses, the page shows. */
   private unanswered = false;
 
   private tool: Tool = "move";
   private hover: Tile | null = null;
+  /** Of the bar of steps in the panel, the one under the mouse. */
   private pointedStep: number | null = null;
 
   /** Changes of the draft that wait for the answer to the one before them. */
   private edits: Edit[] = [];
   private sending = false;
-  /** Ready was pressed while some of them waited. The page would lock the plan without those. */
+  /** Ready was pressed while one was on its way. The page would lock the plan without those after it. */
   private heldReady: HTMLButtonElement | null = null;
   /** Goes up with each planning phase, so that answers to an earlier one are dropped. */
   private epoch = 0;
@@ -134,18 +134,10 @@ export class BoardClient {
     "view-left": () => this.turnView(-1),
     "view-right": () => this.turnView(1),
     centre: () => this.centreOnYou(true),
-    wait: () => this.give(["wait"]),
-    undo: () =>
-      this.edit(({ hold, orders }) => ({ hold, orders: orders.slice(0, -1) })),
-    clear: () => this.edit(({ hold }) => ({ hold, orders: [] })),
-    hold: () => this.edit(({ hold, orders }) => ({ hold: !hold, orders })),
+    move: () => this.choose("move"),
+    aim: () => this.choose("aim"),
+    clear: () => this.clear(),
     replay: () => this.toggleReplay(),
-    ...Object.fromEntries(
-      TOOLS.map((tool) => [
-        tool,
-        () => this.choose(tool === this.tool ? "move" : tool),
-      ]),
-    ),
   };
 
   constructor(
@@ -200,7 +192,11 @@ export class BoardClient {
     window.addEventListener("blur", this.onBlur);
     window.__board = {
       tileCenter: (x, y) => this.tileCenter(x, y),
-      isStill: () => this.frame === null,
+      isStill: () => !this.viewMoves,
+      mateEnds: () =>
+        Object.fromEntries(
+          [...this.team].map(([id, { end }]) => [id, end.tile]),
+        ),
     };
 
     this.refresh();
@@ -232,12 +228,13 @@ export class BoardClient {
     this.ended = null;
     this.playback = null;
     this.probe = null;
-    this.draft = event.draft ?? { hold: false, orders: [] };
+    this.draft = event.draft ?? NO_PLAN;
     this.preview = event.preview;
     this.team = new Map(event.team.map(({ id, preview }) => [id, preview]));
     this.locked = event.you !== null && event.ready.includes(event.you);
     this.unanswered = false;
-    this.tool = "move";
+    // It is somebody who comes back that has a move already.
+    this.tool = this.draft.move ? "aim" : "move";
     const { map } = event.view;
     this.eye.setMap(map.width, map.height, map.levels.length);
     this.centreOnYou(!first);
@@ -252,10 +249,7 @@ export class BoardClient {
 
   onLocked({ locked }: LockedEvent): void {
     this.locked = locked;
-    if (locked) {
-      this.edits = [];
-      this.tool = "move";
-    }
+    if (locked) this.edits = [];
     this.askProbe();
     this.refresh();
   }
@@ -265,7 +259,6 @@ export class BoardClient {
     this.edits = [];
     this.heldReady = null;
     this.unanswered = false;
-    this.tool = "move";
     // The planning phase always comes first, also for somebody who joins late.
     if (this.planning) {
       const names = { ...this.planning.names, ...event.names };
@@ -339,6 +332,7 @@ export class BoardClient {
       dy += SCROLL_KEYS[key][1];
     }
     this.eye.steer(dx, dy);
+    this.viewMoves = true;
     this.requestDraw();
   }
 
@@ -350,9 +344,10 @@ export class BoardClient {
       this.stopReplay();
       return;
     }
-    this.give(orderFor(this.tool, tile));
-    // A choice is for one click.
-    this.tool = "move";
+    if (!this.canPlan()) return;
+    this.edit({ tool: this.tool, tile });
+    // At once, so that a second click is the aim though the server has not answered yet.
+    this.tool = "aim";
     this.refresh();
   };
 
@@ -360,7 +355,7 @@ export class BoardClient {
     const { target } = event;
     if (!(target instanceof Element)) return;
     const ready = target.closest<HTMLButtonElement>("#ready-button");
-    if (ready && this.edits.length > 0) {
+    if (ready && this.sending) {
       // LiveView listens on the window.
       event.stopPropagation();
       this.heldReady = ready;
@@ -371,7 +366,7 @@ export class BoardClient {
     this.commands[button.dataset.command ?? ""]();
   };
 
-  /** Shows where the character is after the order of the list that the mouse is on. */
+  /** Shows where the character is after the step of the bar that the mouse is on. */
   private pointAt(target: EventTarget | null): void {
     const row = target instanceof Element && target.closest("[data-step]");
     const step = row instanceof HTMLElement ? Number(row.dataset.step) : null;
@@ -417,6 +412,14 @@ export class BoardClient {
     this.refresh();
   }
 
+  private clear(): void {
+    this.stopReplay();
+    if (!this.canPlan()) return;
+    this.edit({ tool: null });
+    this.tool = "move";
+    this.refresh();
+  }
+
   private turnView(quarters: number): void {
     this.eye.setSide(this.eye.side + quarters);
     this.viewMoved();
@@ -425,15 +428,19 @@ export class BoardClient {
   /** What is under the mouse is another tile now. */
   private viewMoved(): void {
     if (this.mouse) this.setHover(this.tileAt(this.mouse));
+    this.viewMoves = true;
     this.requestDraw();
   }
 
   private centreOnYou(gliding: boolean): void {
-    const you = this.planning?.you;
-    const pawns = this.scene(performance.now())?.pawns;
-    const pawn = pawns?.find(({ id }) => id === you);
-    if (!pawn) return;
-    const [x, y] = [pawn.at[0] + 0.5, pawn.at[1] + 0.5];
+    // In an action phase, where the character is by now.
+    const pawns = this.playback?.scene(performance.now()).pawns;
+    const pawn = pawns?.find(({ you }) => you);
+    const view = this.ended?.view ?? this.planning?.view;
+    const own = view?.own.find(({ id }) => id === this.planning?.you);
+    const tile = pawn?.at ?? own?.tile;
+    if (!tile) return;
+    const [x, y] = [tile[0] + 0.5, tile[1] + 0.5];
     if (gliding) this.eye.moveTo(x, y);
     else this.eye.centre(x, y);
     this.viewMoved();
@@ -458,14 +465,8 @@ export class BoardClient {
     );
   }
 
-  private give(order: Order): void {
-    this.edit(({ hold, orders }) => ({ hold, orders: [...orders, order] }));
-  }
-
-  private edit(change: (draft: Draft) => Draft): void {
-    this.stopReplay();
-    if (!this.canPlan()) return;
-    this.edits.push({ change, tool: this.tool });
+  private edit(edit: Edit): void {
+    this.edits.push(edit);
     if (!this.sending) void this.sendEdits();
   }
 
@@ -474,8 +475,7 @@ export class BoardClient {
     const { epoch } = this;
     this.sending = true;
     for (let edit = this.edits.shift(); edit; edit = this.edits.shift()) {
-      const draft = edit.change(this.draft);
-      const reply = await this.ask("draft", draft);
+      const { draft, reply } = await this.askFor("draft", edit);
       if (epoch !== this.epoch) return;
 
       if (reply.ok) {
@@ -484,13 +484,15 @@ export class BoardClient {
       } else {
         // The plan is not what it was when Ready was pressed.
         this.heldReady = null;
-        if (this.tool === "move" && this.edits.length === 0) {
-          this.tool = edit.tool;
+        if (edit.tool === "move") {
+          // The aims clicked after it were meant for where it would have ended.
+          while (this.edits[0]?.tool === "aim") this.edits.shift();
+          if (this.edits.length === 0) this.tool = "move";
         }
       }
       this.unanswered = !reply.ok && reply.reason === NO_ANSWER.reason;
-      // The next question waits until the mouse moves on. Asked now, the order that was
-      // just given would show twice.
+      // The next question waits until the mouse moves on. Asked now, it would be about an aim
+      // at the tile that was just clicked to move to.
       this.probeNumber++;
       this.probe = null;
       this.refresh();
@@ -499,6 +501,23 @@ export class BoardClient {
     const ready = this.heldReady;
     this.heldReady = null;
     ready?.click();
+  }
+
+  /** A new move keeps the aim if the server takes the two together. */
+  private async askFor(
+    event: "draft" | "probe",
+    edit: Edit,
+  ): Promise<{ draft: Draft; reply: Reply }> {
+    const draft = edit.tool
+      ? { ...this.draft, [edit.tool]: edit.tile }
+      : NO_PLAN;
+    const reply = await this.ask(event, draft);
+    const isRefused = !reply.ok && reply.reason !== NO_ANSWER.reason;
+    if (!isRefused || edit.tool !== "move" || !draft.aim) {
+      return { draft, reply };
+    }
+    const moveOnly = { ...draft, aim: null };
+    return { draft: moveOnly, reply: await this.ask(event, moveOnly) };
   }
 
   private async ask(event: "draft" | "probe", draft: Draft): Promise<Reply> {
@@ -530,20 +549,14 @@ export class BoardClient {
 
   private async sendProbe(): Promise<void> {
     this.probeTimer = undefined;
-    const { hover: tile, probeNumber, draft } = this;
+    const { hover: tile, probeNumber, tool } = this;
     if (!tile || !this.canPlan()) return;
 
     this.probedAt = performance.now();
-    const orders = [...draft.orders, orderFor(this.tool, tile)];
-    const reply = await this.ask("probe", { hold: draft.hold, orders });
+    const { reply } = await this.askFor("probe", { tool, tile });
     if (probeNumber !== this.probeNumber) return;
     this.probe = { tile, reply };
     this.refresh();
-  }
-
-  /** The preview to show: with the order under the mouse if there is one. */
-  private shownPreview(): Preview | null {
-    return this.probe?.reply.ok ? this.probe.reply.preview : this.preview;
   }
 
   // Playback
@@ -620,94 +633,13 @@ export class BoardClient {
   private scene(now: number): Scene | null {
     if (this.playback) return this.playback.scene(now);
     if (!this.planning) return null;
-    const scene = viewScene(
-      this.ended?.view ?? this.planning.view,
-      this.planning,
-    );
-    if (this.phase === "planning") this.addPlans(scene, this.planning);
-    return scene;
-  }
-
-  private addPlans(scene: Scene, planning: PlanningEvent): void {
-    const preview = this.shownPreview();
-    if (preview) {
-      const { sees } = preview.end;
-      scene.tints.push({ tiles: sees, color: SEES_COLOR, alpha: 0.16 });
-    }
-
-    for (const [id, preview] of this.team) {
-      for (const cone of preview.cones) {
-        scene.tints.push(coneTint(cone.tiles, false, false));
-      }
-      scene.ways.push(wayOf(preview, TEAM_COLOR, false));
-      const label = nameOf(planning, id);
-      scene.stands.push(
-        ...standOf(id, preview, preview.end, TEAM_COLOR).map((stand) => ({
-          ...stand,
-          label,
-        })),
-      );
-    }
-
-    if (preview && planning.you !== null) {
-      const spot = preview.steps.find(({ step }) => step === this.pointedStep);
-      const place = spot ?? preview.end;
-      scene.stands.push(...standOf(planning.you, preview, place, YOUR_COLOR));
-      for (const { tiles, from_step, to_step } of preview.cones) {
-        const bright =
-          !spot ||
-          (from_step <= spot.step && (to_step ?? spot.step) >= spot.step);
-        scene.tints.push(coneTint(tiles, true, bright));
-      }
-      scene.ways.push(wayOf(preview, YOUR_COLOR, true));
-      scene.spot = spot?.tile ?? null;
-      scene.marks.push(...this.chanceMarks(preview, planning.view));
-      if (this.canPlan() && this.tool === "shot") {
-        // The better the chance, the stronger the colour.
-        for (const [x, y, pct] of preview.end.chances) {
-          scene.tints.push({
-            tiles: [[x, y]],
-            color: "#ff7a45",
-            alpha: pct / 250,
-          });
-        }
-      }
-    }
-
-    scene.hover = this.hover;
-    if (this.probe && !this.probe.reply.ok) {
-      scene.marks.push({
-        tile: this.probe.tile,
-        text: this.probe.reply.text,
-        color: "#ff8f8f",
-      });
-    }
-  }
-
-  /** Chances to hit: of the shots in the plan, and from where it ends. */
-  private chanceMarks(preview: Preview, view: View): Mark[] {
-    const marks: Mark[] = [];
-    for (const { action, step, target, hit_pct } of preview.steps) {
-      if (action === "shot" && target) {
-        const text = `shot in step ${step}: ${hit_pct}%`;
-        marks.push({ tile: target, text, color: "#ff7a45" });
-      }
-    }
-
-    const tiles = view.enemies.map(({ tile }) => tile);
-    const { hover } = this;
-    if (hover && !tiles.some((tile) => tile.join() === hover.join())) {
-      tiles.push(hover);
-    }
-    for (const tile of tiles) {
-      const chance = preview.end.chances.find(
-        ([x, y]) => x === tile[0] && y === tile[1],
-      );
-      if (chance) {
-        marks.push({ tile, text: `${chance[2]}%`, color: "#ffffff" });
-      }
-    }
-    return marks;
+    const { planning, hover, preview: own, probe, team } = this;
+    const plans =
+      this.phase === "planning"
+        ? { own, probe, team, step: this.pointedStep }
+        : null;
+    const view = this.ended?.view ?? planning.view;
+    return this.plans.scene({ planning, view, plans, hover }, now);
   }
 
   // The canvases
@@ -736,6 +668,7 @@ export class BoardClient {
 
     const scene = this.scene(now);
     if (!scene) return;
+    this.viewMoves = false;
     if (this.eye.advance(now, scene.follow ?? null)) this.viewMoved();
     this.stage.draw(scene, this.eye);
     const scale = window.devicePixelRatio;
@@ -771,88 +704,4 @@ export class BoardClient {
     const center = this.eye.project(x + 0.5, y + 0.5);
     return { x: left + center.x, y: top + center.y };
   }
-}
-
-function orderFor(tool: Tool, tile: Tile): Order {
-  switch (tool) {
-    case "move":
-      return ["go", tile];
-    case "shot":
-    case "face":
-      return [tool, tile];
-    default:
-      return ["overwatch", tile, tool];
-  }
-}
-
-function viewScene(view: View, planning: PlanningEvent): Scene {
-  const label = (id: number) => nameOf(planning, id);
-  const { side } = view;
-  return {
-    map: view.map,
-    doors: view.doors,
-    visible: view.visible,
-    squad: side,
-    maxHealth: planning.max_health,
-    tints: [],
-    pawns: [
-      ...view.own
-        .filter(({ alive }) => alive)
-        .map(({ id, tile, facing, health, cone }) => ({
-          id,
-          side,
-          at: tile,
-          facing,
-          health,
-          label: label(id),
-          you: id === planning.you,
-          aim: cone?.target ?? null,
-        })),
-      ...view.enemies.map(({ id, side, tile, facing, health }) => ({
-        id,
-        side,
-        at: tile,
-        facing,
-        health,
-        label: label(id),
-        you: false,
-        aim: null,
-      })),
-    ],
-    stands: [],
-    bodies: [
-      ...view.own
-        .filter(({ alive }) => !alive)
-        .map(({ id, tile }) => ({ id, side, tile, label: label(id) })),
-      ...view.bodies.map((body) => ({ ...body, label: label(body.id) })),
-    ],
-    ghosts: view.ghosts.map((ghost) => ({ ...ghost, label: label(ghost.id) })),
-    trails: view.trails,
-    ways: [],
-    shots: [],
-    marks: [],
-    hover: null,
-    spot: null,
-  };
-}
-
-/** Nothing if the plan leaves the character as it is. */
-function standOf(
-  id: number,
-  { start }: Preview,
-  { tile, facing }: Pick<Stand, "tile" | "facing">,
-  color: string,
-): Stand[] {
-  const moved = tile.join() !== start.tile.join();
-  if (!moved && facing.join() === start.facing.join()) return [];
-  return [{ id, tile, facing, color, moved }];
-}
-
-function wayOf(preview: Preview, color: string, strong: boolean): Way {
-  return {
-    tiles: [preview.start.tile, ...preview.steps.flatMap(({ path }) => path)],
-    steps: preview.steps.flatMap(({ path, step }) => path.map(() => step)),
-    color,
-    strong,
-  };
 }

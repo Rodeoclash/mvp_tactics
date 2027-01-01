@@ -5,6 +5,7 @@ declare global {
     __board?: {
       tileCenter(x: number, y: number): { x: number; y: number };
       isStill(): boolean;
+      mateEnds(): Record<string, [number, number]>;
     };
     __steps?: (string | null)[];
   }
