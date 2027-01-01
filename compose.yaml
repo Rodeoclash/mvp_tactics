@@ -12,10 +12,10 @@ services:
     command: mix phx.server
     ports:
       - "127.0.0.1:4010:4000"
-    depends_on: &needs-postgres
+    depends_on:
       postgres:
         condition: service_healthy
-    volumes: &volumes
+    volumes:
       - .:/work
       - deps:/work/deps
       - build:/work/_build
@@ -34,38 +34,6 @@ services:
       interval: 1s
       timeout: 2s
       retries: 60
-
-  # The server that the browser tests run against, with a database of its own.
-  e2e-server:
-    profiles: [e2e]
-    image: tactics-dev
-    pull_policy: never
-    init: true
-    working_dir: /work
-    command: sh -c "mix ecto.create --quiet && mix ecto.migrate --quiet && mix assets.build && exec mix phx.server"
-    environment:
-      DATABASE_NAME: tactics_e2e
-    depends_on: *needs-postgres
-    volumes: *volumes
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://localhost:4000/"]
-      interval: 2s
-      timeout: 5s
-      retries: 90
-
-  playwright:
-    profiles: [e2e]
-    image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
-    init: true
-    ipc: host
-    # Shares the network of the server, so the browser opens it as localhost.
-    network_mode: "service:e2e-server"
-    depends_on:
-      e2e-server:
-        condition: service_healthy
-    working_dir: /work/e2e
-    command: npx playwright test
-    volumes: *volumes
 
 volumes:
   deps:

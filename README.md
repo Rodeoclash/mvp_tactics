@@ -14,6 +14,8 @@ just start       # run the server on http://localhost:4010
 
 `just start` also runs new migrations. Run `just install` again only when a dependency changed. `just stop` stops every container. `just check` and `just test-all` run the checks and the tests. `just` lists the rest.
 
+`just e2e` builds the production image from the working tree and plays in it with a browser, so the first run takes longer. To look for a test that fails now and then, repeat it: `just e2e --repeat-each 30 --workers 4`. What a failed test leaves is in `e2e/test-results/`: a trace, a screenshot, and `server.log`, the log of the server.
+
 ## Play
 
 1. Open <http://localhost:4010>, press **Create room**, and enter a name.

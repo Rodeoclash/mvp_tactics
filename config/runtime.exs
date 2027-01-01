@@ -11,11 +11,6 @@ if config_env() == :dev do
         ~r"lib/tactics_web/(controllers|live|components)/.*\.(ex|heex)$"E
       ]
     ]
-
-  # The browser tests have a database of their own, see compose.yaml.
-  if database = System.get_env("DATABASE_NAME") do
-    config :tactics, Tactics.Repo, database: database
-  end
 end
 
 # The full git commit, set by the Dockerfile.

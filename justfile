@@ -1,5 +1,6 @@
 app := "docker compose run --rm app"
 image_compose := "docker compose -f compose.image.yaml"
+e2e_compose := "docker compose -f compose.e2e.yaml"
 
 # Dashes, curly quotes, and the ellipsis
 punctuation := "\u{2013}|\u{2014}|\u{2018}|\u{2019}|\u{201c}|\u{201d}|\u{2026}"
@@ -28,18 +29,19 @@ start:
 
 # Stop and remove every container of this project; the data stays
 stop:
-    docker compose --profile e2e down
+    docker compose down
 
 # Elixir tests; takes a path, or path:line
 test *args:
     {{ app }} mix test --warnings-as-errors {{ args }}
 
-# The browser smoke test, in Docker; takes arguments for `playwright test`
+# The browser tests against the production image, in Docker; takes arguments for `playwright test`
 e2e *args:
-    docker compose run --rm playwright npx playwright test {{ args }}; \
+    {{ e2e_compose }} build app
+    {{ e2e_compose }} run --rm playwright npx playwright test {{ args }}; \
     status=$?; \
-    [ $status -eq 0 ] || docker compose --profile e2e logs --tail=50 e2e-server; \
-    docker compose --profile e2e rm --stop --force e2e-server; \
+    [ $status -eq 0 ] || { mkdir -p e2e/test-results; {{ e2e_compose }} logs --no-color app; } | tee e2e/test-results/server.log | tail -50; \
+    {{ e2e_compose }} down; \
     exit $status
 
 # Every test suite

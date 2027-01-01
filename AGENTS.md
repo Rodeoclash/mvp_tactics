@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table) that anyone can download as demos (`/demos`), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, a browser test, `just bench`, and the production image with the workflows that deploy it and roll it back. The map format has levels, but the loader takes maps of one level only. Not built: height, which is a second level on a map, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table) that anyone can download as demos (`/demos`), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, browser tests, `just bench`, and the production image with the workflows that deploy it and roll it back. The map format has levels, but the loader takes maps of one level only. Not built: height, which is a second level on a map, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
@@ -75,7 +75,7 @@ just build          # rebuild the dev image
 just start          # run pending migrations, then the server on http://localhost:4010
 just stop           # stop and remove every container; the data stays
 just test           # Elixir tests; takes a path, or path:line
-just e2e            # the browser test, in Docker
+just e2e            # the browser tests against the production image, in Docker; takes arguments for playwright
 just check          # every static check; must pass before work is finished
 just test-all       # test and e2e
 just shell          # a shell in the dev container
@@ -88,7 +88,11 @@ just deploy <sha>   # for GitHub Actions only, see "Deployment"
 
 `just check` runs the checks listed under "Code quality", the cheap ones first, and stops at the first that fails. The audits need the network, and can fail without a change here when an advisory is published. The first run takes longer, because Dialyzer builds its cache.
 
-`just image-smoke` uses `compose.image.yaml`, which is a Compose project of its own. It publishes no port and leaves the dev containers and their data alone.
+`just image-smoke` uses `compose.image.yaml`, and `just e2e` uses `compose.e2e.yaml`. Each is a Compose project of its own, which publishes no port and leaves the dev containers and their data alone.
+
+`just e2e` builds the image from the working tree once, before the tests start, so you can edit, compile, check, and test beside it. Never point the browser tests at the dev server: it reloads the page when a file under `assets/` or `lib/tactics_web/` changes, in the middle of a test.
+
+To find a browser test that fails now and then, run `just e2e --repeat-each 30 --workers 4`, with `just check` and `just test` beside it for load. Each failure leaves a trace, a screenshot, and the log of the server in `e2e/test-results/`, until the next run. There are no retries, on purpose.
 
 The host port is 4010, because another project on this machine uses 4000. Inside the containers the server listens on 4000.
 
@@ -113,6 +117,7 @@ Settings, environment variables, and rollback are in the "Deploy" section of `RE
 | `rel/overlays/bin/server` | What the image starts: the migrations (`Tactics.Release`), then the server |
 | `config/prod.exs`, `config/runtime.exs` | Production configuration at build time, and from the environment, `BUILD_SHA` for the demos included |
 | `compose.image.yaml`, `scripts/image-smoke.sh` | `just image` and `just image-smoke` |
+| `compose.e2e.yaml` | `just e2e`: the same image under another name, and the browser tests |
 | `.github/workflows/cd.yml` | Builds, pushes, and deploys the image |
 | `.github/workflows/rollback.yml` | Puts the image of an earlier commit live |
 | `scripts/deploy.sh` | Makes Coolify run the image of one commit and waits until it is live |
@@ -154,7 +159,7 @@ The owner plays a build, says what to change, and plays again.
 - **A slice has its own files.** The coordinator names them. Do not edit files outside your slice; if you need a change there, say so in your report.
 - **Interfaces are written down first.** Where two slices meet, the coordinator fixes the interface in writing before either starts. Build to it, and report where it did not fit instead of changing it quietly.
 - **Do not run whole suites while you work.** Run the tests of your own files. The coordinator runs `just check` and `just test-all` once when the slices are back.
-- **Where tests stop.** Tests guard the rules, determinism, the per-team filter, and the replay of a recorded match. They do not chase coverage. The client has one browser smoke test and no unit tests, while it is likely to be thrown away.
+- **Where tests stop.** Tests guard the rules, determinism, the per-team filter, and the replay of a recorded match. They do not chase coverage. The client has a few browser tests and no unit tests, while it is likely to be thrown away: one turn with every kind of input, a match of two players, and Ready on a slow connection.
 - **Tests that count on live values** are loosened when a rule change asks for it, never the rule. Say which in the report.
 - **A rule change updates `SPEC.md`** in the same round: the rule, the constants table, and section 14 if something was decided without asking. Something that is taken out goes into the table of section 13.1, with the reason.
 - **Reports to the owner** are short and plain: what can be played and how to start it, what was and was not verified, then what to watch for when playing.

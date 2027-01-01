@@ -1,0 +1,41 @@
+# The browser tests against the production image, for `just e2e`. The image is built from the
+# working tree once, before the tests start, so nothing that changes or compiles files beside
+# them gets at the server. The dev server reloads the page for that.
+# A project name of its own, so `down` never touches the dev containers, network, or volumes.
+name: tactics-e2e
+
+services:
+  app:
+    extends:
+      file: compose.image.yaml
+      service: app
+    image: tactics-e2e
+    environment:
+      # The sockets let in only pages of this host.
+      PHX_HOST: localhost
+
+  postgres:
+    extends:
+      file: compose.image.yaml
+      service: postgres
+
+  playwright:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+    init: true
+    ipc: host
+    # Shares the network of the server, so the browser opens it as localhost.
+    network_mode: "service:app"
+    depends_on:
+      app:
+        condition: service_healthy
+    working_dir: /work/e2e
+    command: npx playwright test
+    volumes:
+      - ./e2e:/work/e2e
+      - node-modules:/work/e2e/node_modules
+
+volumes:
+  # Filled by `just install`.
+  node-modules:
+    external: true
+    name: tactics_e2e-node-modules
