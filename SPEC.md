@@ -174,9 +174,11 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 
 | Archetype | Rule | What it is there to teach |
 | --- | --- | --- |
-| Sentry | Never moves. Holds a medium cone the way its post faces. Once it has seen an enemy, it sets a narrow cone at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
-| Patrol | Walks its route, 5 tiles a turn. Once it has seen an enemy, it stops, and sets a medium cone at where it saw that one last in the next turn. After `HOSTILE_FORGET_TURNS` without seeing anybody, it walks on. | Reading a route, and being where it does not look |
-| Hunter | Stands at its post until it has seen an enemy. Then it runs to where it saw that one last, up to 6 tiles a turn, sprinting when it has banked points. With an enemy in sight within 6 tiles when the turn begins, it sets a narrow cone at it instead and holds. Having got there and seen nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait |
+| Sentry (rifle) | Never moves. Aims the way its post faces. Once it has seen an enemy, it aims at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
+| Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. Once it has seen an enemy, it stops and aims there. After `HOSTILE_FORGET_TURNS` without seeing anybody, it walks on. | Reading a route, and being where it does not look |
+| Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. Otherwise it runs up to 6 tiles towards where it saw one last, stops a tile short, and aims there. Having got there and seen nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait |
+
+All three keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
 
 Since build 2 every hostile faces a direction and sees only its arc, like anyone:
 
@@ -304,11 +306,10 @@ What has been kept open for these so far:
 - **Out-guessing rule-followers may not be fun.** The FPS was about out-predicting a mind, and its bots were never a measure of fun. Here most opponents are hostiles with fixed rules. If a single one is solved at once, depth has to come from mixes, fog, and what is at stake. If it is flat, the first things to try are hostiles that show what they intend, and text cues.
 - **A right guess can miss.** The FPS took out random spread because a guess that comes true has to pay. Here rolls are in on purpose. If overwatch feels unrewarding, the `HIT_` constants are the lever.
 - **Fast death, now also from behind.** A character can die within a turn. Since facing, whoever is shot from outside the arc sees the hit but not where it came from. Once death costs something, that may be too harsh. Revives are the intended answer, later.
-- **A character alone is blind behind.** Facing was asked for after the first play. Whether turning on the spot for a step and a point is the right price, and whether 180 degrees is the right arc, is for play to show. `SIGHT_ARC_DEG` and `FACE_POINTS` are the levers, and 360 is the old rule.
-- **A cone along the edge of the arc** loses the half that lies behind the character, as a cone covers only what its owner sees.
-- **Holding a cone may still be cheap.** Upkeep leaves 1 to 3 points, which bank. A cone set up anew each turn costs less than holding one, and only leaves step 1 open. Whether that gap is worth the upkeep is for play to show. The `CONE_` constants are the levers.
-- **Eight steps may be too coarse or too much.** Too few steps leave no room for timing; too many make a plan a chore. `STEPS_PER_TURN` and `POINTS_PER_TURN` are the levers.
-- **Nothing to go for.** Without an objective, the best play against hostiles may be to wait. An exit or an objective is the first addition to consider.
+- **A character alone is blind behind.** It turns only by moving or aiming. Whether 180 degrees is the right arc is for play to show. `SIGHT_ARC_DEG` is the lever, and 360 sees all round.
+- **Standing still is strong.** Since build 4 whoever stays is armed first and for nothing, and nothing pulls anybody out. Extraction as an objective and grenades are agreed as the answers, and come later. Until then expect standoffs.
+- **The core is not nailed yet.** Samuel after build 3: it needs more iterating. One move and one aim is the second try at it.
+- **Samuel's server is small** (1 GB, one CPU, no swap). A deploy stalls the site for minutes. To resize it or to add swap is his to decide.
 - **Diagonal moves cost the same as straight ones,** so going diagonally is faster. It is simple; whether it bothers is open.
 - **Previews over the internet.** Every change of a plan is a round trip. Locally that is instant. Over a real network it has not been measured.
 - **Daily limits and a social mode pull against each other.** One asks people to leave, the other to stay. Not yet discussed.
@@ -338,7 +339,7 @@ What has been kept open for these so far:
 | What | Median | 99th percentile | Memory |
 | --- | --- | --- | --- |
 | Resolving a turn | 0.40 ms | 0.94 ms | 1.0 MB |
-| A preview (a walk and a cone) | 0.16 ms | 0.35 ms | 266 kB |
+| A preview (a walk and a cone) | 0.16 ms (0.31 ms since build 4) | 0.35 ms | 266 kB |
 | A hostile's plan | 2.3 µs | 113 µs | 6 kB |
 | A squad's view of a turn, with its playback | 2.3 ms | 5.5 ms | 5.5 MB |
 
@@ -350,16 +351,8 @@ These were not asked in the interview. Each is a starting position and can be ch
 
 Rules:
 
-- A turn always has 8 steps. Banked points do not make it longer: they are spent only on sprinting, one with each move step that covers two tiles.
-- Since the sprint order went, the bank empties into the first move steps of a turn that can use it. A player cannot keep it for a later move of the same turn, or for the turn after, except by not walking two tiles on.
-- Any action but waiting takes a cone down. A character does not walk with a cone up. (The interview said that one could "hold and still shuffle a tile or two". As written, the points left after upkeep can be spent on that, but the cone goes down with the first of them.)
-- Upkeep is paid whole as the turn begins, not step by step. A plan that acts in its first step pays none, whatever it says about holding: the cone would go down in that step anyway. What counts is the first step, so an order that takes no step, like walking to one's own tile, does not.
-- There is no quick re-aim of a cone that is up. Another cone costs its whole setup.
-- A cone is armed from the step after its setup ends, and fires once in every step.
-- A cone has three widths and no free choice of angle. Its reach is that of the weapon.
 - A cone covers only what its owner sees, not what the team sees.
 - Moves in 8 directions at the same cost. No move diagonally between two blocked tiles.
-- A character who is stopped loses the point and carries on with the plan.
 - Walking into a closed door opens it and takes the step. Doors do not close.
 - Low cover cannot be walked on. Cover counts only for the tile right next to the target.
 - The moving penalty counts for the step of the shot alone.
@@ -371,14 +364,9 @@ Rules:
 - Nobody respawns. A match ends when one side is left, or as a draw after 40 turns.
 - Hostiles are one side of their own, do not share sight, and know only what they see themselves.
 - Two squads and the hostiles, chosen in the lobby, so that one harness covers play alone, together, and against each other.
-- An empty plan holds a cone that is up if it can be paid for.
 - All rule arithmetic is in whole numbers. Ranges are straight-line distances between tile centres, and the fall of the chance to hit counts in tenths of a tile, rounded down.
-- A sprint is two moves, one in each half of a step; whoever walks moves in the first half. The rules for moving at once hold for each half, and for two who would end the step on the same tile. A tile counts as wanted by two even if one of them could not have got there.
-- A sprint that covers only one tile counts as walking for the chance to hit.
-- Opening a door is a step of the plan. If somebody else opened it first, the character stays and pays all the same, so that the rest of its way keeps in step.
 - A way is the shortest that the squad knows of. A closed door counts as two steps, and characters in sight are walked round where that is possible.
 - A line of sight that runs exactly between two tiles passes if either is open, and is blocked between two blocking tiles that touch at a corner. For cover, such a line counts if either tile is low cover.
-- A shot without a line of sight, or out of range, can be planned, and hits nothing. Every shot rolls, also one at an empty tile.
 - Bodies are remembered once seen. Whoever dies in a step still sees in that step.
 - Among several enemies a hostile picks one in sight, then the one seen latest, the nearest, and the lowest number. A hunter that has arrived, or cannot get closer, goes home after `HOSTILE_FORGET_TURNS`, at 6 tiles a turn. The 5 and 6 tiles a turn of patrols and hunters are in the code, not in the config.
 - A squad is never told the archetype of a hostile.
@@ -391,28 +379,28 @@ Build 4, one move and one aim:
 - A new aim without a move arms from the beginning. There is no quick re-aim.
 - A character that is stopped on its way ends its move there.
 - An objective (extraction) and grenades are agreed and come later. Until then standing still is strong: whoever stays is armed first, and for nothing.
+- A move to one's own tile is no move. A move with doors that takes all 8 steps begins to aim in step 1 of the next turn.
+- A door that somebody else opened first costs no step.
+- The wait of a gun between two shots carries over turns and new aims.
+- A patrol's 5 tiles a turn is in the code, not yet in the config.
+- In the client, Aim is chosen as soon as a move is clicked. A new move that puts the old aim out of range is sent without the aim.
+- A plan without a move keeps the solid figure; only a planned move is walked as a ghost. A cone that the plan takes down is not drawn while planning.
+- The label of an enemy in sight names its gun.
 - The version of the demo format is 2. Older demos do not play on these rules.
 
 Facing, in build 2:
 
-- Turning on the spot costs a step and a point, and goes to any of the 8 directions in one step, however far that is.
 - The arc is 180 degrees to start with: everything that is not behind the character.
-- A cone and a shot do not turn anybody. The target of a cone has to be in the arc as its setup begins, and that of a shot as it is fired.
 - A character who is stopped on its way keeps the direction of its last step that worked.
 - Being shot at does not turn anybody, and tells nothing but what the playback shows.
-- The order to face is given by a tile, and the server picks the nearest of the 8 directions.
 - The seed of a match shuffles which archetype stands at which post, so that the list in the lobby does not tell which `H` is which.
 - Opening a door turns the character to it.
-- A cone whose target is out of the arc when its setup begins, because a move before it was stopped, costs its steps and points and never comes up.
 - The edges of the arc count as inside. The arc can be 90, 180, 270, or 360 degrees.
 - A hostile that is hurt and sees nobody turns round (section 8.3). The FPS had the same rule for its bots. Players are not turned by anything.
 - A character that is stopped by somebody it does not see is told only that it was stopped.
 - In the view, a block that would hide a character, a ghost, a body, the end of a plan, or the tile under the mouse is cut down to a low rim. The camera does not follow the playback.
 - The model of a character is "SWAT", and its gun "Scifi Smg", both by Quaternius under CC0, from poly.pizza. The character of the Cyberpunk Game Kit looked like a robot again.
-- Build 3: patrols and hunters spend their bank like anybody, so a patrol covers its 5 tiles in about 3 steps after a turn of standing, and is harder to hit then.
-- Each order to go is a way of its own: two orders of one tile each do not join into a sprint.
 - A shot is shown halfway through its step. Health in the panel changes when the turn has played, not during it.
-- A chosen action lasts for one click. Right click, Escape, or the button again goes back to moving.
 - Demos: the list shows the last 100; older ones can be fetched by their id. A demo names its map and does not hold it. Matches from before build 3 have the build `unknown`.
 - The panel is HTML of the LiveView page, not React: the page is LiveView already and the room holds every draft, so nothing is kept twice.
 
