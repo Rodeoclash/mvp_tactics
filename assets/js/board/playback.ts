@@ -1,5 +1,5 @@
-import type { Mark, Pawn, Scene } from "./draw";
 import type { Strip, StripCell } from "./panel";
+import type { Mark, Pawn, Scene } from "./scene";
 import type {
   ActionEvent,
   PlanningEvent,
@@ -61,8 +61,13 @@ export class Playback {
     const bodies: Scene["bodies"] = [];
     const marks: Mark[] = [];
 
+    const walk = (way: Tile[]): Pick<Pawn, "at" | "walked"> => ({
+      at: along(way, moved),
+      walked: way.length > 1 && !settled ? moved * (way.length - 1) : null,
+    });
+
     for (const own of step.own) {
-      const { id, tile } = own;
+      const { id, tile, facing } = own;
       const side = before.view.side;
       if (!own.alive && (settled || !dying.has(id))) {
         bodies.push({ id, side, tile, label: label(id) });
@@ -72,7 +77,8 @@ export class Playback {
       pawns.push({
         id,
         side,
-        at: along([from, ...own.path], moved),
+        ...walk([from, ...own.path]),
+        facing,
         label: label(id),
         health: settled ? own.health : (healthBefore.get(id) ?? own.health),
         you: id === before.you,
@@ -81,12 +87,13 @@ export class Playback {
     }
 
     for (const enemy of step.enemies) {
-      const { id, side, tile, from } = enemy;
+      const { id, side, tile, facing, from } = enemy;
       if (settled && dying.has(id)) continue;
       pawns.push({
         id,
         side,
-        at: from ? along([from, tile], moved) : tile,
+        ...walk(from && from.join() !== tile.join() ? [from, tile] : [tile]),
+        facing,
         label: label(id),
         health: settled ? enemy.health : (healthBefore.get(id) ?? enemy.health),
         you: false,
@@ -114,6 +121,7 @@ export class Playback {
         cone ? [coneTint(cone.tiles, id === before.you, true)] : [],
       ),
       pawns,
+      stands: [],
       bodies,
       ghosts: step.ghosts.map((ghost) => ({
         ...ghost,
@@ -207,6 +215,8 @@ export function actionText(
       return "Sprint";
     case "wait":
       return "Wait";
+    case "face":
+      return "Face";
     case "overwatch":
       return `Set up ${width}`;
     case "shot":

@@ -1,0 +1,241 @@
+import type { Eye, Point } from "./eye";
+import {
+  FIGURE_HEIGHT,
+  type Mark,
+  type Scene,
+  SIDE_COLORS,
+  type Stand,
+  type Way,
+} from "./scene";
+import type { Shot, Side, Tile } from "./wire";
+
+const CHEST = 0.6 * FIGURE_HEIGHT;
+
+/**
+ * What lies over the 3D scene: lines and texts, which keep their size at every zoom and are
+ * never hidden by a block.
+ */
+export function drawOverlay(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  scene: Scene,
+): void {
+  context.lineJoin = "round";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+
+  for (const trail of scene.trails) drawTrail(context, eye, trail);
+  for (const way of scene.ways) drawWay(context, eye, way);
+  for (const stand of scene.stands) drawArrow(context, eye, stand);
+  if (scene.hover) outline(context, eye, scene.hover, "#ffffff", 2);
+  if (scene.spot) outline(context, eye, scene.spot, "#ffe14d", 4);
+
+  for (const { tile, label } of scene.bodies) {
+    write(context, `${label}, dead`, middle(eye, tile), "#999999");
+  }
+  for (const { tile, label, turn } of scene.ghosts) {
+    const { x, y } = middle(eye, tile, FIGURE_HEIGHT);
+    write(context, `${label}, turn ${turn}`, { x, y: y - 10 }, "#bbbbbb");
+  }
+  for (const pawn of scene.pawns) {
+    const { x, y } = middle(eye, pawn.at, FIGURE_HEIGHT);
+    const width = 32;
+    context.fillStyle = "#000000";
+    context.fillRect(x - width / 2 - 1, y - 9, width + 2, 6);
+    context.fillStyle = "#6fdc6f";
+    const filled = (width * pawn.health) / scene.maxHealth;
+    context.fillRect(x - width / 2, y - 8, filled, 4);
+    write(context, pawn.label, { x, y: y - 17 }, "#ffffff");
+  }
+  drawShots(context, eye, scene.shots);
+  drawMarks(context, eye, scene.marks);
+}
+
+function middle(eye: Eye, [x, y]: Tile, height = 0): Point {
+  return eye.project(x + 0.5, y + 0.5, height);
+}
+
+function drawTrail(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  trail: { side: Side; pieces: Tile[][] },
+): void {
+  context.globalAlpha = 0.7;
+  context.strokeStyle = SIDE_COLORS[trail.side];
+  context.fillStyle = SIDE_COLORS[trail.side];
+  context.lineWidth = 2;
+  for (const piece of trail.pieces) line(context, eye, piece, 3);
+  context.globalAlpha = 1;
+}
+
+/** A line through the middles of tiles, with a dot on each of them. */
+function line(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  tiles: Tile[],
+  dot: number,
+): void {
+  const points = tiles.map((tile) => middle(eye, tile));
+  context.beginPath();
+  for (const { x, y } of points) context.lineTo(x, y);
+  context.stroke();
+  for (const { x, y } of points) {
+    context.beginPath();
+    context.arc(x, y, dot, 0, 2 * Math.PI);
+    context.fill();
+  }
+}
+
+function drawWay(context: CanvasRenderingContext2D, eye: Eye, way: Way): void {
+  if (way.steps.length === 0) return;
+  context.globalAlpha = way.strong ? 1 : 0.6;
+  context.strokeStyle = way.color;
+  context.fillStyle = way.color;
+  context.lineWidth = way.strong ? 3 : 2;
+  line(context, eye, way.tiles, 2);
+
+  // A way may come back to a tile, which then has several numbers.
+  const numbers = new Map<string, { tile: Tile; steps: number[] }>();
+  way.steps.forEach((step, index) => {
+    const tile = way.tiles[index + 1];
+    const entry = numbers.get(tile.join());
+    if (entry) entry.steps.push(step);
+    else numbers.set(tile.join(), { tile, steps: [step] });
+  });
+  for (const { tile, steps } of numbers.values()) {
+    write(context, steps.join(","), middle(eye, tile), way.color, 13);
+  }
+  context.globalAlpha = 1;
+}
+
+/** Which way a plan leaves somebody facing. */
+function drawArrow(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  { tile: [x, y], facing: [dx, dy], color }: Stand,
+): void {
+  const length = Math.hypot(dx, dy);
+  const [ux, uy] = [dx / length, dy / length];
+  // So far ahead, and so far to the side.
+  const at = (ahead: number, aside: number) =>
+    eye.project(
+      x + 0.5 + ux * ahead - uy * aside,
+      y + 0.5 + uy * ahead + ux * aside,
+    );
+  const points = [at(0.5, 0), at(1.1, 0), at(0.8, 0.25), at(0.8, -0.25)];
+  const [tail, tip, right, left] = points;
+  context.strokeStyle = color;
+  context.lineWidth = 4;
+  context.beginPath();
+  context.moveTo(tail.x, tail.y);
+  context.lineTo(tip.x, tip.y);
+  context.moveTo(left.x, left.y);
+  context.lineTo(tip.x, tip.y);
+  context.lineTo(right.x, right.y);
+  context.stroke();
+}
+
+function outline(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  [x, y]: Tile,
+  color: string,
+  width: number,
+): void {
+  context.beginPath();
+  for (const corner of [
+    eye.project(x, y),
+    eye.project(x + 1, y),
+    eye.project(x + 1, y + 1),
+    eye.project(x, y + 1),
+  ]) {
+    context.lineTo(corner.x, corner.y);
+  }
+  context.closePath();
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.stroke();
+}
+
+function drawShots(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  shots: Shot[],
+): void {
+  const marks: Mark[] = [];
+  for (const shot of shots) {
+    const color = shot.hit ? "#ff5c5c" : "#f2f2f2";
+    context.strokeStyle = color;
+    context.lineWidth = shot.hit ? 3 : 1.5;
+    if (shot.from && shot.to) {
+      const from = middle(eye, shot.from, CHEST);
+      const to = middle(eye, shot.to, CHEST);
+      context.setLineDash(shot.hit ? [] : [6, 4]);
+      context.beginPath();
+      context.moveTo(from.x, from.y);
+      context.lineTo(to.x, to.y);
+      context.stroke();
+      context.setLineDash([]);
+    }
+    // An end that was not seen is not hinted at, so the seen one has no direction.
+    if (shot.from) star(context, middle(eye, shot.from, CHEST), "#ffe14d");
+    if (shot.to) {
+      star(context, middle(eye, shot.to, CHEST), color);
+      const chance = shot.pct === null ? "" : ` (${shot.pct}%)`;
+      const text = (shot.hit ? "HIT" : "miss") + chance;
+      marks.push({ tile: shot.to, text, color });
+    } else if (shot.from) {
+      marks.push({ tile: shot.from, text: "fires", color: "#ffe14d" });
+    }
+  }
+  drawMarks(context, eye, marks);
+}
+
+function star(
+  context: CanvasRenderingContext2D,
+  { x, y }: Point,
+  color: string,
+): void {
+  const reach = 14;
+  context.strokeStyle = color;
+  context.lineWidth = 2;
+  context.beginPath();
+  for (let spoke = 0; spoke < 4; spoke++) {
+    const angle = (spoke * Math.PI) / 4;
+    const dx = Math.cos(angle) * reach;
+    const dy = Math.sin(angle) * reach;
+    context.moveTo(x - dx, y - dy);
+    context.lineTo(x + dx, y + dy);
+  }
+  context.stroke();
+}
+
+/** Texts below their tiles, one under the other where a tile has several. */
+function drawMarks(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  marks: Mark[],
+): void {
+  const counts = new Map<string, number>();
+  for (const { tile, text, color } of marks) {
+    const count = counts.get(tile.join()) ?? 0;
+    counts.set(tile.join(), count + 1);
+    const { x, y } = middle(eye, tile);
+    write(context, text, { x, y: y + 20 + 15 * count }, color, 13);
+  }
+}
+
+function write(
+  context: CanvasRenderingContext2D,
+  text: string,
+  { x, y }: Point,
+  color: string,
+  size = 12,
+): void {
+  context.font = `bold ${size}px system-ui, sans-serif`;
+  context.strokeStyle = "#000000";
+  context.lineWidth = 3;
+  context.strokeText(text, x, y);
+  context.fillStyle = color;
+  context.fillText(text, x, y);
+}

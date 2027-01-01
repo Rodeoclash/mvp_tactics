@@ -43,6 +43,16 @@ main {
   inset: 0;
   display: block;
 }
+#board .board-overlay {
+  pointer-events: none;
+}
+#board .board-map {
+  inset: auto 6px auto auto;
+  width: 240px;
+  height: 170px;
+  outline: 1px solid #59606c;
+  cursor: pointer;
+}
 #board .board-top {
   position: absolute;
   top: 0;

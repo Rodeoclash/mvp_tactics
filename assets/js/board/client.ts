@@ -1,4 +1,6 @@
-import { draw, type Mark, type Scene, type Way } from "./draw";
+import { Eye, type Point } from "./eye";
+import { Minimap } from "./minimap";
+import { drawOverlay } from "./overlay";
 import {
   type ButtonState,
   type Command,
@@ -6,6 +8,7 @@ import {
   Panel,
   type PanelState,
   type Strip,
+  type ViewCommand,
 } from "./panel";
 import {
   actionText,
@@ -14,12 +17,12 @@ import {
   Playback,
   type Recording,
 } from "./playback";
-import { type Point, Projection } from "./projection";
+import type { Mark, Scene, Stand, Way } from "./scene";
+import { Stage } from "./stage";
 import type {
   ActionEvent,
   Draft,
   EndedEvent,
-  GameMap,
   LockedEvent,
   Order,
   PlanningEvent,
@@ -34,6 +37,21 @@ const PROBE_INTERVAL_MS = 80;
 
 const YOUR_COLOR = "#ffe14d";
 const TEAM_COLOR = "#4de1c8";
+const SEES_COLOR = "#6fb7ff";
+
+/** Pixels in a millisecond, while an arrow key is down. */
+const SCROLL_SPEED = 0.9;
+/** Which way the board moves. */
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [1, 0],
+  ArrowRight: [-1, 0],
+  ArrowUp: [0, 1],
+  ArrowDown: [0, -1],
+};
+/** For each pixel of the wheel. */
+const ZOOM_SPEED = 0.0015;
+/** Pixels of a wheel that counts in lines. */
+const WHEEL_LINE = 33;
 
 const REASONS: Record<string, string> = {
   no_such_character: "You have no character in this match",
@@ -47,6 +65,7 @@ const REASONS: Record<string, string> = {
   no_path: "No way there",
   own_tile: "You will be standing there yourself",
   out_of_range: "Out of range",
+  out_of_arc: "Not in front of you at that step: face it first (T)",
   not_now: "Not now: the plan is locked or the phase is over",
   no_answer: "No answer from the server",
 };
@@ -58,7 +77,7 @@ const OUTCOMES: Record<EndedEvent["outcome"], string> = {
   draw: "Draw",
 };
 
-type Tool = "go" | "sprint" | "narrow" | "medium" | "wide" | "shot";
+type Tool = "go" | "sprint" | "narrow" | "medium" | "wide" | "shot" | "face";
 type Phase = "waiting" | "planning" | "action" | "ended";
 type Push = (event: "draft" | "probe", draft: Draft) => Promise<Reply>;
 
@@ -75,11 +94,21 @@ declare global {
  */
 export class BoardClient {
   private readonly canvas = document.createElement("canvas");
+  private readonly overlay = document.createElement("canvas");
   private readonly context: CanvasRenderingContext2D;
+  private readonly stage: Stage;
+  private readonly eye = new Eye();
+  private readonly minimap: Minimap;
   private readonly panel: Panel;
   private readonly observer: ResizeObserver;
-  private projection: { map: GameMap; projection: Projection } | null = null;
   private frame: number | null = null;
+
+  /** Where the mouse is on the canvas. */
+  private mouse: Point | null = null;
+  private dragging = false;
+  /** Arrow keys that are down, and until when the board has followed them. */
+  private readonly arrows = new Set<string>();
+  private scrolledAt = 0;
 
   private phase: Phase = "waiting";
   private planning: PlanningEvent | null = null;
@@ -115,20 +144,42 @@ export class BoardClient {
     private readonly board: HTMLElement,
     private readonly push: Push,
   ) {
-    const context = this.canvas.getContext("2d");
+    const context = this.overlay.getContext("2d");
     if (!context) throw new Error("the browser has no 2d canvas");
     this.context = context;
+    this.overlay.className = "board-overlay";
 
-    board.append(this.canvas);
+    board.append(this.canvas, this.overlay);
+    this.stage = new Stage(this.canvas, () => this.requestDraw());
+    this.minimap = new Minimap(board, ({ x, y }) => {
+      this.eye.centre(x, y);
+      this.viewMoved();
+    });
     this.panel = new Panel(board, this.run, (step) => {
       this.pointedStep = step;
       this.requestDraw();
     });
 
+    this.canvas.addEventListener("pointerdown", this.onPointerDown);
     this.canvas.addEventListener("pointermove", this.onPointerMove);
-    this.canvas.addEventListener("pointerleave", () => this.setHover(null));
+    this.canvas.addEventListener("pointerup", this.onPointerUp);
+    this.canvas.addEventListener("pointercancel", this.onPointerUp);
+    this.canvas.addEventListener("pointerleave", () => {
+      this.mouse = null;
+      this.setHover(null);
+    });
     this.canvas.addEventListener("click", this.onClick);
+    this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    // The right button scrolls, and the middle one must not start the browser's scrolling.
+    this.canvas.addEventListener("contextmenu", (event) =>
+      event.preventDefault(),
+    );
+    this.canvas.addEventListener("mousedown", (event) => {
+      if (event.button === 1) event.preventDefault();
+    });
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.onBlur);
     window.__board = { tileCenter: (x, y) => this.tileCenter(x, y) };
 
     this.refresh();
@@ -139,6 +190,9 @@ export class BoardClient {
   destroy(): void {
     this.observer.disconnect();
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("blur", this.onBlur);
+    this.stage.destroy();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     clearTimeout(this.probeTimer);
     delete window.__board;
@@ -160,6 +214,9 @@ export class BoardClient {
     this.team = new Map(event.team.map(({ id, preview }) => [id, preview]));
     this.locked = event.you !== null && event.ready.includes(event.you);
     this.refusal = null;
+    const { map } = event.view;
+    this.eye.setMap(map.width, map.height, map.levels.length);
+    this.centreOnYou();
     this.askProbe();
     this.refresh();
   }
@@ -201,12 +258,46 @@ export class BoardClient {
 
   // Input
 
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    if (event.button === 0) return;
+    this.dragging = true;
+    this.canvas.setPointerCapture(event.pointerId);
+  };
+
   private readonly onPointerMove = (event: PointerEvent): void => {
-    this.setHover(this.tileAt(event));
+    const before = this.mouse;
+    this.mouse = { x: event.offsetX, y: event.offsetY };
+    if (this.dragging && before) {
+      this.eye.drag(this.mouse.x - before.x, this.mouse.y - before.y);
+      this.viewMoved();
+    } else {
+      this.setHover(this.tileAt(this.mouse));
+    }
+  };
+
+  private readonly onPointerUp = (): void => {
+    this.dragging = false;
+  };
+
+  private readonly onWheel = (event: WheelEvent): void => {
+    event.preventDefault();
+    const lines = event.deltaMode === WheelEvent.DOM_DELTA_LINE;
+    const pixels = event.deltaY * (lines ? WHEEL_LINE : 1);
+    const at = { x: event.offsetX, y: event.offsetY };
+    this.eye.zoom(Math.exp(-pixels * ZOOM_SPEED), at);
+    this.viewMoved();
+  };
+
+  private readonly onKeyUp = (event: KeyboardEvent): void => {
+    this.arrows.delete(event.key);
+  };
+
+  private readonly onBlur = (): void => {
+    this.arrows.clear();
   };
 
   private readonly onClick = (event: MouseEvent): void => {
-    const tile = this.tileAt(event);
+    const tile = this.tileAt({ x: event.offsetX, y: event.offsetY });
     if (tile) this.give(orderFor(this.tool, tile));
   };
 
@@ -215,17 +306,35 @@ export class BoardClient {
     const typing =
       target instanceof HTMLElement &&
       (target.isContentEditable || target.matches("input, textarea, select"));
-    if (typing || event.repeat) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
 
+    if (event.key in ARROWS) {
+      event.preventDefault();
+      if (this.arrows.size === 0) this.scrolledAt = performance.now();
+      this.arrows.add(event.key);
+      this.requestDraw();
+      return;
+    }
     const command = commandForKey(event.key);
     if (!command) return;
     event.preventDefault();
-    this.run(command);
+    if (!event.repeat) this.run(command);
   };
 
-  private readonly run = (command: Command): void => {
+  private readonly run = (command: Command | ViewCommand): void => {
     switch (command) {
+      case "turn-left":
+        this.eye.setSide(this.eye.side - 1);
+        this.viewMoved();
+        break;
+      case "turn-right":
+        this.eye.setSide(this.eye.side + 1);
+        this.viewMoved();
+        break;
+      case "centre":
+        this.centreOnYou();
+        this.viewMoved();
+        break;
       case "wait":
         this.give(["wait"]);
         break;
@@ -257,6 +366,19 @@ export class BoardClient {
         this.refresh();
     }
   };
+
+  /** What is under the mouse is another tile now. */
+  private viewMoved(): void {
+    if (this.mouse) this.setHover(this.tileAt(this.mouse));
+    this.requestDraw();
+  }
+
+  private centreOnYou(): void {
+    const you = this.planning?.you;
+    const pawns = this.scene(performance.now())?.pawns;
+    const pawn = pawns?.find(({ id }) => id === you);
+    if (pawn) this.eye.centre(pawn.at[0] + 0.5, pawn.at[1] + 0.5);
+  }
 
   private setHover(tile: Tile | null): void {
     if (tile?.join() === this.hover?.join()) return;
@@ -421,14 +543,14 @@ export class BoardClient {
         medium: tool("medium"),
         wide: tool("wide"),
         shot: tool("shot"),
+        face: tool("face"),
         wait: { disabled: idle },
         undo: { disabled: noOrders },
         clear: { disabled: noOrders },
         hold: {
           hidden: !this.hasConeUp(),
           disabled: idle,
-          active: this.draft.hold,
-          label: this.draft.hold ? "Hold: yes" : "Hold: no",
+          ...this.holdState(),
         },
         replay: {
           active: this.playback?.isReplay,
@@ -438,6 +560,15 @@ export class BoardClient {
       ...this.messageState(),
       strip: this.stripState(),
     };
+  }
+
+  /** Only a cone that is paid for is held, whatever the plan asks for. */
+  private holdState(): ButtonState {
+    if (!this.draft.hold) return { active: false, label: "Hold: no" };
+    const upkeep = this.preview?.upkeep ?? 0;
+    return upkeep > 0
+      ? { active: true, label: `Hold: yes, ${upkeep} pts` }
+      : { active: false, label: "Hold: no, acts in step 1" };
   }
 
   private messageState(): Pick<PanelState, "message" | "tone"> {
@@ -492,16 +623,24 @@ export class BoardClient {
   }
 
   private addPlans(scene: Scene, planning: PlanningEvent): void {
-    for (const preview of this.team.values()) {
+    const preview = this.shownPreview();
+    if (preview) {
+      const { sees } = preview.end;
+      scene.tints.push({ tiles: sees, color: SEES_COLOR, alpha: 0.16 });
+    }
+
+    for (const [id, preview] of this.team) {
       for (const cone of preview.cones) {
         scene.tints.push(coneTint(cone.tiles, false, false));
       }
       scene.ways.push(wayOf(preview, TEAM_COLOR, false));
+      scene.stands.push(...standOf(id, preview, preview.end, TEAM_COLOR));
     }
 
-    const preview = this.shownPreview();
-    if (preview) {
+    if (preview && planning.you !== null) {
       const spot = preview.steps.find(({ step }) => step === this.pointedStep);
+      const place = spot ?? preview.end;
+      scene.stands.push(...standOf(planning.you, preview, place, YOUR_COLOR));
       for (const { tiles, from_step, to_step } of preview.cones) {
         const bright =
           !spot ||
@@ -560,7 +699,7 @@ export class BoardClient {
     return marks;
   }
 
-  // The canvas
+  // The canvases
 
   private requestDraw(): void {
     this.frame ??= requestAnimationFrame(() => this.drawFrame());
@@ -585,58 +724,56 @@ export class BoardClient {
       if (!over) this.requestDraw();
     }
 
+    if (this.arrows.size > 0) this.scroll(now);
+
     const scene = this.scene(now);
+    if (!scene) return;
+    this.stage.draw(scene, this.eye);
     const scale = window.devicePixelRatio;
-    const size = {
-      width: this.canvas.width / scale,
-      height: this.canvas.height / scale,
-    };
     this.context.setTransform(scale, 0, 0, scale, 0, 0);
-    if (scene) draw(this.context, this.projectionFor(scene.map), size, scene);
-    else this.context.clearRect(0, 0, size.width, size.height);
+    this.context.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    drawOverlay(this.context, this.eye, scene);
+    this.minimap.draw(scene, this.eye);
+  }
+
+  private scroll(now: number): void {
+    const distance = (now - this.scrolledAt) * SCROLL_SPEED;
+    this.scrolledAt = now;
+    for (const key of this.arrows) {
+      const [dx, dy] = ARROWS[key];
+      this.eye.drag(dx * distance, dy * distance);
+    }
+    this.viewMoved();
   }
 
   private resize(): void {
     const scale = window.devicePixelRatio;
-    const { clientWidth, clientHeight } = this.board;
-    this.canvas.width = Math.round(clientWidth * scale);
-    this.canvas.height = Math.round(clientHeight * scale);
-    this.canvas.style.width = `${clientWidth}px`;
-    this.canvas.style.height = `${clientHeight}px`;
-    this.projection = null;
+    const { top, bottom } = this.panel.margins();
+    const width = this.board.clientWidth;
+    // Only down to the strip: a canvas that goes on behind something opaque was shown
+    // without its top by the browser of the test, which draws in software.
+    const height = this.board.clientHeight - bottom;
+    this.stage.resize(width, height);
+    this.overlay.width = Math.round(width * scale);
+    this.overlay.height = Math.round(height * scale);
+    this.overlay.style.width = `${width}px`;
+    this.overlay.style.height = `${height}px`;
     this.panel.layOut();
+    this.eye.setArea({ width, height, top });
+    this.minimap.layOut(top);
     // At once, because a canvas is empty after its size was set.
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.drawFrame();
   }
 
-  private projectionFor(map: GameMap): Projection {
-    if (this.projection?.map !== map) {
-      const { top, bottom } = this.panel.margins();
-      const projection = new Projection(map.width, map.height, {
-        left: 0,
-        top,
-        width: this.board.clientWidth,
-        height: this.board.clientHeight - top - bottom,
-      });
-      this.projection = { map, projection };
-    }
-    return this.projection.projection;
-  }
-
-  private tileAt(event: MouseEvent): Tile | null {
-    if (!this.planning) return null;
-    const { left, top } = this.canvas.getBoundingClientRect();
-    return this.projectionFor(this.planning.view.map).pick({
-      x: event.clientX - left,
-      y: event.clientY - top,
-    });
+  private tileAt(point: Point): Tile | null {
+    return this.planning ? this.eye.pick(point) : null;
   }
 
   private tileCenter(x: number, y: number): Point {
     if (!this.planning) throw new Error("the board has no map yet");
     const { left, top } = this.canvas.getBoundingClientRect();
-    const center = this.projectionFor(this.planning.view.map).center([x, y]);
+    const center = this.eye.project(x + 0.5, y + 0.5);
     return { x: left + center.x, y: top + center.y };
   }
 }
@@ -646,6 +783,7 @@ function orderFor(tool: Tool, tile: Tile): Order {
     case "go":
     case "sprint":
     case "shot":
+    case "face":
       return [tool, tile];
     default:
       return ["overwatch", tile, tool];
@@ -665,23 +803,28 @@ function viewScene(view: View, planning: PlanningEvent): Scene {
     pawns: [
       ...view.own
         .filter(({ alive }) => alive)
-        .map(({ id, tile, health }) => ({
+        .map(({ id, tile, facing, health }) => ({
           id,
           side,
           at: tile,
+          facing,
           health,
           label: label(id),
           you: id === planning.you,
+          walked: null,
         })),
-      ...view.enemies.map(({ id, side, tile, health }) => ({
+      ...view.enemies.map(({ id, side, tile, facing, health }) => ({
         id,
         side,
         at: tile,
+        facing,
         health,
         label: label(id),
         you: false,
+        walked: null,
       })),
     ],
+    stands: [],
     bodies: [
       ...view.own
         .filter(({ alive }) => !alive)
@@ -696,6 +839,18 @@ function viewScene(view: View, planning: PlanningEvent): Scene {
     hover: null,
     spot: null,
   };
+}
+
+/** Nothing if the plan leaves the character as it is. */
+function standOf(
+  id: number,
+  { start }: Preview,
+  { tile, facing }: Pick<Stand, "tile" | "facing">,
+  color: string,
+): Stand[] {
+  const moved = tile.join() !== start.tile.join();
+  if (!moved && facing.join() === start.facing.join()) return [];
+  return [{ id, tile, facing, color, moved }];
 }
 
 function wayOf(preview: Preview, color: string, strong: boolean): Way {

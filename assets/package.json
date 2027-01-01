@@ -5,6 +5,10 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/phoenix": "1.6.8",
+    "@types/three": "0.188.0",
     "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "three": "0.188.0"
   }
 }

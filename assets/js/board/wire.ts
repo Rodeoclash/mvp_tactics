@@ -1,6 +1,8 @@
 // The shapes of docs/wire.md, section 3.
 
 export type Tile = [number, number];
+/** Each of them -1, 0, or 1, and never both 0. */
+export type Direction = [number, number];
 export type Width = "narrow" | "medium" | "wide";
 export type Side = "a" | "b" | "hostile";
 
@@ -8,6 +10,7 @@ export type Order =
   | ["go", Tile]
   | ["sprint", Tile]
   | ["wait"]
+  | ["face", Tile]
   | ["overwatch", Tile, Width]
   | ["shot", Tile];
 
@@ -16,7 +19,8 @@ export interface Draft {
   orders: Order[];
 }
 
-export type Action = "move" | "open" | "sprint" | "wait" | "overwatch" | "shot";
+export type Action =
+  "move" | "open" | "sprint" | "wait" | "face" | "overwatch" | "shot";
 
 export interface PreviewStep {
   step: number;
@@ -25,6 +29,7 @@ export interface PreviewStep {
   width: Width | null;
   order: number | null;
   tile: Tile;
+  facing: Direction;
   points: number;
   bank: number;
   path: Tile[];
@@ -40,13 +45,18 @@ export interface PreviewCone {
 }
 
 export interface Preview {
-  start: { tile: Tile; points: number; bank: number };
+  start: { tile: Tile; facing: Direction; points: number; bank: number };
   upkeep: number;
   steps: PreviewStep[];
   orders: { steps: number; complete: boolean }[];
   banks: number;
   cones: PreviewCone[];
-  end: { tile: Tile; chances: [number, number, number][] };
+  end: {
+    tile: Tile;
+    facing: Direction;
+    chances: [number, number, number][];
+    sees: Tile[];
+  };
 }
 
 export interface Cone {
@@ -62,6 +72,7 @@ export interface Body {
 }
 
 export interface Ghost extends Body {
+  facing: Direction;
   turn: number;
 }
 
@@ -70,15 +81,29 @@ export interface Door {
   open: boolean;
 }
 
+export interface TileType {
+  /** In quarters of a level. */
+  height: number;
+  colour: string;
+  walk: boolean;
+  see: boolean;
+  cover: boolean;
+}
+
 export interface GameMap {
   width: number;
   height: number;
-  rows: string[];
+  /** The rows of each level, the lowest level first. */
+  levels: string[][];
+  /** What each character of the rows stands for: names of types. */
+  palette: Record<string, { terrain: string; object: string | null }>;
+  types: Record<string, TileType>;
 }
 
 export interface OwnCharacter {
   id: number;
   tile: Tile;
+  facing: Direction;
   health: number;
   alive: boolean;
   bank: number;
@@ -86,6 +111,7 @@ export interface OwnCharacter {
 }
 
 export interface Enemy extends Body {
+  facing: Direction;
   health: number;
 }
 
@@ -135,6 +161,14 @@ export interface PlanningEvent {
   you: number | null;
   alive: boolean;
   names: Record<string, string>;
+  /** For texts only. */
+  constants: {
+    steps_per_turn: number;
+    points_per_turn: number;
+    sight_arc_deg: number;
+    weapon_range: number;
+    sight_range: number;
+  };
   view: View;
   draft: Draft | null;
   preview: Preview | null;

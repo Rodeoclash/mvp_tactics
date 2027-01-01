@@ -30,6 +30,7 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 | `G`, `S` | Go, or sprint, to the tile that you click next |
 | `1`, `2`, `3` | Overwatch towards the tile that you click next: narrow, medium, wide |
 | `F` | Shoot at the tile that you click next |
+| `T` | Turn on the spot towards the tile that you click next |
 | `W` | Wait one step |
 | `K` | Hold the cone that is up, or not |
 | `Z` or `Backspace` | Take back the last order |
@@ -37,5 +38,11 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 | `Enter` | Ready, or not |
 | `V` | Show the last action phase again; once more to stop |
 | `H` | Show or hide the keys |
+| Wheel | Zoom |
+| Arrow keys, or drag with the right or middle button | Scroll |
+| `Q`, `E` | Turn the view by a quarter |
+| `Space` | Bring the view back to your character |
 
-Point at a tile to see what a click would do, and at a step of the strip to see where you are then.
+Point at a tile to see what a click would do, and at a step of the strip to see where you are then. The tiles with a blue tint are those that you would see from where the plan leaves you, and the yellow arrow is the way you would face.
+
+Zoomed in, the small map shows the whole board. Click on it to look somewhere else.

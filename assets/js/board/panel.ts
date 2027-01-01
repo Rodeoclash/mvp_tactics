@@ -1,4 +1,6 @@
-// What is on the board besides the canvas: the tools, the messages, and the step strip.
+// What is on the board besides the scene: the tools, the messages, and the step strip.
+
+import { MAP_HEIGHT } from "./minimap";
 
 export type Command =
   | "go"
@@ -7,12 +9,29 @@ export type Command =
   | "medium"
   | "wide"
   | "shot"
+  | "face"
   | "wait"
   | "undo"
   | "clear"
   | "hold"
   | "replay"
   | "help";
+
+/** What changes how the board is looked at. These have keys and no buttons. */
+export type ViewCommand = "turn-left" | "turn-right" | "centre";
+
+const VIEW_KEYS: Record<string, ViewCommand> = {
+  q: "turn-left",
+  e: "turn-right",
+  " ": "centre",
+};
+
+const VIEW_HELP = [
+  "Wheel: zoom",
+  "Arrows, or drag with the right or middle button: scroll",
+  "Q, E: turn the view",
+  "Space: back to your character",
+];
 
 const COMMANDS: {
   command: Command;
@@ -41,6 +60,12 @@ const COMMANDS: {
   },
   { command: "wide", keys: ["3"], label: "Wide", help: "overwatch, wide cone" },
   { command: "shot", keys: ["f"], label: "Shot", help: "fire once at a tile" },
+  {
+    command: "face",
+    keys: ["t"],
+    label: "Face",
+    help: "turn on the spot towards a tile",
+  },
   { command: "wait", keys: ["w"], label: "Wait", help: "wait one step" },
   {
     command: "undo",
@@ -69,8 +94,11 @@ const COMMANDS: {
   },
 ];
 
-export function commandForKey(key: string): Command | undefined {
-  return COMMANDS.find(({ keys }) => keys.includes(key.toLowerCase()))?.command;
+export function commandForKey(key: string): Command | ViewCommand | undefined {
+  const name = key.toLowerCase();
+  return (
+    COMMANDS.find(({ keys }) => keys.includes(name))?.command ?? VIEW_KEYS[name]
+  );
 }
 
 export interface ButtonState {
@@ -137,6 +165,8 @@ export class Panel {
       this.help.append(element("li", "", `${key}: ${label}, ${help}`));
     }
 
+    this.help.append(...VIEW_HELP.map((text) => element("li", "", text)));
+
     this.strip.addEventListener("mouseover", ({ target }) => {
       const cell = target instanceof Element && target.closest("[data-step]");
       const step = cell instanceof HTMLElement ? cell.dataset.step : undefined;
@@ -147,7 +177,7 @@ export class Panel {
     board.append(this.top, this.message, this.help, this.strip);
   }
 
-  /** The heights that the map has to stay clear of. */
+  /** The heights that the view has to stay clear of. */
   margins(): { top: number; bottom: number } {
     return { top: this.top.offsetHeight, bottom: STRIP_HEIGHT };
   }
@@ -156,7 +186,7 @@ export class Panel {
   layOut(): void {
     const below = `${this.top.offsetHeight}px`;
     this.message.style.top = below;
-    this.help.style.top = below;
+    this.help.style.top = `${this.top.offsetHeight + MAP_HEIGHT + 6}px`;
   }
 
   toggleHelp(): void {
