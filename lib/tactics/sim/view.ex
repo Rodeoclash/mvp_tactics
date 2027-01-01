@@ -20,7 +20,7 @@ defmodule Tactics.Sim.View do
       %{
         turn: state.turn,
         side: side,
-        map: %{width: board.width, height: board.height, rows: board.rows},
+        map: board.layout,
         own:
           Enum.map(own, fn character ->
             character |> own_character(cone(state, state.doors, character)) |> Map.put(:bank, character.bank)
@@ -116,7 +116,13 @@ defmodule Tactics.Sim.View do
         for {id, sighting} <- Enum.sort(known.sightings),
             id not in known.seen,
             not is_map_key(known.bodies, id) do
-          %{id: id, side: characters[id].side, tile: to_list(sighting.tile), turn: sighting.turn}
+          %{
+            id: id,
+            side: characters[id].side,
+            tile: to_list(sighting.tile),
+            facing: to_list(sighting.facing),
+            turn: sighting.turn
+          }
         end,
       bodies: for({id, _} <- Enum.sort(known.bodies), do: body(characters[id])),
       doors: doors(board, known.doors)
@@ -124,7 +130,7 @@ defmodule Tactics.Sim.View do
   end
 
   defp doors(board, open) do
-    for y <- 0..(board.height - 1), x <- 0..(board.width - 1), Board.at(board, {x, y}) == :door do
+    for y <- 0..(board.height - 1), x <- 0..(board.width - 1), Board.door?(board, {x, y}) do
       %{tile: [x, y], open: MapSet.member?(open, {x, y})}
     end
   end
@@ -139,18 +145,18 @@ defmodule Tactics.Sim.View do
   end
 
   defp own_character(character, cone) do
-    %{id: id, tile: tile, health: health} = character
-    %{id: id, tile: to_list(tile), health: health, alive: health > 0, cone: cone}
+    %{id: id, tile: tile, facing: facing, health: health} = character
+    %{id: id, tile: to_list(tile), facing: to_list(facing), health: health, alive: health > 0, cone: cone}
   end
 
   defp enemy(character) do
-    %{id: id, side: side, tile: tile, health: health} = character
-    %{id: id, side: side, tile: to_list(tile), health: health}
+    %{id: id, side: side, tile: tile, facing: facing, health: health} = character
+    %{id: id, side: side, tile: to_list(tile), facing: to_list(facing), health: health}
   end
 
   defp body(character), do: %{id: character.id, side: character.side, tile: to_list(character.tile)}
 
-  defp cone_key(character, doors), do: {character.tile, character.cone, doors}
+  defp cone_key(character, doors), do: {character.tile, character.facing, character.cone, doors}
 
   defp cone_entry(state, doors, character, cones) do
     key = cone_key(character, doors)
@@ -160,30 +166,29 @@ defmodule Tactics.Sim.View do
   defp cone(_state, _doors, %{cone: nil}), do: nil
 
   defp cone(state, doors, character) do
-    %{tile: tile, cone: cone} = character
-    tiles = Rules.cone_tiles(state.constants, state.board, doors, tile, cone)
+    %{cone: cone} = character
+    tiles = Rules.cone_tiles(state.constants, state.board, doors, character, cone)
     %{target: to_list(cone.target), width: cone.width, tiles: Enum.map(tiles, &to_list/1)}
   end
 
-  # From where a squad sees. Who dies in a step still saw in it.
+  # From where and which way a squad looks. Who dies in a step still saw in it.
   defp eyes(own, deaths) do
-    for character <- own, character.health > 0 or character.id in deaths, do: character.tile
+    for character <- own, character.health > 0 or character.id in deaths, do: Map.take(character, [:tile, :facing])
   end
 
   # The tiles in sight for each of several moments. Most characters stand still for most of
   # a turn, so what one sees from a tile is worked out once.
   defp visible(state, moments) do
-    Enum.map_reduce(moments, %{}, fn {tiles, doors}, cache ->
-      keys = Enum.map(tiles, &{&1, doors})
+    Enum.map_reduce(moments, %{}, fn {eyes, doors}, cache ->
+      keys = Enum.map(eyes, &{&1, doors})
       cache = Enum.reduce(keys, cache, &Map.put_new_lazy(&2, &1, fn -> visible_from(state, &1) end))
       {keys |> Enum.map(&cache[&1]) |> :ordsets.union() |> Enum.map(fn {y, x} -> [x, y] end), cache}
     end)
   end
 
   # By row and then by column, which is the order of an ordset and that of a board.
-  defp visible_from(state, {tile, doors}) do
-    %{board: board, constants: %{sight_range: range}} = state
-    for {x, y} = other <- Board.around(board, tile, range), Board.sees?(board, doors, tile, other, range), do: {y, x}
+  defp visible_from(state, {eye, doors}) do
+    for {x, y} <- Rules.tiles_in_sight(state.constants, state.board, doors, eye), do: {y, x}
   end
 
   defp trail_piece(piece), do: piece |> Enum.reverse() |> Enum.map(&to_list/1)

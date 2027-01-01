@@ -34,6 +34,7 @@ defmodule Tactics.Sim.Planner do
          orders: Enum.reverse(run.orders),
          cones: Enum.reverse(run.cones),
          tile: run.tile,
+         facing: run.facing,
          doors: run.doors,
          points: run.points
        }}
@@ -52,6 +53,7 @@ defmodule Tactics.Sim.Planner do
 
     %{
       tile: self.tile,
+      facing: self.facing,
       doors: doors,
       points: points,
       bank: self.bank,
@@ -61,7 +63,7 @@ defmodule Tactics.Sim.Planner do
       steps: [],
       orders: [],
       cones: [],
-      cone: if(hold, do: Map.merge(self.cone, %{from_step: 1, doors: doors, tile: self.tile}))
+      cone: if(hold, do: Map.merge(self.cone, %{from_step: 1, doors: doors, tile: self.tile, facing: self.facing}))
     }
   end
 
@@ -82,14 +84,30 @@ defmodule Tactics.Sim.Planner do
     if run.steps_left == 0, do: {:error, :no_steps_left}, else: {:ok, wait(run, 1), true}
   end
 
+  defp order(["face", target], percept, run) do
+    with {:ok, tile} <- parse_tile(percept, target),
+         :ok <- check_not_own(run, tile),
+         :ok <- check_left(run, 1, Plan.cost(percept.constants, ["face", target])) do
+      {:ok, act(%{run | facing: Board.direction(run.tile, tile)}, percept, ["face", target]), true}
+    end
+  end
+
   defp order(["overwatch", target, width], percept, run) when is_width(width) do
     setup = Rules.setup(percept.constants, width)
 
     with {:ok, tile} <- parse_tile(percept, target),
          :ok <- check_not_own(run, tile),
-         :ok <- check_left(run, setup) do
-      run = Enum.reduce(1..setup, run, &act(&2, ["overwatch", target, width, &1]))
-      cone = %{target: tile, width: width, from_step: next_step(percept, run), doors: run.doors, tile: run.tile}
+         :ok <- check_arc(percept, run, tile),
+         :ok <- check_left(run, setup, setup) do
+      run = Enum.reduce(1..setup, run, &act(&2, percept, ["overwatch", target, width, &1]))
+
+      cone =
+        Map.merge(Map.take(run, [:tile, :facing, :doors]), %{
+          target: tile,
+          width: width,
+          from_step: next_step(percept, run)
+        })
+
       {:ok, %{run | cone: cone}, true}
     end
   end
@@ -98,8 +116,9 @@ defmodule Tactics.Sim.Planner do
     with {:ok, tile} <- parse_tile(percept, target),
          :ok <- check_not_own(run, tile),
          :ok <- if(Board.within?(run.tile, tile, percept.constants.weapon_range), do: :ok, else: {:error, :out_of_range}),
-         :ok <- check_left(run, 1) do
-      {:ok, act(run, ["shot", target]), true}
+         :ok <- check_arc(percept, run, tile),
+         :ok <- check_left(run, 1, 1) do
+      {:ok, act(run, percept, ["shot", target]), true}
     end
   end
 
@@ -113,10 +132,14 @@ defmodule Tactics.Sim.Planner do
 
   defp check_not_own(run, tile), do: if(run.tile == tile, do: {:error, :own_tile}, else: :ok)
 
-  defp check_left(run, needed) do
+  defp check_arc(percept, run, tile) do
+    if Rules.faces?(percept.constants, run, tile), do: :ok, else: {:error, :out_of_arc}
+  end
+
+  defp check_left(run, steps, points) do
     cond do
-      run.steps_left < needed -> {:error, :no_steps_left}
-      run.points < needed -> {:error, :not_enough_points}
+      run.steps_left < steps -> {:error, :no_steps_left}
+      run.points < points -> {:error, :not_enough_points}
       true -> :ok
     end
   end
@@ -165,36 +188,43 @@ defmodule Tactics.Sim.Planner do
         run
 
       closed?.(tile) ->
-        run = act(%{run | doors: MapSet.put(run.doors, tile)}, ["open", direction(run.tile, tile)])
+        direction = direction(run.tile, tile)
+        run = act(%{run | doors: MapSet.put(run.doors, tile), facing: direction}, percept, ["open", to_list(direction)])
         walk(path, percept, run, sprint?)
 
       sprint? and run.bank > 0 and run.tiles_left > 1 and rest != [] and not closed?.(hd(rest)) ->
         [second | rest] = rest
-        step = ["sprint", [direction(run.tile, tile), direction(tile, second)]]
-        walk(rest, percept, act(%{run | bank: run.bank - 1}, step, [tile, second]), sprint?)
+        facing = direction(tile, second)
+        step = ["sprint", [to_list(direction(run.tile, tile)), to_list(facing)]]
+        walk(rest, percept, act(%{run | bank: run.bank - 1, facing: facing}, percept, step, [tile, second]), sprint?)
 
       true ->
-        walk(rest, percept, act(run, ["move", direction(run.tile, tile)], [tile]), sprint?)
+        facing = direction(run.tile, tile)
+        walk(rest, percept, act(%{run | facing: facing}, percept, ["move", to_list(facing)], [tile]), sprint?)
     end
   end
 
-  defp direction({x1, y1}, {x2, y2}), do: [x2 - x1, y2 - y1]
+  # Of two tiles next to each other.
+  defp direction({x1, y1}, {x2, y2}), do: {x2 - x1, y2 - y1}
 
   defp wait(run, count) do
     %{run | steps: List.duplicate(entry(run, ["wait"], []), count) ++ run.steps, steps_left: run.steps_left - count}
   end
 
-  # Anything but waiting costs a point and takes the cone down.
-  defp act(run, step, path \\ []) do
+  # Anything but waiting takes the cone down. `run` faces already as it does after the step.
+  defp act(run, percept, step, path \\ []) do
     run = end_cone(run, length(run.steps))
 
     tiles_left = if run.tiles_left == :infinity, do: :infinity, else: run.tiles_left - length(path)
-    run = %{run | points: run.points - 1, tile: List.last(path, run.tile), tiles_left: tiles_left}
+    points = run.points - Plan.cost(percept.constants, step)
+    run = %{run | points: points, tile: List.last(path, run.tile), tiles_left: tiles_left}
     %{run | steps: [entry(run, step, path) | run.steps], steps_left: run.steps_left - 1}
   end
 
   defp entry(run, step, path) do
-    %{step: step, tile: run.tile, path: path, points: run.points, bank: run.bank, order: run.order, doors: run.doors}
+    run
+    |> Map.take([:tile, :facing, :points, :bank, :order, :doors])
+    |> Map.merge(%{step: step, path: path})
   end
 
   defp end_cone(%{cone: nil} = run, _to_step), do: run
@@ -210,16 +240,22 @@ defmodule Tactics.Sim.Planner do
   @spec preview(Percept.t(), map) :: map
   def preview(percept, run) do
     %{constants: constants, board: board, self: self} = percept
+    sees = Rules.tiles_in_sight(constants, board, run.doors, run)
 
     %{
-      start: %{tile: to_list(self.tile), points: run.start_points, bank: self.bank},
+      start: %{
+        tile: to_list(self.tile),
+        facing: to_list(self.facing),
+        points: run.start_points,
+        bank: self.bank
+      },
       upkeep: constants.points_per_turn - run.start_points,
       steps: run.steps |> Enum.with_index(1) |> Enum.map(&preview_step(percept, run, &1)),
       orders: run.orders,
       banks: min(run.points, constants.bank_max),
       cones:
         Enum.map(run.cones, fn cone ->
-          tiles = Rules.cone_tiles(constants, board, cone.doors, cone.tile, cone)
+          tiles = Rules.cone_tiles(constants, board, cone.doors, cone, Map.take(cone, [:target, :width]))
 
           %{
             target: to_list(cone.target),
@@ -229,7 +265,12 @@ defmodule Tactics.Sim.Planner do
             tiles: Enum.map(tiles, &to_list/1)
           }
         end),
-      end: %{tile: to_list(run.tile), chances: chances(percept, run)}
+      end: %{
+        tile: to_list(run.tile),
+        facing: to_list(run.facing),
+        sees: Enum.map(sees, &to_list/1),
+        chances: chances(percept, run, sees)
+      }
     }
   end
 
@@ -240,6 +281,7 @@ defmodule Tactics.Sim.Planner do
       step: number,
       order: if(entry.order < length(run.orders), do: entry.order),
       tile: to_list(entry.tile),
+      facing: to_list(entry.facing),
       path: Enum.map(entry.path, &to_list/1),
       points: entry.points,
       bank: entry.bank,
@@ -250,20 +292,20 @@ defmodule Tactics.Sim.Planner do
   defp shot_chance(percept, %{step: ["shot", [x, y]]} = entry) do
     %{constants: constants, board: board} = percept
 
-    if Rules.reaches?(constants, board, entry.doors, entry.tile, {x, y}),
+    if Rules.reaches?(constants, board, entry.doors, entry, {x, y}),
       do: Rules.hit_chance(constants, board, entry.tile, {x, y}, :no),
       else: 0
   end
 
   defp shot_chance(_percept, _entry), do: nil
 
-  defp chances(percept, run) do
+  defp chances(percept, run, sees) do
     %{constants: constants, board: board} = percept
 
-    for {x, y} = tile <- Board.around(board, run.tile, constants.weapon_range),
+    for {x, y} = tile <- sees,
         tile != run.tile,
+        Board.within?(run.tile, tile, constants.weapon_range),
         Board.standable?(board, run.doors, tile),
-        Board.sees?(board, run.doors, run.tile, tile, constants.sight_range),
         do: [x, y, Rules.hit_chance(constants, board, run.tile, tile, :no)]
   end
 

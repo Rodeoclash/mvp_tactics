@@ -1,47 +1,104 @@
 defmodule Tactics.Sim.MapFile do
   @moduledoc false
+  # Reads a map together with the types of terrains and objects that its palette names. What a
+  # type is called matters only here and to the view: the rules get the properties.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Pathfinder
 
-  @tiles %{"#" => :wall, "." => :floor, "o" => :low, "+" => :door}
   @min_posts 8
 
-  @spec load(json :: binary) :: {:ok, Board.t()} | {:error, atom}
-  def load(json) do
-    with {:ok, file} <- decode(json),
-         %{"rows" => rows, "starts" => starts, "posts" => posts} = file,
-         {:ok, board} <- parse_rows(rows),
-         {:ok, starts} <- parse_starts(board, starts),
-         {:ok, posts} <- parse_posts(board, posts),
-         :ok <- check_distinct(starts.a ++ starts.b ++ Enum.map(posts, & &1.tile)) do
-      digest = :crypto.hash(:sha256, :erlang.term_to_binary({rows, starts.a, starts.b, Enum.map(posts, &post_key/1)}))
-      {:ok, %{board | starts: starts, posts: posts, digest: digest}}
+  @spec load(map_json :: binary, types_json :: binary) :: {:ok, Board.t()} | {:error, atom}
+  def load(map_json, types_json) do
+    with {:ok, types} <- decode(types_json, ["terrains", "objects"], :invalid_types),
+         {:ok, types} <- parse_types(types),
+         {:ok, file} <- decode(map_json, ["levels", "palette", "starts", "posts"], :invalid_map),
+         {:ok, palette} <- parse_palette(file["palette"], types),
+         {:ok, board} <- parse_levels(file["levels"], palette),
+         {:ok, starts} <- parse_starts(board, file["starts"]),
+         {:ok, posts} <- parse_posts(board, file["posts"]),
+         :ok <- check_distinct(Enum.map(starts.a ++ starts.b ++ posts, & &1.tile)) do
+      board = %{board | starts: starts, posts: posts, layout: layout(board, file["levels"], palette, types)}
+      {:ok, %{board | digest: digest(board)}}
     end
   end
 
-  defp decode(json) do
+  defp decode(json, keys, error) do
     case Jason.decode(json) do
-      {:ok, %{"rows" => _, "starts" => _, "posts" => _} = file} -> {:ok, file}
-      {:ok, _} -> {:error, :invalid_map}
+      {:ok, %{} = file} -> if Enum.all?(keys, &is_map_key(file, &1)), do: {:ok, file}, else: {:error, error}
+      {:ok, _} -> {:error, error}
       {:error, _} -> {:error, :invalid_json}
     end
   end
 
-  defp parse_rows([first | _] = rows) when is_binary(first) do
+  defp parse_types(%{"terrains" => %{} = terrains, "objects" => %{} = objects}) do
+    with :ok <- check_ids(terrains, objects),
+         {:ok, terrains} <- parse_all(terrains, &parse_type/1, :invalid_types),
+         {:ok, objects} <- parse_all(objects, &parse_type/1, :invalid_types) do
+      {:ok, %{terrains: Map.new(terrains), objects: Map.new(objects)}}
+    end
+  end
+
+  defp parse_types(_), do: {:error, :invalid_types}
+
+  # An id stands for one type only, because the view gets terrains and objects in one map.
+  defp check_ids(terrains, objects) do
+    if Enum.any?(Map.keys(terrains), &is_map_key(objects, &1)), do: {:error, :invalid_types}, else: :ok
+  end
+
+  defp parse_type({id, %{"height" => height, "colour" => colour, "walk" => walk, "see" => see, "cover" => cover} = type})
+       when is_integer(height) and height >= 0 and is_binary(colour) and is_boolean(walk) and is_boolean(see) and
+              is_boolean(cover) do
+    # Only doors have it.
+    opens = Map.get(type, "opens", false)
+
+    if is_boolean(opens) and colour =~ ~r/\A#[0-9a-f]{6}\z/,
+      do: {id, %{height: height, colour: colour, walk: walk, see: see, cover: cover, opens: opens}}
+  end
+
+  defp parse_type(_), do: nil
+
+  defp parse_palette(%{} = palette, types) do
+    with {:ok, entries} <- parse_all(palette, &parse_entry(&1, types), :invalid_palette), do: {:ok, Map.new(entries)}
+  end
+
+  defp parse_palette(_, _types), do: {:error, :invalid_palette}
+
+  defp parse_entry({char, %{"terrain" => terrain, "object" => object}}, types) do
+    known? = is_map_key(types.terrains, terrain) and (object == nil or is_map_key(types.objects, object))
+
+    if known? and String.length(char) == 1 do
+      properties = properties(types.terrains[terrain], types.objects[object])
+      {char, %{terrain: terrain, object: object, properties: properties}}
+    end
+  end
+
+  defp parse_entry(_, _types), do: nil
+
+  defp properties(terrain, nil), do: Map.take(terrain, [:walk, :see, :cover, :opens])
+
+  defp properties(terrain, object) do
+    %{
+      walk: terrain.walk and object.walk,
+      see: terrain.see and object.see,
+      cover: terrain.cover or object.cover,
+      opens: object.opens
+    }
+  end
+
+  # The rules know one level so far.
+  defp parse_levels([[first | _] = rows], palette) when is_binary(first) do
     width = String.length(first)
 
     if width > 0 and Enum.all?(rows, &(is_binary(&1) and String.length(&1) == width)) do
-      tiles = Enum.flat_map(rows, fn row -> row |> String.graphemes() |> Enum.map(&@tiles[&1]) end)
+      chars = Enum.flat_map(rows, &String.graphemes/1)
 
-      if nil in tiles do
-        {:error, :unknown_tile}
-      else
+      with {:ok, tiles} <- parse_all(chars, &palette[&1][:properties], :unknown_tile) do
         {:ok,
          %Board{
            width: width,
            height: length(rows),
-           rows: rows,
+           layout: %{},
            grid: List.to_tuple(tiles),
            starts: %{a: [], b: []},
            posts: [],
@@ -49,15 +106,15 @@ defmodule Tactics.Sim.MapFile do
          }}
       end
     else
-      {:error, :invalid_rows}
+      {:error, :invalid_levels}
     end
   end
 
-  defp parse_rows(_), do: {:error, :invalid_rows}
+  defp parse_levels(_, _palette), do: {:error, :invalid_levels}
 
-  defp parse_starts(board, %{"a" => a, "b" => b}) do
-    with {:ok, a} <- parse_floors(board, a, :invalid_starts),
-         {:ok, b} <- parse_floors(board, b, :invalid_starts) do
+  defp parse_starts(board, %{"a" => a, "b" => b}) when is_list(a) and is_list(b) do
+    with {:ok, a} <- parse_all(a, &parse_place(board, &1), :invalid_starts),
+         {:ok, b} <- parse_all(b, &parse_place(board, &1), :invalid_starts) do
       {:ok, %{a: a, b: b}}
     end
   end
@@ -66,47 +123,66 @@ defmodule Tactics.Sim.MapFile do
 
   defp parse_posts(_board, posts) when not is_list(posts), do: {:error, :invalid_posts}
   defp parse_posts(_board, posts) when length(posts) < @min_posts, do: {:error, :too_few_posts}
+  defp parse_posts(board, posts), do: parse_all(posts, &parse_post(board, &1), :invalid_posts)
 
-  defp parse_posts(board, posts) do
-    parsed = Enum.map(posts, &parse_post(board, &1))
+  defp parse_post(board, %{"route" => [_ | _] = route} = post) do
+    place = parse_place(board, post)
+    route = Enum.map(route, &parse_tile(board, &1))
 
-    if {:error, :invalid_posts} in parsed,
-      do: {:error, :invalid_posts},
-      else: {:ok, Enum.map(parsed, fn {:ok, post} -> post end)}
+    if place != nil and nil not in route and looks_inside?(board, place) and
+         Enum.all?(route, &reachable?(board, place.tile, &1)),
+       do: Map.put(place, :route, route)
   end
 
-  defp parse_post(board, %{"tile" => tile, "facing" => [dx, dy], "route" => [_ | _] = route})
+  defp parse_post(_board, _), do: nil
+
+  # A hostile watches the tile in front of its post.
+  defp looks_inside?(board, place) do
+    %{tile: {x, y}, facing: {dx, dy}} = place
+    Board.inside?(board, {x + dx, y + dy})
+  end
+
+  # Where somebody stands as a match begins, and which way.
+  defp parse_place(board, %{"tile" => tile, "facing" => [dx, dy]})
        when dx in -1..1 and dy in -1..1 and {dx, dy} != {0, 0} do
-    with {:ok, [tile]} <- parse_floors(board, [tile], :invalid_posts),
-         {:ok, route} <- parse_floors(board, route, :invalid_posts) do
-      {x, y} = tile
-
-      if Board.inside?(board, {x + dx, y + dy}) and Enum.all?(route, &reachable?(board, tile, &1)),
-        do: {:ok, %{tile: tile, facing: {dx, dy}, route: route}},
-        else: {:error, :invalid_posts}
-    end
+    if tile = parse_tile(board, tile), do: %{tile: tile, facing: {dx, dy}}
   end
 
-  defp parse_post(_board, _), do: {:error, :invalid_posts}
+  defp parse_place(_board, _), do: nil
 
-  # `error` is the reason to give if any of them is not a floor of the map.
-  defp parse_floors(board, tiles, error) when is_list(tiles) do
-    parsed =
-      Enum.map(tiles, fn
-        [x, y] when is_integer(x) and is_integer(y) -> {x, y}
-        _ -> nil
-      end)
-
-    if Enum.all?(parsed, &(&1 && Board.inside?(board, &1) && Board.at(board, &1) == :floor)),
-      do: {:ok, parsed},
-      else: {:error, error}
+  # Nobody begins in a doorway, because the door is closed then.
+  defp parse_tile(board, [x, y]) when is_integer(x) and is_integer(y) do
+    if Board.inside?(board, {x, y}) and Board.standable?(board, MapSet.new(), {x, y}), do: {x, y}
   end
 
-  defp parse_floors(_board, _, error), do: {:error, error}
+  defp parse_tile(_board, _), do: nil
+
+  # `parse` returns nil for what is not valid, and `error` is the reason to give then.
+  defp parse_all(items, parse, error) do
+    parsed = Enum.map(items, parse)
+    if nil in parsed, do: {:error, error}, else: {:ok, parsed}
+  end
 
   defp reachable?(board, from, to), do: Pathfinder.path(board, MapSet.new(), MapSet.new(), from, to) != :error
 
   defp check_distinct(tiles), do: if(tiles == Enum.uniq(tiles), do: :ok, else: {:error, :tile_used_twice})
 
-  defp post_key(post), do: {post.tile, post.facing, post.route}
+  defp layout(board, levels, palette, types) do
+    %{
+      width: board.width,
+      height: board.height,
+      levels: levels,
+      palette: Map.new(palette, fn {char, entry} -> {char, Map.take(entry, [:terrain, :object])} end),
+      types: types.terrains |> Map.merge(types.objects) |> Map.new(fn {id, type} -> {id, Map.delete(type, :opens)} end)
+    }
+  end
+
+  # Of what the rules read, and not of names and colours. The order of the keys of a map is
+  # not fixed, so there are none in it.
+  defp digest(board) do
+    grid = for tile <- Tuple.to_list(board.grid), do: {tile.walk, tile.see, tile.cover, tile.opens}
+    starts = for side <- [:a, :b], start <- board.starts[side], do: {side, start.tile, start.facing}
+    posts = for post <- board.posts, do: {post.tile, post.facing, post.route}
+    :crypto.hash(:sha256, :erlang.term_to_binary({board.width, grid, starts, posts}))
+  end
 end

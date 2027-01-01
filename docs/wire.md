@@ -37,7 +37,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 | Event | Payload | When |
 | --- | --- | --- |
 | `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, ready, connected}], hostiles: [%{id, kind}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
-| `:planning` | `%{turn, max_turns, max_health, you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
+| `:planning` | `%{turn, max_turns, max_health, constants, you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
 | `:team_draft` | `%{id, preview}` | a teammate's draft changed |
 | `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
 | `:action` | `%{turn, names, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one, after the `:planning` of that turn |
@@ -50,6 +50,8 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 - `team` has the previews of the living teammates, never of anybody else.
 - `seconds_left` is nil when `planning_seconds` is 0, and on a join during an action phase. The `:planning` sent then has the view that the turn began with.
 - `max_health` is the constant `health`.
+- `constants` is `%{steps_per_turn, points_per_turn, sight_arc_deg, weapon_range, sight_range}`, for labels only. The hook works out nothing from them.
+- Hostiles get their numbers, and with them their posts, in an order that follows from the seed of the match, so an `H<id>` cannot be matched to the list in the lobby.
 - `names` of an `:action` labels the characters in its steps. Merge it into the names of the `:planning`.
 - The room waits `length(steps) * step_ms` plus a short pause before the next `:planning`.
 - The view in `:planning` is the state after the turn before, so the client can lay the playback to rest there.
@@ -80,85 +82,74 @@ Ready is a button of the page, not of the hook. The hook must stop sending draft
 
 The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
 
-### 3.25 Changes for build 2 (facing, map format)
-
-These are fixed before the rules and the client are changed at the same time. Section 3.3 is to be brought in line by whoever changes the rules.
-
-- A direction is `[dx, dy]` with each of -1, 0, 1, never both 0.
-- `facing: [dx, dy]` is added to every entry of `own`, `enemies`, and `ghosts` (as last seen) in a view and a step view (there: after the step), to `start`, every entry of `steps`, and `end` of a preview.
-- A new order `["face", [x, y]]`: turn towards that tile. The server picks the direction. In a plan and a preview the action is `"face"`, with `target` the tile.
-- `end` of a preview gains `sees: [tile]`: what the character would see from where and how the orders leave it, by the layout and the doors that the squad knows. The hook draws it so that a player sees what a turn costs in sight.
-- New reason for a refusal: `out_of_arc`, for a cone or a shot at a tile outside the arc faced at that step of the plan.
-- `map` of a view becomes:
-
-```
-{width, height,
- levels: [[string]],                 // rows of each level, lowest first; yard01 has one
- palette: {char: {terrain: id, object: id | null}},
- types: {id: {height: int,           // in quarters of a level: 0 flat, 2 low cover, 4 a wall
-              colour: "#rrggbb",
-              walk: boolean, see: boolean, cover: boolean}}}
-```
-
-  A door is an object type; `doors` of a view still says which are open, and an open one is drawn flat. Tiles stay `[x, y]` until a map has a second level.
-- `planning` gains `constants: {steps_per_turn, points_per_turn, sight_arc_deg, weapon_range, sight_range}` for labels only. The hook still works out nothing from them.
-
 ### 3.3 Shapes
 
-Tiles are `[x, y]`, from the top left, from 0.
+Tiles are `[x, y]`, from the top left, from 0, until a map has a second level. A `facing` is a direction `[dx, dy]`, each of -1, 0, and 1, and never both 0.
 
 Draft:
 
 ```
 {hold: boolean, orders: [
-  ["go", [x,y]] | ["sprint", [x,y]] | ["wait"] |
+  ["go", [x,y]] | ["sprint", [x,y]] | ["wait"] | ["face", [x,y]] |
   ["overwatch", [x,y], "narrow"|"medium"|"wide"] | ["shot", [x,y]]]}
 ```
 
-`["wait"]` is one step. `go` and `sprint` are cut short, never refused, when steps or points run out. `sprint` without banked points walks.
+`["wait"]` is one step. `["face", [x,y]]` turns towards that tile, and the server picks the nearest of the 8 directions. `go` and `sprint` are cut short, never refused, when steps or points run out. `sprint` without banked points walks.
 
 Preview:
 
 ```
-{start: {tile, points, bank},          // points after the upkeep
+{start: {tile, facing, points, bank},  // points after the upkeep
  upkeep: int,
- steps: [{step: 1.., action: "move"|"open"|"sprint"|"wait"|"overwatch"|"shot",
-          target: tile|null, width: w|null,
+ steps: [{step: 1.., action: "move"|"open"|"sprint"|"wait"|"face"|"overwatch"|"shot",
+          target: tile|null,           // of a cone, a shot, or a turn
+          width: w|null,
           order: index from 0 | null,  // null = a wait that fills the turn
-          tile, points, bank,          // after the step
+          tile, facing, points, bank,  // after the step
           path: [tile],                // 0 to 2 tiles entered
           hit_pct: int|null}],         // shots only
  orders: [{steps: int, complete: boolean}],   // false = the walk was cut short
  banks: int,                           // what the turn would bank
  cones: [{target, width, from_step, to_step, tiles: [tile]}],
- end: {tile, chances: [[x, y, pct]]}}  // from where the orders end, at a target that stands
+ end: {tile, facing,                   // where and how the orders leave the character
+       sees: [tile],                   // from there, by the layout and the doors that the squad knows
+       chances: [[x, y, pct]]}}        // from there, at a target that stands
 ```
+
+`chances` has only tiles in the arc. To shoot at another one, the character has to turn first.
 
 `from_step` is one more than the steps of a turn when a cone is armed only for the next turn. `to_step` is null when the cone is still up as the turn ends.
 
-Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `no_cone`, `not_enough_points`, `no_steps_left`, `outside_map`, `not_walkable`, `no_path`, `own_tile`, `out_of_range`, `not_now`.
+Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `no_cone`, `not_enough_points`, `no_steps_left`, `outside_map`, `not_walkable`, `no_path`, `own_tile`, `out_of_range`, `out_of_arc`, `not_now`. `out_of_arc` is for a cone or a shot at a tile outside the arc faced at that step of the plan.
 
 View:
 
 ```
 {turn, side,
- map: {width, height, rows: [string]},   // "#" wall, "." floor, "o" low cover, "+" door
- own: [{id, tile, health, alive, bank, cone: null | {target, width, tiles}}],
- enemies: [{id, side, tile, health}],
- ghosts: [{id, side, tile, turn}],       // turn in which it was last seen
+ map: {width, height,
+       levels: [[string]],               // the rows of each level, lowest first; yard01 has one
+       palette: {char: {terrain: id, object: id | null}},
+       types: {id: {height: int,         // in quarters of a level: 0 flat, 2 low cover, 4 a wall
+                    colour: "#rrggbb",
+                    walk: boolean, see: boolean, cover: boolean}}},
+ own: [{id, tile, facing, health, alive, bank, cone: null | {target, width, tiles}}],
+ enemies: [{id, side, tile, facing, health}],
+ ghosts: [{id, side, tile, facing, turn}], // as last seen, and the turn in which that was
  trails: [{id, side, pieces: [[tile]]}], // never join two pieces
  bodies: [{id, side, tile}],
  doors: [{tile, open}],                  // as last known
  visible: [tile]}
 ```
 
+Terrains and objects share the `types`, which come from `priv/types.json`. A door is an object type, and its entry is that of a closed one. Every door is in `doors`, which says whether it is open; an open one is drawn flat.
+
 Step view, one for each step of an action phase:
 
 ```
 {step,
- own: [{id, tile, health, alive, points, bank, cone,
+ own: [{id, tile, facing, health, alive, points, bank, cone,   // after the step
         did: {action, target, width}, path: [tile], stopped: boolean}],
- enemies: [{id, side, tile, health, from: tile|null}],
+ enemies: [{id, side, tile, facing, health, from: tile|null}],
  shots: [{from, shooter, to, target, hit, pct}],
  deaths: [{id, side, tile}],
  ghosts, bodies, doors, visible}         // as in a view
@@ -167,6 +158,7 @@ Step view, one for each step of an action phase:
 - `enemies.from` is the tile of the step before, or null if the enemy was not seen then: do not animate from it.
 - In `shots`, `from` and `shooter` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only. A shot with a `to` and no `target` hit nobody.
 - An enemy who dies in a step is still listed in it, with health 0.
+- Sight works one way: an enemy who sees the squad from behind is in nothing that the squad is sent. If it shoots, the squad gets the end that lands, with `from` and `shooter` null.
 
 ## 4. `Tactics.Matches`, called by a room
 

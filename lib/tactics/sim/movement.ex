@@ -15,7 +15,13 @@ defmodule Tactics.Sim.Movement do
 
   @type id :: pos_integer
   @type intent :: {:walk, [Board.direction()]} | {:open, Board.direction()}
-  @type result :: %{path: [Board.tile()], opened: Board.tile() | nil, stopped: boolean}
+  @type result :: %{
+          path: [Board.tile()],
+          opened: Board.tile() | nil,
+          stopped: boolean,
+          # The way it went last, or nil if it did not get anywhere
+          facing: Board.direction() | nil
+        }
 
   @spec resolve(Board.t(), Board.open(), %{id => Board.tile()}, %{id => intent}) :: %{id => result}
   def resolve(board, open, tiles, intents) do
@@ -37,7 +43,9 @@ defmodule Tactics.Sim.Movement do
 
     Map.new(intents, fn {id, intent} ->
       path = Enum.reject([moved_first[id], moved_second[id]], &is_nil/1)
-      {id, %{path: path, opened: opened(legs[id], path), stopped: stopped?(intent, legs[id], path)}}
+      opened = opened(legs[id], path)
+      stopped = stopped?(intent, legs[id], path)
+      {id, %{path: path, opened: opened, stopped: stopped, facing: facing(intent, opened, path, stopped)}}
     end)
   end
 
@@ -90,6 +98,16 @@ defmodule Tactics.Sim.Movement do
   defp opened([{:open, door}], _path), do: door
   defp opened([_, {:open, door}], [_]), do: door
   defp opened(_legs, _path), do: nil
+
+  # Who opens a door turns to it, also if somebody else was faster.
+  defp facing({:open, direction}, _opened, _path, stopped), do: if(not stopped, do: direction)
+
+  defp facing({:walk, directions}, opened, path, _stopped) do
+    case length(path) + if(opened, do: 1, else: 0) do
+      0 -> nil
+      worked -> Enum.at(directions, worked - 1)
+    end
+  end
 
   defp stopped?({:open, _}, legs, _path), do: legs == [:blocked]
   defp stopped?({:walk, directions}, _legs, path), do: length(path) < length(directions)

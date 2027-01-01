@@ -34,7 +34,12 @@ defmodule TacticsWeb.RoomLiveTest do
     assert has_element?(bob, "#side-a li", "ready")
     bob |> element("#lobby-ready") |> render_click()
 
-    assert_push_event(ann, "planning", %{turn: 1, you: 1, max_health: 100, names: %{1 => "Ann"}})
+    constants = Application.fetch_env!(:tactics, Tactics.Sim)[:constants]
+
+    shown =
+      Map.new(Keyword.take(constants, [:steps_per_turn, :points_per_turn, :sight_arc_deg, :weapon_range, :sight_range]))
+
+    assert_push_event(ann, "planning", %{turn: 1, you: 1, max_health: 100, names: %{1 => "Ann"}, constants: ^shown})
     assert_push_event(ann, "locked", %{locked: false})
     assert has_element?(ann, "#board[phx-hook=Board]")
 

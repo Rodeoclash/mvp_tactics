@@ -19,7 +19,9 @@ defmodule Tactics.Sim.Percept do
           # Enemies in sight
           enemies: [%{id: pos_integer, tile: Board.tile()}],
           # Where each enemy was seen last
-          sightings: %{pos_integer => %{tile: Board.tile(), turn: integer, step: integer}},
+          sightings: %{
+            pos_integer => %{tile: Board.tile(), facing: Board.direction(), turn: integer, step: integer}
+          },
           # Tiles on which somebody else is known to stand
           occupied: MapSet.t(Board.tile())
         }

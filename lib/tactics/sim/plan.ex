@@ -17,6 +17,16 @@ defmodule Tactics.Sim.Plan do
 
   defguard is_width(width) when width in @widths
 
+  @doc "The points that a step costs."
+  @spec cost(Rules.constants(), step) :: non_neg_integer
+  def cost(constants, step) do
+    case step do
+      ["wait"] -> 0
+      ["face", _] -> constants.face_points
+      _ -> 1
+    end
+  end
+
   @doc "All waits. A cone that is up is held if it can be paid for."
   @spec empty(Rules.constants(), map) :: t
   def empty(constants, character) do
@@ -58,6 +68,17 @@ defmodule Tactics.Sim.Plan do
   # `setup` is the next step of a cone that has been begun.
   defp check_steps([], _rules, _points, _bank, nil), do: :ok
   defp check_steps([["wait"] | rest], rules, points, bank, nil), do: check_steps(rest, rules, points, bank, nil)
+
+  defp check_steps([["face", tile] = step | rest], {constants, board} = rules, points, bank, nil) do
+    left = points - cost(constants, step)
+
+    cond do
+      not tile?(board, tile) -> {:error, :invalid_plan}
+      left < 0 -> {:error, :not_enough_points}
+      true -> check_steps(rest, rules, left, bank, nil)
+    end
+  end
+
   defp check_steps([_ | _], _rules, 0, _bank, _setup), do: {:error, :not_enough_points}
   defp check_steps([["sprint", _] | _], _rules, _points, 0, nil), do: {:error, :not_enough_points}
 
@@ -96,7 +117,7 @@ defmodule Tactics.Sim.Plan do
   def describe(step) do
     case step do
       ["overwatch", target, width, _] -> %{action: "overwatch", target: target, width: width}
-      ["shot", target] -> %{action: "shot", target: target, width: nil}
+      [action, target] when action in ["shot", "face"] -> %{action: action, target: target, width: nil}
       [action | _] -> %{action: action, target: nil, width: nil}
     end
   end

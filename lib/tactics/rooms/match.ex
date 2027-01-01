@@ -30,15 +30,36 @@ defmodule Tactics.Rooms.Match do
 
   @type person :: %{id: Sim.char_id(), side: Sim.squad(), name: String.t()}
 
-  @doc "`people` are numbered from 1. The hostiles get the numbers after them."
+  # Those that the client needs for labels.
+  @shown_constants [:steps_per_turn, :points_per_turn, :sight_arc_deg, :weapon_range, :sight_range]
+
+  @doc """
+  `people` are numbered from 1. The hostiles get the numbers after them, and with those their
+  posts, in an order that follows from the seed: everybody has seen the order of the lobby.
+  The record keeps the roster as it was dealt, so a replay need not deal again.
+  """
   def start(people, kinds, opts) do
-    hostiles = for {kind, id} <- Enum.with_index(kinds, length(people) + 1), do: %{id: id, side: :hostile, kind: kind}
+    hostiles =
+      for {kind, id} <- kinds |> deal(Keyword.fetch!(opts, :seed)) |> Enum.with_index(length(people) + 1) do
+        %{id: id, side: :hostile, kind: kind}
+      end
+
     roster = Enum.map(people, &%{id: &1.id, side: &1.side, kind: :player}) ++ hostiles
     labels = Map.merge(Map.new(people, &{&1.id, &1.name}), Map.new(hostiles, &{&1.id, "H#{&1.id}"}))
 
     match = struct!(__MODULE__, [roster: roster, labels: labels] ++ opts)
     {:ok, state} = Sim.new(match.constants, Matches.load_map!(match.map), match.seed, roster)
     begin_turn(%{match | views: Map.new(people, &{&1.side, nil})}, state)
+  end
+
+  defp deal(kinds, seed) do
+    {drawn, _} =
+      Enum.map_reduce(kinds, :rand.seed_s(:exsss, seed), fn kind, random ->
+        {number, random} = :rand.uniform_s(random)
+        {{number, kind}, random}
+      end)
+
+    drawn |> Enum.sort() |> Enum.map(&elem(&1, 1))
   end
 
   defp begin_turn(match, state) do
@@ -130,6 +151,7 @@ defmodule Tactics.Rooms.Match do
       turn: match.turn,
       max_turns: match.max_turns,
       max_health: match.constants[:health],
+      constants: Map.new(Keyword.take(match.constants, @shown_constants)),
       you: id,
       alive: own != nil,
       names: names(match, [view]),

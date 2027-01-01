@@ -4,19 +4,25 @@ defmodule Tactics.Sim.Board do
   # rules. Which doors are open is not part of a board: it is passed as `open`, a MapSet
   # of tiles, because every side has its own idea of it.
 
-  @enforce_keys [:width, :height, :rows, :grid, :starts, :posts, :digest]
+  @enforce_keys [:width, :height, :layout, :grid, :starts, :posts, :digest]
   defstruct @enforce_keys
 
   @type tile :: {integer, integer}
   @type direction :: {-1..1, -1..1}
   @type open :: MapSet.t(tile)
+  # What the terrain and the object on a tile come to. One that `opens` is a door: closed, it
+  # has to be opened to walk on, and once open it ends no line of sight.
+  @type properties :: %{walk: boolean, see: boolean, cover: boolean, opens: boolean}
+  @type start :: %{tile: tile, facing: direction}
   @type post :: %{tile: tile, facing: direction, route: [tile, ...]}
   @type t :: %__MODULE__{
           width: pos_integer,
           height: pos_integer,
-          rows: [String.t()],
+          # The map as it is shown
+          layout: map,
+          # The properties of every tile, row by row
           grid: tuple,
-          starts: %{a: [tile], b: [tile]},
+          starts: %{a: [start], b: [start]},
           posts: [post],
           digest: binary
         }
@@ -28,18 +34,14 @@ defmodule Tactics.Sim.Board do
 
   def inside?(board, {x, y}), do: x >= 0 and y >= 0 and x < board.width and y < board.height
 
-  def walkable?(board, tile), do: inside?(board, tile) and at(board, tile) in [:floor, :door]
+  def walkable?(board, tile), do: inside?(board, tile) and at(board, tile).walk
 
-  def closed_door?(board, open, tile), do: at(board, tile) == :door and not MapSet.member?(open, tile)
+  def door?(board, tile), do: at(board, tile).opens
+
+  def closed_door?(board, open, tile), do: door?(board, tile) and not MapSet.member?(open, tile)
 
   @doc "Whether a character can be on the tile as the doors are now."
-  def standable?(board, open, tile) do
-    case at(board, tile) do
-      :floor -> true
-      :door -> MapSet.member?(open, tile)
-      _ -> false
-    end
-  end
+  def standable?(board, open, tile), do: at(board, tile).walk and not closed_door?(board, open, tile)
 
   @doc "What walking one tile in a direction does, as far as tiles and doors decide it."
   @spec step(t, open, tile, direction) :: {:enter, tile} | {:open, tile} | :blocked
@@ -61,6 +63,40 @@ defmodule Tactics.Sim.Board do
   def distance_squared({x1, y1}, {x2, y2}), do: (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)
 
   def within?(from, to, range), do: distance_squared(from, to) <= range * range
+
+  @doc "The direction nearest to the way from one tile to another, or nil if they are the same."
+  @spec direction(tile, tile) :: direction | nil
+  def direction(tile, tile), do: nil
+
+  def direction({x1, y1}, {x2, y2}) do
+    {dx, dy} = {x2 - x1, y2 - y1}
+    long = max(abs(dx), abs(dy))
+    short = min(abs(dx), abs(dy))
+
+    cond do
+      # More than 22.5 degrees off the straight direction. The tangent of that is the root of 2, less 1.
+      2 * short * short > (long - short) * (long - short) -> {sign(dx), sign(dy)}
+      abs(dx) == long -> {sign(dx), 0}
+      true -> {0, sign(dy)}
+    end
+  end
+
+  @doc """
+  Whether a tile is in the arc of 90, 180, 270, or 360 degrees around a direction. Its
+  edges belong to it, and so does the tile that one looks from.
+  """
+  @spec in_arc?(direction, arc :: pos_integer, from :: tile, tile) :: boolean
+  def in_arc?({fx, fy}, arc, {x, y}, {tx, ty}) do
+    ahead = (tx - x) * fx + (ty - y) * fy
+    aside = abs((tx - x) * fy - (ty - y) * fx)
+
+    case arc do
+      90 -> ahead >= aside
+      180 -> ahead >= 0
+      270 -> ahead >= -aside
+      360 -> true
+    end
+  end
 
   @doc """
   Whether there is a line of sight of at most `range` tiles.
@@ -116,12 +152,8 @@ defmodule Tactics.Sim.Board do
 
   defp opaque?({_, _, _, _, _, _, _, board, open} = line, i, minor) do
     tile = on_line(line, i, minor)
-
-    case at(board, tile) do
-      :wall -> true
-      :door -> not MapSet.member?(open, tile)
-      _ -> false
-    end
+    %{see: see, opens: opens} = at(board, tile)
+    not see and not (opens and MapSet.member?(open, tile))
   end
 
   defp on_line({x, y, sx, sy, true, _, _, _, _}, i, minor), do: {x + sx * minor, y + sy * i}
@@ -145,7 +177,7 @@ defmodule Tactics.Sim.Board do
     end
   end
 
-  defp low?({_, _, _, _, _, _, _, board, _} = line, i, minor), do: at(board, on_line(line, i, minor)) == :low
+  defp low?({_, _, _, _, _, _, _, board, _} = line, i, minor), do: at(board, on_line(line, i, minor)).cover
 
   @doc "Every tile within `range`, in rows from the top."
   @spec around(t, tile, range :: non_neg_integer) :: [tile]
@@ -158,7 +190,7 @@ defmodule Tactics.Sim.Board do
         do: {tx, ty}
   end
 
-  def at(board, {x, y}), do: elem(board.grid, y * board.width + x)
+  defp at(board, {x, y}), do: elem(board.grid, y * board.width + x)
 
   defp sign(0), do: 0
   defp sign(n) when n > 0, do: 1

@@ -2,6 +2,8 @@ defmodule Tactics.Sim.Knowledge do
   @moduledoc false
   # What each observer knows. A squad is one observer, and every hostile is one of its own.
   # It is kept in the match state, and brought up to date after the moves of every step.
+  #
+  # That somebody sees an enemy says nothing about whether the enemy sees them.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Percept
@@ -10,7 +12,12 @@ defmodule Tactics.Sim.Knowledge do
   @type id :: pos_integer
   @type observer :: :a | :b | id
   @type moment :: {turn :: non_neg_integer, step :: non_neg_integer}
-  @type sighting :: %{tile: Board.tile(), turn: non_neg_integer, step: non_neg_integer}
+  @type sighting :: %{
+          tile: Board.tile(),
+          facing: Board.direction(),
+          turn: non_neg_integer,
+          step: non_neg_integer
+        }
   @type known :: %{
           # Living enemies in sight, by id
           seen: [id],
@@ -60,7 +67,7 @@ defmodule Tactics.Sim.Knowledge do
 
     Map.new(knowledge, fn {observer, known} ->
       members = Map.get(groups, observer, [])
-      sees? = fn tile -> Enum.any?(members, &Board.sees?(board, doors, &1.tile, tile, constants.sight_range)) end
+      sees? = fn tile -> Enum.any?(members, &Rules.sees?(constants, board, doors, &1, tile)) end
       seen = seen(members, groups, sees?)
 
       {observer,
@@ -105,8 +112,7 @@ defmodule Tactics.Sim.Knowledge do
         Enum.filter(known.seen, fn id ->
           enemy = characters[id]
 
-          enemy.health > 0 and
-            Enum.any?(members, &Board.sees?(board, doors, &1.tile, enemy.tile, constants.sight_range))
+          enemy.health > 0 and Enum.any?(members, &Rules.sees?(constants, board, doors, &1, enemy.tile))
         end)
 
       {observer, %{known | seen: seen}}
@@ -125,7 +131,7 @@ defmodule Tactics.Sim.Knowledge do
           friend.health > 0 and friend.side == character.side and friend.id != id,
           # A hostile is not told where the others are. It has to see them.
           character.side != :hostile or
-            Board.sees?(state.board, state.doors, character.tile, friend.tile, state.constants.sight_range),
+            Rules.sees?(state.constants, state.board, state.doors, character, friend.tile),
           do: friend.tile
 
     enemies = for enemy <- known.seen, do: %{id: enemy, tile: state.characters[enemy].tile}
@@ -157,7 +163,7 @@ defmodule Tactics.Sim.Knowledge do
   defp side(observer), do: observer
 
   defp put_sightings(sightings, seen, {turn, step}) do
-    Enum.reduce(seen, sightings, &Map.put(&2, &1.id, %{tile: &1.tile, turn: turn, step: step}))
+    Enum.reduce(seen, sightings, &Map.put(&2, &1.id, %{tile: &1.tile, facing: &1.facing, turn: turn, step: step}))
   end
 
   # A sighting of this turn stays even if its tile is in view and empty: an enemy who steps

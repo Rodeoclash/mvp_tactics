@@ -24,6 +24,7 @@ defmodule Tactics.Sim.HostileTest do
   defp summary(plan) do
     case Enum.reject(plan["steps"], &(&1 == ["wait"])) do
       [["overwatch", target, width, 1] | _] -> {width, target}
+      [["face", tile], ["overwatch", target, width, 1] | _] -> {:face, tile, width, target}
       steps -> Enum.map(steps, &hd/1)
     end
   end
@@ -87,7 +88,8 @@ defmodule Tactics.Sim.HostileTest do
              {["sprint", "move"], [9, 0]},
              {List.duplicate("move", 6), [3, 0]},
              {List.duplicate("move", 3), [0, 0]},
-             {[], [0, 0]}
+             # It came back from the east, and its post looks south.
+             {["face"], [0, 0]}
            ]
   end
 
@@ -101,6 +103,71 @@ defmodule Tactics.Sim.HostileTest do
              {:hold, [6, 0]},
              {{"narrow", [11, 0]}, [6, 0]}
            ]
+  end
+
+  describe "with an arc of 180 degrees" do
+    @arc [constants: [health: 10_000, sight_arc_deg: 180]]
+
+    test "a sentry does not react to who stands behind it, until that one comes in front" do
+      state = start(["1..2....", "........"], %{1 => :a, 2 => {:sentry, facing: [1, 0]}}, @arc)
+
+      assert play_turns(state, [[["go", [2, 0]]], [], [["go", [4, 1]]], []]) == [
+               {{"medium", [4, 0]}, [3, 0]},
+               {:hold, [3, 0]},
+               {:hold, [3, 0]},
+               {{"narrow", [4, 1]}, [3, 0]}
+             ]
+    end
+
+    test "a sentry does not react to shots from behind" do
+      state = start(["1..2...."], %{1 => :a, 2 => {:sentry, facing: [1, 0]}}, constants: certain(sight_arc_deg: 180))
+      assert [{{"medium", [4, 0]}, _}, {:hold, _}] = play_turns(state, [[["shot", [3, 0]]], []])
+    end
+
+    test "a patrol does not notice who follows it, until it turns round" do
+      people = %{1 => :a, 2 => {:patrol, facing: [1, 0], route: [[1, 0], [11, 0]]}}
+      state = start(["12.........."], people, @arc)
+      walk = List.duplicate("move", 5)
+      follow = [["wait"], ["go", [5, 0]]]
+
+      assert play_turns(state, [follow, [], [], []]) == [
+               {walk, [6, 0]},
+               {walk, [11, 0]},
+               {walk, [6, 0]},
+               {{"medium", [5, 0]}, [6, 0]}
+             ]
+    end
+
+    test "a patrol that walked on after it saw somebody turns first, which costs a step" do
+      # It sees 1 on its way east, and then goes up, which leaves 1 behind it.
+      rows = ["......", "......", "......", "2.....", "......", "...1.."]
+      people = %{1 => :a, 2 => {:patrol, facing: [1, 0], route: [[0, 3], [2, 3], [2, 0]]}}
+      state = start(rows, people, @arc)
+      {plan, memory} = Sim.hostile_plan(%{state | knowledge: unseen(state)}, 2, nil)
+      state = play(state, %{2 => plan})
+      assert {tile(state, 2), facing(state, 2)} == {[2, 0], [0, -1]}
+
+      {plan, _} = Sim.hostile_plan(state, 2, memory)
+      assert summary(plan) == {:face, [3, 5], "medium", [3, 5]}
+      %{state: state, trace: trace} = Sim.resolve(state, %{2 => plan})
+      assert facing(state, 2) == [0, 1]
+      assert shots(trace) == for(step <- 4..8, do: {step, 2, 1})
+    end
+
+    test "a hunter does not react to who stands behind it, until that one comes in front" do
+      state = start(["1.2.....", "........"], %{1 => :a, 2 => {:hunter, facing: [1, 0]}}, @arc)
+
+      assert play_turns(state, [[["go", [1, 0]]], [], [["go", [3, 1]]], []]) == [
+               {[], [2, 0]},
+               {[], [2, 0]},
+               {[], [2, 0]},
+               {{"narrow", [3, 1]}, [2, 0]}
+             ]
+    end
+
+    # What a hostile knew at the start is taken away, so that its first plan is that of
+    # somebody who has seen nobody.
+    defp unseen(state), do: put_in(state.knowledge[2], %{state.knowledge[2] | seen: [], sightings: %{}}).knowledge
   end
 
   test "hostiles do not share what they see" do

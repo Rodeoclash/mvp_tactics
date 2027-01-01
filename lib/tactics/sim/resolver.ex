@@ -14,7 +14,8 @@ defmodule Tactics.Sim.Resolver do
           shooter: id,
           from: Board.tile(),
           to: Board.tile(),
-          # Whether the shot gets to the tile: within range, and in sight of the shooter
+          # Whether the shot gets to the tile: within range, and in sight of the shooter, who
+          # has to face it
           arrives: boolean,
           target: id | nil,
           pct: 0..100 | nil,
@@ -102,10 +103,11 @@ defmodule Tactics.Sim.Resolver do
     %{constants: constants, board: board} = state
 
     actions = Map.filter(actions, fn {id, _} -> turn.characters[id].health > 0 end)
-    characters = Enum.reduce(actions, turn.characters, &begin_step/2)
+    characters = Enum.reduce(actions, turn.characters, &begin_step(constants, &1, &2))
 
     moves = move(board, turn.doors, characters, actions)
-    characters = Enum.reduce(moves, characters, &put_tile/2)
+    characters = Enum.reduce(moves, characters, &put_move/2)
+    characters = Enum.reduce(actions, characters, &turn/2)
     doors = for {_, %{opened: door}} <- moves, door != nil, into: turn.doors, do: door
 
     knowledge = Knowledge.observe(turn.knowledge, constants, board, doors, characters, {state.turn, number})
@@ -129,12 +131,13 @@ defmodule Tactics.Sim.Resolver do
     {record, %{characters: characters, doors: doors, random: random, knowledge: knowledge}}
   end
 
-  defp begin_step({_id, ["wait"]}, characters), do: characters
+  defp begin_step(_constants, {_id, ["wait"]}, characters), do: characters
 
-  defp begin_step({id, [action | _]}, characters) do
+  defp begin_step(constants, {id, [action | _] = step}, characters) do
     character = Map.fetch!(characters, id)
     bank = if action == "sprint", do: character.bank - 1, else: character.bank
-    %{characters | id => %{character | cone: nil, points: character.points - 1, bank: bank}}
+    points = character.points - Plan.cost(constants, step)
+    %{characters | id => %{character | cone: nil, points: points, bank: bank}}
   end
 
   defp move(board, doors, characters, actions) do
@@ -153,8 +156,22 @@ defmodule Tactics.Sim.Resolver do
   defp intent(["open", [dx, dy]]), do: {:open, {dx, dy}}
   defp intent(_), do: nil
 
-  defp put_tile({_id, %{path: []}}, characters), do: characters
-  defp put_tile({id, %{path: path}}, characters), do: put_in(characters[id].tile, List.last(path))
+  # Who got nowhere keeps facing as before.
+  defp put_move({_id, %{facing: nil}}, characters), do: characters
+
+  defp put_move({id, %{path: path, facing: facing}}, characters) do
+    character = Map.fetch!(characters, id)
+    %{characters | id => %{character | tile: List.last(path, character.tile), facing: facing}}
+  end
+
+  # Towards the tile from where the character stands now. On the tile itself there is nothing
+  # to turn to.
+  defp turn({id, ["face", [x, y]]}, characters) do
+    character = Map.fetch!(characters, id)
+    %{characters | id => %{character | facing: Board.direction(character.tile, {x, y}) || character.facing}}
+  end
+
+  defp turn(_action, characters), do: characters
 
   # One after the other by number, because that is the order of the rolls. They all count as
   # fired at the same time: nobody is hurt before all have fired.
@@ -188,7 +205,7 @@ defmodule Tactics.Sim.Resolver do
   end
 
   defp aim(constants, board, doors, shooter, ["shot", [x, y]], enemies) do
-    arrives = Rules.reaches?(constants, board, doors, shooter.tile, {x, y})
+    arrives = Rules.reaches?(constants, board, doors, shooter, {x, y})
     target = if arrives, do: Enum.find(enemies, &(&1.tile == {x, y}))
     {{x, y}, arrives, target && target.id}
   end
@@ -197,7 +214,7 @@ defmodule Tactics.Sim.Resolver do
 
   defp aim(constants, board, doors, shooter, _action, enemies) do
     enemies
-    |> Enum.filter(&Rules.in_cone?(constants, board, doors, shooter.tile, shooter.cone, &1.tile))
+    |> Enum.filter(&Rules.in_cone?(constants, board, doors, shooter, shooter.cone, &1.tile))
     |> Enum.min_by(&{Board.distance_squared(shooter.tile, &1.tile), &1.id}, fn -> nil end)
     |> case do
       nil -> nil
@@ -222,9 +239,14 @@ defmodule Tactics.Sim.Resolver do
     end)
   end
 
+  # The target has to be in the arc as the setup begins. Nobody turns during a setup, so that
+  # is the same as now. If it is not, because a move before was stopped, the setup was for
+  # nothing.
   defp arm(constants, {id, ["overwatch", [x, y], width, n]}, characters) do
-    if n == Rules.setup(constants, width) and characters[id].health > 0,
-      do: put_in(characters[id].cone, %{target: {x, y}, width: width}),
+    character = Map.fetch!(characters, id)
+
+    if n == Rules.setup(constants, width) and character.health > 0 and Rules.faces?(constants, character, {x, y}),
+      do: %{characters | id => %{character | cone: %{target: {x, y}, width: width}}},
       else: characters
   end
 

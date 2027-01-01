@@ -11,7 +11,7 @@ defmodule Tactics.Sim.SightTest do
     test "is the same from both ends, and for both squads, all over yard01" do
       board = yard01()
       tiles = for y <- 0..(board.height - 1), x <- 0..(board.width - 1), do: {x, y}
-      doors = for tile <- tiles, Board.at(board, tile) == :door, into: MapSet.new(), do: tile
+      doors = for tile <- tiles, Board.door?(board, tile), into: MapSet.new(), do: tile
       mirror = fn {x, y} -> {board.width - 1 - x, y} end
 
       wrong =
@@ -60,8 +60,13 @@ defmodule Tactics.Sim.SightTest do
 
     test "is the same for both squads, and all of it can be walked to" do
       board = yard01()
-      assert Enum.all?(board.rows, &(String.reverse(&1) == &1))
-      assert Enum.map(board.starts.a, fn {x, y} -> {35 - x, y} end) == board.starts.b
+      assert [rows] = board.layout.levels
+      assert Enum.all?(rows, &(String.reverse(&1) == &1))
+
+      mirrored =
+        Enum.map(board.starts.a, fn %{tile: {x, y}, facing: {dx, dy}} -> %{tile: {35 - x, y}, facing: {-dx, dy}} end)
+
+      assert mirrored == board.starts.b
 
       for y <- 0..23, x <- 0..35, Board.walkable?(board, {x, y}) do
         assert {:ok, _} = Pathfinder.path(board, MapSet.new(), MapSet.new(), {2, 11}, {x, y})

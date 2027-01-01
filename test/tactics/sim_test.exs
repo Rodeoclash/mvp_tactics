@@ -16,20 +16,81 @@ defmodule Tactics.SimTest do
   ]
   @people %{1 => :a, 2 => :b}
 
-  describe "load_map/1" do
-    test "refuses files that are not a map" do
-      map = "priv/maps/yard01.json" |> File.read!() |> Jason.decode!()
-      load = fn changes -> map |> Map.merge(changes) |> Jason.encode!() |> Sim.load_map() end
+  describe "load_map/2" do
+    setup do
+      types = File.read!("priv/types.json")
+      %{map: "priv/maps/yard01.json" |> File.read!() |> Jason.decode!(), types: types}
+    end
+
+    test "refuses files that are not a map", %{map: map, types: types} do
+      load = fn changes -> map |> Map.merge(changes) |> Jason.encode!() |> Sim.load_map(types) end
+      start = fn place -> %{"starts" => %{"a" => [place], "b" => []}} end
 
       assert {:ok, _} = load.(%{})
-      assert Sim.load_map("{") == {:error, :invalid_json}
-      assert Sim.load_map("{}") == {:error, :invalid_map}
-      assert load.(%{"rows" => ["..", "."]}) == {:error, :invalid_rows}
-      assert load.(%{"rows" => ["?"]}) == {:error, :unknown_tile}
-      assert load.(%{"starts" => %{"a" => [[0, 0]], "b" => []}}) == {:error, :invalid_starts}
+      assert Sim.load_map("{", types) == {:error, :invalid_json}
+      assert Sim.load_map("{}", types) == {:error, :invalid_map}
+      assert load.(%{"levels" => [["..", "."]]}) == {:error, :invalid_levels}
+      assert load.(%{"levels" => map["levels"] ++ map["levels"]}) == {:error, :invalid_levels}
+      assert load.(%{"levels" => [["?"]]}) == {:error, :unknown_tile}
+      assert load.(%{"palette" => %{"." => %{"terrain" => "lava", "object" => nil}}}) == {:error, :invalid_palette}
+      assert load.(%{"palette" => %{"." => %{"terrain" => "wall", "object" => nil}}}) == {:error, :invalid_palette}
+      assert load.(start.(%{"tile" => [0, 0], "facing" => [1, 0]})) == {:error, :invalid_starts}
+      assert load.(start.(%{"tile" => [2, 11], "facing" => [0, 0]})) == {:error, :invalid_starts}
+      assert load.(start.(%{"tile" => [2, 11]})) == {:error, :invalid_starts}
       assert load.(%{"posts" => Enum.take(map["posts"], 7)}) == {:error, :too_few_posts}
       assert load.(%{"posts" => [%{} | map["posts"]]}) == {:error, :invalid_posts}
       assert load.(%{"posts" => [hd(map["posts"]) | map["posts"]]}) == {:error, :tile_used_twice}
+    end
+
+    test "refuses types that are not complete", %{map: map, types: types} do
+      types = Jason.decode!(types)
+      load = fn types -> Sim.load_map(Jason.encode!(map), Jason.encode!(types)) end
+
+      assert load.(%{}) == {:error, :invalid_types}
+      assert load.(put_in(types["objects"]["wall"]["colour"], "grey")) == {:error, :invalid_types}
+      assert load.(put_in(types["objects"]["wall"]["see"], nil)) == {:error, :invalid_types}
+      assert load.(put_in(types["objects"]["floor"], types["terrains"]["floor"])) == {:error, :invalid_types}
+    end
+
+    test "gives a map whose rules follow from the properties alone", %{map: map, types: types} do
+      # The same layout under other characters and other names.
+      rename = fn text ->
+        Enum.reduce([{"#", "W"}, {"+", "D"}, {"o", "l"}], text, fn {from, to}, text -> String.replace(text, from, to) end)
+      end
+
+      entry = &%{"terrain" => "grass", "object" => &1}
+
+      renamed = %{
+        map
+        | "levels" => Enum.map(map["levels"], fn rows -> Enum.map(rows, rename) end),
+          "palette" => %{"." => entry.(nil), "W" => entry.("rock"), "D" => entry.("gate"), "l" => entry.("hedge")}
+      }
+
+      %{"terrains" => terrains, "objects" => objects} = Jason.decode!(types)
+
+      renamed_types = %{
+        "terrains" => %{"grass" => terrains["floor"]},
+        "objects" => %{"rock" => objects["wall"], "gate" => objects["door"], "hedge" => objects["low_cover"]}
+      }
+
+      {:ok, renamed} = Sim.load_map(Jason.encode!(renamed), Jason.encode!(renamed_types))
+      hash = fn map -> constants() |> Sim.new(map, 1, full_roster()) |> elem(1) |> Sim.hash() end
+      assert hash.(renamed) == hash.(yard01())
+    end
+
+    test "is shown with its levels, palette, and types" do
+      {:ok, state} = Sim.new(constants(), yard01(), 1, full_roster())
+      assert %{width: 36, height: 24, levels: [rows], palette: palette, types: types} = Sim.view(state, :a).map
+      assert length(rows) == 24
+      assert palette["#"] == %{terrain: "floor", object: "wall"}
+      assert palette["."] == %{terrain: "floor", object: nil}
+
+      for {_, type} <- types do
+        assert type |> Map.keys() |> Enum.sort() == [:colour, :cover, :height, :see, :walk]
+      end
+
+      assert Map.new(types, fn {id, type} -> {id, type.height} end) ==
+               %{"floor" => 0, "low_cover" => 2, "wall" => 4, "door" => 4}
     end
   end
 
@@ -42,6 +103,8 @@ defmodule Tactics.SimTest do
       assert new.(constants(team_size: 4)) == {:error, {:unknown_constants, [:team_size]}}
       assert new.(constants(health: 99.5)) == {:error, {:invalid_constant, :health}}
       assert new.(constants(cone_wide_setup: 9)) == {:error, {:invalid_constant, :cone_wide_setup}}
+      assert new.(constants(cone_wide_setup: 8)) == {:error, {:invalid_constant, :cone_wide_setup}}
+      assert new.(constants(sight_arc_deg: 120)) == {:error, {:invalid_constant, :sight_arc_deg}}
     end
 
     test "refuses a roster that does not fit" do
@@ -133,6 +196,8 @@ defmodule Tactics.SimTest do
             steps([["move", [0, 0]]]),
             steps([["fly", [1, 0]]]),
             steps([["shot", [99, 0]]]),
+            steps([["face", [99, 0]]]),
+            steps([["face", nil]]),
             steps([["overwatch", [5, 0], "medium", 1]]),
             steps([["overwatch", [5, 0], "medium", 2]]),
             steps([["overwatch", [5, 0], "medium", 1], ["overwatch", [6, 0], "medium", 2]]),
@@ -171,14 +236,20 @@ defmodule Tactics.SimTest do
     end
 
     test "any action but waiting takes the cone down", %{state: state} do
-      for action <- [["move", [1, 0]], ["shot", [5, 0]], ["overwatch", [0, 3], "narrow", 1]] do
+      for action <- [["move", [1, 0]], ["shot", [5, 0]], ["face", [5, 0]], ["overwatch", [0, 3], "narrow", 1]] do
         trace = Sim.resolve(state, %{1 => steps([["wait"], action], hold: true)}).trace
         assert [%{}, nil | _] = Enum.map(trace, & &1.characters[1].cone)
       end
     end
 
     test "a draft that begins with an action holds nothing, and has all its points", %{state: state} do
-      for order <- [["go", [3, 0]], ["sprint", [3, 0]], ["shot", [5, 0]], ["overwatch", [0, 3], "wide"]],
+      for order <- [
+            ["go", [3, 0]],
+            ["sprint", [3, 0]],
+            ["shot", [5, 0]],
+            ["face", [5, 0]],
+            ["overwatch", [0, 3], "wide"]
+          ],
           orders <- [[order], [["go", [0, 0]], order]] do
         {:ok, planned} = Sim.plan(state, 1, draft(orders, hold: true))
         assert %{plan: %{"hold" => false}, preview: %{upkeep: 0, start: %{points: 8}}} = planned
@@ -281,7 +352,7 @@ defmodule Tactics.SimTest do
               steps = Sim.trace_view(state, trace, :a)
               own = Enum.map(steps, &hd(&1.own))
 
-              for key <- [:tile, :path, :points, :bank] do
+              for key <- [:tile, :facing, :path, :points, :bank] do
                 assert Enum.map(own, & &1[key]) == Enum.map(preview.steps, & &1[key])
               end
 
@@ -290,8 +361,10 @@ defmodule Tactics.SimTest do
                 assert step.cone == (cone && Map.take(cone, [:target, :width, :tiles]))
               end
 
-              [%{tile: tile, bank: bank, cone: cone}] = Sim.view(after_turn, :a).own
-              assert {tile, bank} == {preview.end.tile, preview.banks}
+              view = Sim.view(after_turn, :a)
+              [%{tile: tile, facing: facing, bank: bank, cone: cone}] = view.own
+              assert {tile, facing, bank} == {preview.end.tile, preview.end.facing, preview.banks}
+              assert view.visible == preview.end.sees
               assert cone != nil == Enum.any?(preview.cones, &(&1.to_step == nil))
               after_turn
 

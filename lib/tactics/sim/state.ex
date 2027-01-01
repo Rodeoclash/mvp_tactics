@@ -15,6 +15,7 @@ defmodule Tactics.Sim.State do
           side: side,
           kind: :player | :sentry | :patrol | :hunter,
           tile: Board.tile(),
+          facing: Board.direction(),
           health: non_neg_integer,
           bank: non_neg_integer,
           cone: Rules.cone() | nil,
@@ -71,11 +72,7 @@ defmodule Tactics.Sim.State do
   defp valid_entry?(_), do: false
 
   defp place(roster, board, constants) do
-    places = %{
-      a: Enum.map(board.starts.a, &{&1, nil}),
-      b: Enum.map(board.starts.b, &{&1, nil}),
-      hostile: Enum.map(board.posts, &{&1.tile, &1})
-    }
+    places = Map.put(board.starts, :hostile, board.posts)
 
     roster
     |> Enum.reduce_while({:ok, %{}, places}, fn entry, {:ok, characters, places} ->
@@ -83,14 +80,15 @@ defmodule Tactics.Sim.State do
         [] ->
           {:halt, {:error, :too_many_characters}}
 
-        [{tile, post} | rest] ->
+        [place | rest] ->
           character =
             Map.merge(Map.take(entry, [:id, :side, :kind]), %{
-              tile: tile,
+              tile: place.tile,
+              facing: place.facing,
               health: constants.health,
               bank: 0,
               cone: nil,
-              post: post
+              post: if(entry.side == :hostile, do: place)
             })
 
           {:cont, {:ok, Map.put(characters, entry.id, character), %{places | entry.side => rest}}}

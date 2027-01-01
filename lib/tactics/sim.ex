@@ -47,6 +47,9 @@ defmodule Tactics.Sim do
   @typedoc "`[x, y]`"
   @type tile :: [non_neg_integer]
 
+  @typedoc "`[dx, dy]`, each of -1, 0, and 1, and never both 0"
+  @type direction :: [-1..1]
+
   @typedoc ~S(`"narrow"`, `"medium"` or `"wide"`)
   @type width :: String.t()
 
@@ -55,6 +58,7 @@ defmodule Tactics.Sim do
 
     * `["go", tile]`, `["sprint", tile]`
     * `["wait"]`, one step
+    * `["face", tile]`, turns to the nearest of the 8 directions
     * `["overwatch", tile, width]`
     * `["shot", tile]`
 
@@ -70,9 +74,9 @@ defmodule Tactics.Sim do
   @type plan :: Plan.t()
 
   @type action :: %{
-          # "move", "open", "sprint", "wait", "overwatch" or "shot"
+          # "move", "open", "sprint", "wait", "face", "overwatch" or "shot"
           action: String.t(),
-          # Of a cone or a shot
+          # Of a cone, a shot, or a turn
           target: tile | nil,
           width: width | nil
         }
@@ -82,7 +86,7 @@ defmodule Tactics.Sim do
 
   @type preview :: %{
           # As the turn begins: `points` are those left after the upkeep, `bank` is for sprinting
-          start: %{tile: tile, points: non_neg_integer, bank: non_neg_integer},
+          start: %{tile: tile, facing: direction, points: non_neg_integer, bank: non_neg_integer},
           upkeep: non_neg_integer,
           steps: [
             %{
@@ -92,8 +96,9 @@ defmodule Tactics.Sim do
               width: width | nil,
               # Index of the order it belongs to, or nil for the waits that fill up the turn
               order: non_neg_integer | nil,
-              # These three are after the step
+              # These four are after the step
               tile: tile,
+              facing: direction,
               points: non_neg_integer,
               bank: non_neg_integer,
               # The tiles entered: none, one, or two
@@ -117,8 +122,9 @@ defmodule Tactics.Sim do
               tiles: [tile]
             }
           ],
-          # Where the orders end, and the chance to hit somebody who stands still from there
-          end: %{tile: tile, chances: [chance]}
+          # Where the orders end, what the character would see from there, and the chance to hit
+          # somebody who stands still
+          end: %{tile: tile, facing: direction, sees: [tile], chances: [chance]}
         }
 
   @type plan_error ::
@@ -133,28 +139,50 @@ defmodule Tactics.Sim do
           | :no_path
           | :own_tile
           | :out_of_range
+          | :out_of_arc
 
   @type cone_view :: %{target: tile, width: width, tiles: [tile]}
-  @type ghost :: %{id: char_id, side: side, tile: tile, turn: non_neg_integer}
+  @typedoc "As it was seen last"
+  @type ghost :: %{id: char_id, side: side, tile: tile, facing: direction, turn: non_neg_integer}
   @type body :: %{id: char_id, side: side, tile: tile}
   @type door :: %{tile: tile, open: boolean}
+
+  @type map_view :: %{
+          width: pos_integer,
+          height: pos_integer,
+          # The rows of each level, the lowest first
+          levels: [[String.t()]],
+          palette: %{(char :: String.t()) => %{terrain: type_id, object: type_id | nil}},
+          types: %{
+            type_id => %{
+              # In quarters of a level
+              height: non_neg_integer,
+              # `#rrggbb`
+              colour: String.t(),
+              walk: boolean,
+              see: boolean,
+              cover: boolean
+            }
+          }
+        }
+  @type type_id :: String.t()
 
   @type view :: %{
           turn: pos_integer,
           side: squad,
-          # Rows of "#" wall, "." floor, "o" low cover, and "+" door
-          map: %{width: pos_integer, height: pos_integer, rows: [String.t()]},
+          map: map_view,
           own: [
             %{
               id: char_id,
               tile: tile,
+              facing: direction,
               health: non_neg_integer,
               alive: boolean,
               bank: non_neg_integer,
               cone: cone_view | nil
             }
           ],
-          enemies: [%{id: char_id, side: side, tile: tile, health: pos_integer}],
+          enemies: [%{id: char_id, side: side, tile: tile, facing: direction, health: pos_integer}],
           ghosts: [ghost],
           trails: [%{id: char_id, side: side, pieces: [[tile]]}],
           bodies: [body],
@@ -168,6 +196,7 @@ defmodule Tactics.Sim do
             %{
               id: char_id,
               tile: tile,
+              facing: direction,
               health: non_neg_integer,
               alive: boolean,
               points: non_neg_integer,
@@ -179,7 +208,16 @@ defmodule Tactics.Sim do
             }
           ],
           # `from` is the tile of the step before, or nil if it was not in sight then
-          enemies: [%{id: char_id, side: side, tile: tile, health: non_neg_integer, from: tile | nil}],
+          enemies: [
+            %{
+              id: char_id,
+              side: side,
+              tile: tile,
+              facing: direction,
+              health: non_neg_integer,
+              from: tile | nil
+            }
+          ],
           shots: [
             %{
               from: tile | nil,
@@ -197,19 +235,26 @@ defmodule Tactics.Sim do
           visible: [tile]
         }
 
-  @doc "Reads a map file, which is JSON. See `priv/maps/`."
-  @spec load_map(json :: binary) ::
+  @doc """
+  Reads a map file and the file of the types that its palette names. Both are JSON. See
+  `priv/maps/` and `priv/types.json`.
+  """
+  @spec load_map(map_json :: binary, types_json :: binary) ::
           {:ok, game_map}
           | {:error,
              :invalid_json
+             | :invalid_types
              | :invalid_map
-             | :invalid_rows
+             | :invalid_palette
+             | :invalid_levels
              | :unknown_tile
              | :invalid_starts
              | :invalid_posts
              | :too_few_posts
              | :tile_used_twice}
-  def load_map(json) when is_binary(json), do: MapFile.load(json)
+  def load_map(map_json, types_json) when is_binary(map_json) and is_binary(types_json) do
+    MapFile.load(map_json, types_json)
+  end
 
   @doc """
   Starts a match. Start tiles and posts are dealt in the order of the roster.

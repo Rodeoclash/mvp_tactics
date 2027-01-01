@@ -5,11 +5,15 @@ defmodule Tactics.SimHelpers do
   #     start(["1..2"], %{1 => :a, 2 => :b})
   #
   # A hostile is its archetype, or `{archetype, facing: [1, 0], route: [[x, y], ...]}`.
+  #
+  # Everybody sees all round, unless the constants say otherwise, so that only the tests
+  # about facing have to think of it. The constants of `constants/1` are the live ones.
 
   alias Tactics.Sim
   alias Tactics.Sim.Board
 
   @yard01 "priv/maps/yard01.json"
+  @types "priv/types.json"
 
   # No chance involved: every shot hits.
   @certain [hit_near_pct: 100, hit_far_pct: 100, hit_max_pct: 100, cover_penalty_pct: 0] ++
@@ -22,20 +26,27 @@ defmodule Tactics.SimHelpers do
   def certain(overrides \\ []), do: Keyword.merge(@certain, overrides)
 
   def yard01 do
-    {:ok, map} = @yard01 |> File.read!() |> Sim.load_map()
+    {:ok, map} = Sim.load_map(File.read!(@yard01), File.read!(@types))
     map
   end
 
+  @doc "Options are `:constants`, `:seed`, and `:facing` of the players by id, which is east if not given."
   def start(rows, people, opts \\ []) do
     places = places(rows)
     ids = Enum.sort(Map.keys(people))
-    starts = fn side -> for id <- ids, people[id] == side, do: places[id] end
+    facing = opts[:facing] || %{}
+
+    starts = fn side ->
+      for id <- ids, people[id] == side, do: %{"tile" => places[id], "facing" => facing[id] || [1, 0]}
+    end
+
     posts = for id <- ids, people[id] not in [:a, :b], do: post(people[id], places[id])
 
-    {:ok, map} = Sim.load_map(arena(rows, %{"a" => starts.(:a), "b" => starts.(:b)}, posts))
+    map = arena(rows, %{"a" => starts.(:a), "b" => starts.(:b)}, posts)
 
     roster = Enum.map(ids, &roster_entry(&1, people[&1]))
-    {:ok, state} = Sim.new(constants(opts[:constants] || []), map, opts[:seed] || 1, roster)
+    constants = constants(Keyword.merge([sight_arc_deg: 360], opts[:constants] || []))
+    {:ok, state} = Sim.new(constants, map, opts[:seed] || 1, roster)
     state
   end
 
@@ -51,10 +62,7 @@ defmodule Tactics.SimHelpers do
   defp roster_entry(id, {kind, _}), do: %{id: id, side: :hostile, kind: kind}
   defp roster_entry(id, kind), do: %{id: id, side: :hostile, kind: kind}
 
-  def board(rows) do
-    {:ok, map} = Sim.load_map(arena(rows, %{"a" => [], "b" => []}, []))
-    map
-  end
+  def board(rows), do: arena(rows, %{"a" => [], "b" => []}, [])
 
   defp post({_kind, opts}, tile) do
     %{"tile" => tile, "facing" => opts[:facing] || [0, 1], "route" => opts[:route] || [tile]}
@@ -70,11 +78,17 @@ defmodule Tactics.SimHelpers do
     strip = length(rows) + 1
     spare = for x <- 0..7, do: post(nil, [x, strip])
 
-    Jason.encode!(%{
-      "rows" => floor ++ [wall, String.pad_trailing("........", width, "#"), wall],
+    object = fn object -> %{"terrain" => "floor", "object" => object} end
+
+    file = %{
+      "levels" => [floor ++ [wall, String.pad_trailing("........", width, "#"), wall]],
+      "palette" => %{"." => object.(nil), "#" => object.("wall"), "o" => object.("low_cover"), "+" => object.("door")},
       "starts" => starts,
       "posts" => posts ++ spare
-    })
+    }
+
+    {:ok, map} = Sim.load_map(Jason.encode!(file), File.read!(@types))
+    map
   end
 
   @doc "A plan from its first steps. The rest are waits."
@@ -98,6 +112,7 @@ defmodule Tactics.SimHelpers do
   def play(state, plans \\ %{}), do: Sim.resolve(state, plans).state
 
   def tile(state, id), do: Tuple.to_list(state.characters[id].tile)
+  def facing(state, id), do: Tuple.to_list(state.characters[id].facing)
   def health(state, id), do: state.characters[id].health
   def bank(state, id), do: state.characters[id].bank
 
@@ -140,13 +155,14 @@ defmodule Tactics.SimHelpers do
     for _ <- 1..:rand.uniform(3) do
       tile = random_tile(board)
 
-      case :rand.uniform(6) do
+      case :rand.uniform(7) do
         1 -> ["go", tile]
         2 -> ["sprint", tile]
         3 -> ["go", [div(board.width, 2), div(board.height, 2)]]
         4 -> ["wait"]
         5 -> ["overwatch", tile, Enum.random(["narrow", "medium", "wide"])]
         6 -> ["shot", tile]
+        7 -> ["face", tile]
       end
     end
   end

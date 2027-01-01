@@ -5,7 +5,7 @@ alias Tactics.Sim
 
 :rand.seed(:exsss, 1)
 
-{:ok, map} = "priv/maps/yard01.json" |> File.read!() |> Sim.load_map()
+{:ok, map} = Sim.load_map(File.read!("priv/maps/yard01.json"), File.read!("priv/types.json"))
 
 # Nobody dies, so that every turn has 16 characters who act.
 constants = :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants) |> Keyword.put(:health, 1_000_000)

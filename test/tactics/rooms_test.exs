@@ -3,7 +3,7 @@ defmodule Tactics.RoomsTest do
   use Tactics.DataCase, async: false
 
   import Tactics.RoomHelpers
-  import Tactics.SimHelpers, only: [draft: 1]
+  import Tactics.SimHelpers, only: [constants: 0, draft: 1]
 
   alias Tactics.Matches
   alias Tactics.Matches.Match
@@ -148,6 +148,27 @@ defmodule Tactics.RoomsTest do
       assert {:ok, _} = Rooms.act(room, "ann", {:draft, draft([["go", [3, 11]]])})
       assert_receive {"ann", :action, %{steps: steps}}, 2000
       assert %{own: [%{tile: [3, 11]}]} = List.last(steps)
+    end
+  end
+
+  test "hostiles are dealt in an order that follows from the seed, and the record has it" do
+    kinds = List.duplicate(:sentry, 4) ++ List.duplicate(:patrol, 4)
+    people = [%{id: 1, side: :a, name: "Ann"}]
+
+    roster = fn seed ->
+      opts = [constants: constants(), map: "yard01", max_turns: 1, seed: seed]
+      match = Tactics.Rooms.Match.start(people, kinds, opts)
+      Tactics.Rooms.Match.record(match, :draw).roster
+    end
+
+    rosters = Enum.map(1..5, roster)
+    assert rosters == Enum.map(1..5, roster)
+    assert length(Enum.uniq(rosters)) > 1
+
+    for [player | hostiles] <- rosters do
+      assert player == %{id: 1, side: :a, kind: :player}
+      assert Enum.map(hostiles, & &1.id) == Enum.to_list(2..9)
+      assert hostiles |> Enum.map(& &1.kind) |> Enum.sort() == Enum.sort(kinds)
     end
   end
 

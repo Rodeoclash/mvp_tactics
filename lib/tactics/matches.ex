@@ -80,7 +80,10 @@ defmodule Tactics.Matches do
   # The name comes from the config or from a row that only this context writes, never from a client.
   # sobelow_skip ["Traversal.FileModule"]
   def load_map!(name) when is_binary(name) do
-    {:ok, map} = :tactics |> Application.app_dir("priv/maps/#{name}.json") |> File.read!() |> Sim.load_map()
+    [map, types] =
+      for file <- ["maps/#{name}", "types"], do: File.read!(Application.app_dir(:tactics, "priv/#{file}.json"))
+
+    {:ok, map} = Sim.load_map(map, types)
     map
   end
 end

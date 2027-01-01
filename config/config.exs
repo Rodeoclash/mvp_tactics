@@ -49,6 +49,11 @@ config :tactics, Tactics.Sim,
     weapon_range: 14,
     # Tiles that a character sees
     sight_range: 18,
+    # Width of the arc that a character sees, around the direction it faces: 90, 180, 270,
+    # or 360, which sees all round
+    sight_arc_deg: 180,
+    # Points that turning on the spot costs
+    face_points: 1,
     # Chance to hit up to hit_near_range tiles
     hit_near_pct: 90,
     # Tiles up to which hit_near_pct holds

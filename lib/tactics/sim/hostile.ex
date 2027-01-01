@@ -2,11 +2,16 @@ defmodule Tactics.Sim.Hostile do
   @moduledoc false
   # The three archetypes. They plan from a percept and their memory, with the same orders
   # that a player gives.
+  #
+  # Two of them turn on the spot: a patrol whose way led on after it saw somebody, and a
+  # hunter who is back at its post. A sentry never has to, because it saw in its arc whatever
+  # it aims at, and a hunter aims only at somebody in sight.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Percept
   alias Tactics.Sim.Plan
   alias Tactics.Sim.Planner
+  alias Tactics.Sim.Rules
 
   @patrol_tiles 5
   @hunter_tiles 6
@@ -120,13 +125,18 @@ defmodule Tactics.Sim.Hostile do
     cond do
       near -> {watch(percept, near.tile, "narrow"), %{memory | target: near.tile, ran_from: nil}}
       memory.target -> {run(percept, "sprint", memory.target), %{memory | ran_from: self.tile}}
-      true -> {run(percept, "go", self.post.tile), %{memory | ran_from: nil}}
+      self.tile != self.post.tile -> {run(percept, "go", self.post.tile), %{memory | ran_from: nil}}
+      self.facing != self.post.facing -> {face(percept, faced(self.post)), %{memory | ran_from: nil}}
+      true -> {compile(percept, [], :infinity).plan, %{memory | ran_from: nil}}
     end
   end
 
+  defp face(percept, {x, y}), do: compile(percept, [["face", [x, y]]], :infinity).plan
+
   defp run(percept, how, {x, y}), do: compile(percept, [[how, [x, y]]], @hunter_tiles).plan
 
-  # Holds the cone that is up if it is the right one, or else sets it up.
+  # Holds the cone that is up if it is the right one, or else sets it up, after turning to it
+  # if it has to.
   defp watch(percept, target, width) do
     %{self: self, constants: constants} = percept
     {x, y} = target
@@ -140,7 +150,8 @@ defmodule Tactics.Sim.Hostile do
         compile(percept, [], :infinity).plan
 
       true ->
-        compile(percept, [["overwatch", [x, y], width]], :infinity).plan
+        turn = if Rules.faces?(constants, self, target), do: [], else: [["face", [x, y]]]
+        compile(percept, turn ++ [["overwatch", [x, y], width]], :infinity).plan
     end
   end
 
