@@ -207,14 +207,16 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
 
 - The board is a 3D scene seen by a camera without perspective at a fixed angle from above, as in XCOM. Tiles, walls, and cover are boxes.
 - The wheel zooms. Dragging or the arrow keys scroll. The view centres on the player's character as a planning phase begins, and a key brings it back there.
-- The view turns in quarter turns.
+- The view turns in quarter turns, and swings round instead of jumping.
+- The action phase plays as one piece, almost like a film, as it did in the FPS: nothing stops between steps, and weapons are seen to fire although a shot hits or misses in an instant.
+- An enemy that crossed the squad's sight leaves a faint trail where it was seen, in the playback and while planning after it.
 - Zoomed in, a small map in the top right shows the whole board as the squad knows it, with a frame for what is in view. A click on it moves the view.
 - A character is a free model that shows which way it faces, tinted by its side. The game is meant to be cyberpunk, and the model should fit that.
 - Characters move smoothly from tile to tile in the playback, with no stop between two steps of the same walk. A shot is a short tracer with a flash at the muzzle and a mark where it hits, not a line that stands.
 - A door is a thin leaf in a frame, and is seen to open.
 - The lower part of the screen is a panel in HTML, driven by the mouse as in XCOM or Fallout: who the character is and its health, the points of the turn as dots (spent, paid as upkeep, left, banked), a button for each action, and Ready with the clock. A click on a tile without an action chosen is a move. Every button has a key.
 - `W`, `A`, `S`, `D` scroll the view, like the arrow keys.
-- While planning, each teammate's plan is drawn as a way with a faint figure where it ends.
+- While planning, each teammate's plan is drawn as its way.
 
 ### 8.5 Recorded matches
 
@@ -409,7 +411,13 @@ Facing, in build 2:
 - A hostile that is hurt and sees nobody turns round (section 8.3). The FPS had the same rule for its bots. Players are not turned by anything.
 - A character that is stopped by somebody it does not see is told only that it was stopped.
 - In the view, a block that would hide a character, a ghost, a body, the end of a plan, or the tile under the mouse is cut down to a low rim. The camera does not follow the playback.
-- The model of a character is "RobotExpressive" by Tomás Laulhé (Quaternius), with changes by Don McCurdy, under CC0, taken from the examples of Three.js.
+- The model of a character is "SWAT", and its gun "Scifi Smg", both by Quaternius under CC0, from poly.pizza. The character of the Cyberpunk Game Kit looked like a robot again.
+- Build 3: patrols and hunters spend their bank like anybody, so a patrol covers its 5 tiles in about 3 steps after a turn of standing, and is harder to hit then.
+- Each order to go is a way of its own: two orders of one tile each do not join into a sprint.
+- A shot is shown halfway through its step. Health in the panel changes when the turn has played, not during it.
+- A chosen action lasts for one click. Right click, Escape, or the button again goes back to moving.
+- Demos: the list shows the last 100; older ones can be fetched by their id. A demo names its map and does not hold it. Matches from before build 3 have the build `unknown`.
+- The panel is HTML of the LiveView page, not React: the page is LiveView already and the room holds every draft, so nothing is kept twice.
 
 Technical:
 
