@@ -2,7 +2,14 @@
   "$schema": "./assets/node_modules/@biomejs/biome/configuration_schema.json",
   "root": true,
   "files": {
-    "includes": ["*.json", "assets/**", "e2e/**", "!**/package-lock.json"]
+    "includes": [
+      "*.json",
+      "assets/**",
+      "e2e/**",
+      "!**/package-lock.json",
+      "!**/test-results",
+      "!**/playwright-report"
+    ]
   },
   "formatter": {
     "indentStyle": "space",
