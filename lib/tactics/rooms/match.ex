@@ -138,10 +138,10 @@ defmodule Tactics.Rooms.Match do
     end
   end
 
-  def record(match, outcome) do
+  def record(match, outcome, build) do
     match
     |> Map.take([:constants, :map, :seed, :roster])
-    |> Map.merge(%{turns: Enum.reverse(match.turns), outcome: outcome})
+    |> Map.merge(%{turns: Enum.reverse(match.turns), outcome: outcome, build: build})
   end
 
   def planning_payload(match, id, side, seconds_left) do

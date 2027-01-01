@@ -84,9 +84,9 @@ defmodule Tactics.RoomsTest do
 
       assert_receive {"ann", :lobby, %{last_outcome: ^outcome, players: [%{ready: false}]}}
       assert %Match{id: id} = Repo.one!(Match)
-      assert {:ok, %{outcome: ^outcome, turns: recorded}} = Matches.fetch(id)
+      assert {:ok, %{outcome: ^outcome, turns: recorded} = record} = Matches.fetch(id)
       assert length(recorded) == turns
-      assert :ok = Matches.verify(id)
+      assert :ok = Matches.verify(record)
 
       # The room can be played again.
       assert :ok = Rooms.act(room, "ann", {:ready, true})
@@ -158,7 +158,7 @@ defmodule Tactics.RoomsTest do
     roster = fn seed ->
       opts = [constants: constants(), map: "yard01", max_turns: 1, seed: seed]
       match = Tactics.Rooms.Match.start(people, kinds, opts)
-      Tactics.Rooms.Match.record(match, :draw).roster
+      Tactics.Rooms.Match.record(match, :draw, "dev").roster
     end
 
     rosters = Enum.map(1..5, roster)

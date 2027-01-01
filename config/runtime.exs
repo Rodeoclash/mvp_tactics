@@ -18,6 +18,11 @@ if config_env() == :dev do
   end
 end
 
+# The full git commit, set by the Dockerfile.
+if build = System.get_env("BUILD_SHA") do
+  config :tactics, Tactics.Matches, build: build
+end
+
 # Set by rel/overlays/bin/server, so that the other commands of a release start no server.
 if System.get_env("PHX_SERVER") do
   config :tactics, TacticsWeb.Endpoint, server: true

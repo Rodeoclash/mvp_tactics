@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, a browser test, `just bench`, and the production image with the workflows that deploy it and roll it back. The map format has levels, but the loader takes maps of one level only. Not built: build 3, which is height, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table) that anyone can download as demos (`/demos`), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, a browser test, `just bench`, and the production image with the workflows that deploy it and roll it back. The map format has levels, but the loader takes maps of one level only. Not built: height, which is a second level on a map, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
@@ -22,7 +22,7 @@ This is an exploration. Most of it will be thrown away. Build what the spec asks
 | --- | --- | --- |
 | Rules | Plain Elixir, the `Tactics.Sim` context | All game rules: plans, steps, movement, sight, cones, shots, hostiles, previews, and what each team is shown. Pure and deterministic |
 | Rooms | Elixir processes, the `Tactics.Rooms` context | Lobby, phase timers, drafts, calling the rules, sending each player their team's view |
-| Records | Ecto and Postgres, the `Tactics.Matches` context | Recorded matches |
+| Records | Ecto and Postgres, the `Tactics.Matches` context | Recorded matches, and demos made from them |
 | Web | Phoenix LiveView, one canvas hook in TypeScript | Pages, lobby, HUD, the board, planning input, playback |
 
 One turn:
@@ -47,7 +47,7 @@ sequenceDiagram
   R->>R: append the turn (plans + hash) to the record
 ```
 
-`docs/wire.md` fixes what crosses the boundaries between the rooms, the pages, the canvas hook, and the records. Change it together with the code on both sides.
+`docs/wire.md` fixes what crosses the boundaries between the rooms, the pages, the canvas hook, and the records, and the format of a demo. Change it together with the code on both sides.
 
 Architectural rules that must hold:
 
@@ -111,7 +111,7 @@ Settings, environment variables, and rollback are in the "Deploy" section of `RE
 | --- | --- |
 | `Dockerfile` | Production image, built by GitHub Actions and run by Coolify |
 | `rel/overlays/bin/server` | What the image starts: the migrations (`Tactics.Release`), then the server |
-| `config/prod.exs`, `config/runtime.exs` | Production configuration at build time, and from the environment |
+| `config/prod.exs`, `config/runtime.exs` | Production configuration at build time, and from the environment, `BUILD_SHA` for the demos included |
 | `compose.image.yaml`, `scripts/image-smoke.sh` | `just image` and `just image-smoke` |
 | `.github/workflows/cd.yml` | Builds, pushes, and deploys the image |
 | `.github/workflows/rollback.yml` | Puts the image of an earlier commit live |

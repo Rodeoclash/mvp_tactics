@@ -1,0 +1,53 @@
+defmodule TacticsWeb.DemoHTML do
+  @moduledoc false
+  use TacticsWeb, :html
+
+  def index(assigns) do
+    ~H"""
+    <main>
+      <h1>Demos</h1>
+      <p>
+        The last {@most_listed} matches, newest first. A demo is a JSON file with everything that it
+        takes to play the match again on the same build. It has no names of players.
+      </p>
+      <p :if={@demos == []}>No match has been recorded yet.</p>
+      <table :if={@demos != []} id="demos">
+        <thead>
+          <tr>
+            <th>Ended (UTC)</th>
+            <th>Map</th>
+            <th>Turns</th>
+            <th>Squad A</th>
+            <th>Squad B</th>
+            <th>Hostiles</th>
+            <th>Won by</th>
+            <th>Build</th>
+            <th>Format</th>
+            <th>Demo</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={demo <- @demos} id={"demo-#{demo.id}"}>
+            <td>{Calendar.strftime(demo.ended_at, "%Y-%m-%d %H:%M")}</td>
+            <td>{demo.map}</td>
+            <td>{demo.turns}</td>
+            <td>{demo.squads.a}</td>
+            <td>{demo.squads.b}</td>
+            <td>{demo.hostiles}</td>
+            <td>{winner(demo.outcome)}</td>
+            <td title={demo.build}>{String.slice(demo.build, 0, 7)}</td>
+            <td>{demo.format}</td>
+            <td><a href={~p"/demos/#{demo.id}"}>Download</a></td>
+          </tr>
+        </tbody>
+      </table>
+      <p><a href={~p"/"}>Back to the front page</a></p>
+    </main>
+    """
+  end
+
+  defp winner(:draw), do: "Nobody, a draw"
+  defp winner({:won, :a}), do: "Squad A"
+  defp winner({:won, :b}), do: "Squad B"
+  defp winner({:won, :hostile}), do: "Hostiles"
+end

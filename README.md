@@ -47,6 +47,16 @@ Point at a tile to see what a click would do, and at a step of the strip to see 
 
 Zoomed in, the small map shows the whole board. Click on it to look somewhere else.
 
+## Demos
+
+Every match is recorded when it ends. <http://localhost:4010/demos>, or `/demos` on the live site, lists the last 100, newest first, and each can be downloaded as a JSON file. There is no password, and no names of players are in the files.
+
+A demo holds the constants, the map, the seed, who was on which side, every plan of every turn, and a hash of the state after each turn. It names the version of its `format` and the `build`, the git commit that recorded it, which is `dev` outside the production image. It plays again exactly only on that build, or on one with the same rules. There is no viewer. To check that one plays again the same, put the file in the repository and run:
+
+```sh
+docker compose run --rm app mix run --no-start -e 'File.read!("demo.json") |> Tactics.Matches.read_demo!() |> Tactics.Matches.verify() |> IO.inspect()'
+```
+
 ## Deploy
 
 Every push to `main` goes live through GitHub Actions (`.github/workflows/cd.yml`), unless it changes only Markdown files:

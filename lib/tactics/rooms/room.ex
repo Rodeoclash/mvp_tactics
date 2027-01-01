@@ -382,7 +382,8 @@ defmodule Tactics.Rooms.Room do
   end
 
   defp end_match(%{match: match} = state, outcome) do
-    {:ok, _} = match |> Match.record(outcome) |> Matches.record()
+    build = :tactics |> Application.fetch_env!(Matches) |> Keyword.fetch!(:build)
+    {:ok, _} = match |> Match.record(outcome, build) |> Matches.record()
 
     for player <- players(state), do: send_to(player, :ended, Match.ended_payload(match, player.side, outcome))
 

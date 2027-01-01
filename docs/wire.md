@@ -82,10 +82,7 @@ Ready is a button of the page, not of the hook. The hook must stop sending draft
 
 The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
 
-### 3.25 Changes for build 3 (fixed before the work is split)
-
-- The panel at the bottom is HTML of the page (`RoomLive`), not of the hook. The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for it is written in `docs/hud.md` by whoever builds the panel.
-- Demos: `GET /demos` (a page) and `GET /demos/:id` (the JSON file, as an attachment). The file holds `format` (an integer, 1 to begin with), `build` (the full git commit, or `"dev"`), and what a record holds now. No names of players.
+The panel at the bottom is HTML of the page (`RoomLive`), not of the hook. The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for it is in `docs/hud.md`.
 
 ### 3.3 Shapes
 
@@ -165,14 +162,36 @@ Step view, one for each step of an action phase:
 - An enemy who dies in a step is still listed in it, with health 0.
 - Sight works one way: an enemy who sees the squad from behind is in nothing that the squad is sent. If it shoots, the squad gets the end that lands, with `from` and `shooter` null.
 
-## 4. `Tactics.Matches`, called by a room
+## 4. `Tactics.Matches`, called by a room and by the demos page
 
 ```elixir
-record(%{constants: keyword, map: String.t(), seed: integer, roster: Tactics.Sim.roster(),
+record(%{build: String.t(), constants: keyword, map: String.t(), seed: integer, roster: Tactics.Sim.roster(),
          turns: [%{plans: %{char_id => plan}, hash: String.t()}], outcome: :draw | {:won, side}})
   :: {:ok, match_id}
 fetch(match_id) :: {:ok, record} | {:error, :not_found}
-verify(match_id) :: :ok | {:error, {:turn, pos_integer}} | {:error, :not_found}
+verify(record) :: :ok | {:error, {:turn, pos_integer}}
+list(limit) :: [%{id, ended_at: DateTime.t(), map, turns: integer, squads: %{a: integer, b: integer},
+                  hostiles: integer, outcome, build, format: integer}]
+fetch_demo(match_id) :: {:ok, %{file_name: String.t(), json: String.t()}} | {:error, :not_found}
+read_demo!(json) :: record
 ```
 
-A room records a match once, when it ends. `verify/1` plays the record again through `Tactics.Sim` and compares the hash of every turn. What `fetch/1` returns has the same shape as what `record/1` took, with integer character ids again.
+A room records a match once, when it ends. `build` is the full git commit, from `config :tactics, Tactics.Matches, :build`. `verify/1` plays a record again through `Tactics.Sim` and compares the hash of every turn. What `fetch/1` and `read_demo!/1` return has the same shape as what `record/1` took, with integer character ids again. `list/1` has the newest first.
+
+## 5. Demos
+
+`GET /demos` is a page with the last 100 matches. `GET /demos/:id` sends one as an attachment, `tactics-<id>-<map>-<date>.json`, or is a 404. Neither needs a session or a password.
+
+```
+{format: 1,                 // the version of this shape
+ build: string,             // the full git commit, "dev" outside the image, or "unknown" for
+                            // a match from before builds were recorded
+ map: string,               // a file in priv/maps/ of that build, without its ending
+ seed: int,
+ outcome: "draw" | "a" | "b" | "hostile",
+ constants: {name: int},    // those of the rules
+ roster: [{id, side: "a" | "b" | "hostile", kind: "player" | "sentry" | "patrol" | "hunter"}],
+ turns: [{plans: {id: plan}, hash: string}]}   // the hash of the state after the turn
+```
+
+Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `lib/tactics/sim/plan.ex`, not a draft. There are no names of players in it. The format counts up when this shape or that of a plan changes; a change of the rules alone is what `build` is for.

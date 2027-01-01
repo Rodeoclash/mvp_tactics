@@ -14,6 +14,10 @@ config :logger, :default_formatter,
 
 config :phoenix, :json_library, Jason
 
+# The git commit that is running, stored with each recorded match. The image sets it, see
+# runtime.exs.
+config :tactics, Tactics.Matches, build: "dev"
+
 # Constants of rooms and the client, see SPEC.md section 9. None of them reach the rules.
 config :tactics, Tactics.Rooms,
   # Upper bound on the planning phase. 0 means no limit

@@ -2,9 +2,15 @@ defmodule Tactics.Matches do
   @moduledoc """
   Recorded matches: what it takes to play a match again exactly, and a hash of the state
   after every turn to check that it does.
+
+  A demo is a record as a JSON file, for whoever wants to keep one or play it again elsewhere.
+  It plays again exactly only on the build that it names, or on one with the same rules.
+  Neither a record nor a demo has the names of players.
   """
 
   use Boundary, deps: [Tactics.Repo, Tactics.Sim]
+
+  import Ecto.Query, only: [from: 2]
 
   alias Tactics.Matches.Match
   alias Tactics.Repo
@@ -14,6 +20,8 @@ defmodule Tactics.Matches do
   @type outcome :: :draw | {:won, Sim.side()}
   @type turn :: %{plans: %{Sim.char_id() => Sim.plan()}, hash: String.t()}
   @type recorded :: %{
+          # The git commit that the match was played on, or "dev"
+          build: String.t(),
           constants: keyword(non_neg_integer),
           # The name of a file in `priv/maps/`, without its ending
           map: String.t(),
@@ -21,6 +29,21 @@ defmodule Tactics.Matches do
           roster: Sim.roster(),
           turns: [turn],
           outcome: outcome
+        }
+  @type summary :: %{
+          id: match_id,
+          ended_at: DateTime.t(),
+          map: String.t(),
+          # How many were played
+          turns: non_neg_integer,
+          # How many players each squad had
+          squads: %{a: non_neg_integer, b: non_neg_integer},
+          hostiles: non_neg_integer,
+          outcome: outcome,
+          # As in `t:recorded/0`, or "unknown" for a match from before builds were recorded
+          build: String.t(),
+          # The version of the format of its demo
+          format: pos_integer
         }
 
   @doc "Stores a match that has ended."
@@ -39,20 +62,49 @@ defmodule Tactics.Matches do
     end
   end
 
+  @doc "The latest matches, newest first, at most `limit` of them."
+  @spec list(limit :: pos_integer) :: [summary]
+  def list(limit) when is_integer(limit) do
+    query =
+      from match in Match,
+        order_by: [desc: match.id],
+        limit: ^limit,
+        select: map(match, [:id, :format, :build, :map, :outcome, :roster, :inserted_at]),
+        # The plans of a whole match are a lot to load for a number.
+        select_merge: %{turns: fragment("cardinality(?)", match.turns)}
+
+    query |> Repo.all() |> Enum.map(&Match.to_summary/1)
+  end
+
+  @doc "The demo of a match, and a name for the file."
+  @spec fetch_demo(match_id) :: {:ok, %{file_name: String.t(), json: String.t()}} | {:error, :not_found}
+  def fetch_demo(match_id) when is_integer(match_id) do
+    case Repo.get(Match, match_id) do
+      nil ->
+        {:error, :not_found}
+
+      %{map: map, inserted_at: ended_at} = match ->
+        file_name = "tactics-#{match_id}-#{map}-#{DateTime.to_date(ended_at)}.json"
+        {:ok, %{file_name: file_name, json: Match.to_demo(match)}}
+    end
+  end
+
+  @doc "Reads a demo back into a record, for `verify/1`. Raises if it is not one, or of another format."
+  @spec read_demo!(json :: String.t()) :: recorded
+  def read_demo!(json) when is_binary(json), do: json |> Match.from_demo!() |> Match.to_record()
+
   @doc """
   Plays a record again and compares the hash of every turn. The error has the first turn
   that differs, or whose plans break the rules. That is turn 1 for a record that the rules
   of today cannot start, such as one with other constants.
   """
-  @spec verify(match_id) :: :ok | {:error, {:turn, pos_integer}} | {:error, :not_found}
-  def verify(match_id) when is_integer(match_id) do
-    with {:ok, record} <- fetch(match_id) do
-      %{constants: constants, map: map, seed: seed, roster: roster, turns: turns} = record
+  @spec verify(recorded) :: :ok | {:error, {:turn, pos_integer}}
+  def verify(record) when is_map(record) do
+    %{constants: constants, map: map, seed: seed, roster: roster, turns: turns} = record
 
-      case Sim.new(constants, load_map!(map), seed, roster) do
-        {:ok, state} -> replay(state, turns, 1)
-        {:error, _} -> {:error, {:turn, 1}}
-      end
+    case Sim.new(constants, load_map!(map), seed, roster) do
+      {:ok, state} -> replay(state, turns, 1)
+      {:error, _} -> {:error, {:turn, 1}}
     end
   end
 
@@ -77,7 +129,8 @@ defmodule Tactics.Matches do
 
   @doc "The map that a record names. Raises if there is none or if it is not valid."
   @spec load_map!(name :: String.t()) :: Sim.game_map()
-  # The name comes from the config or from a row that only this context writes, never from a client.
+  # The name comes from the config, from a row that only this context writes, or from a demo that
+  # a developer reads in, never from a client.
   # sobelow_skip ["Traversal.FileModule"]
   def load_map!(name) when is_binary(name) do
     [map, types] =
