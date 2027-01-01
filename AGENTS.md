@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** Nothing is built yet. Everything below is the agreed target, taken from `SPEC.md`. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** Only the skeleton exists: the Docker setup, a Phoenix app with a placeholder page at `/`, the constants in `config/config.exs`, the static checks, and one browser smoke test. Not built yet: `Tactics.Sim`, `Tactics.Rooms`, `Tactics.Matches`, any map, any table, the canvas hook, and `just bench`. The rest of this file is the agreed target, taken from `SPEC.md`. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
@@ -64,21 +64,26 @@ Architectural rules that must hold:
 
 Every command goes through `just`, which runs it in Docker. The host runs only `git`, `just`, `docker`, `gh`, and `curl`. Never run `mix`, `elixir`, `node`, or `npm` on it. Put every new command in the root `justfile`. `mise` pins `just` and nothing else.
 
-The target set of recipes, to be kept true here as they are built:
+The recipes, to be kept true here:
 
 ```sh
 mise install        # install just
-just install        # build the dev images, fetch dependencies, create the database
-just start          # run the server on http://localhost:4000
+just install        # build the dev image, fetch dependencies, create the database
+just build          # rebuild the dev image
+just start          # run the server on http://localhost:4010
+just stop           # stop and remove every container; the data stays
 just test           # Elixir tests; takes a path, or path:line
-just bench          # time a turn and a preview (SPEC.md section 10, step 1)
 just e2e            # the browser smoke test, in Docker
 just check          # every static check; must pass before work is finished
 just test-all       # test and e2e
 just shell          # a shell in the dev container
 ```
 
-`just check` is to run at least: `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix xref graph --format cycles --label compile-connected --fail-above 0`, `mix credo --strict`, `mix dialyzer`, and for the client `biome check` and `tsc --noEmit`.
+Still to come: `just bench`, which times a turn and a preview (`SPEC.md` section 10, step 1).
+
+`just check` runs `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix xref graph --format cycles --label compile-connected --fail-above 0`, `mix credo --strict`, `mix dialyzer`, and for the client and `e2e/` `biome check` and `tsc --noEmit`. The first run takes longer, because Dialyzer builds its cache.
+
+The host port is 4010, because another project on this machine uses 4000. Inside the containers the server listens on 4000.
 
 ## Working constraints on this machine
 

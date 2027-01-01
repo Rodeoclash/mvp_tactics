@@ -1,0 +1,9 @@
+/_build/
+/deps/
+/cover/
+/priv/static/assets/
+/e2e/test-results/
+/e2e/playwright-report/
+node_modules/
+erl_crash.dump
+.DS_Store

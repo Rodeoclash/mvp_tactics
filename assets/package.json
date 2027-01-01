@@ -1,0 +1,10 @@
+{
+  "name": "tactics",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/phoenix": "1.6.8",
+    "typescript": "7.1.2"
+  }
+}

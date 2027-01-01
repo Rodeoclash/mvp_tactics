@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "phoenix": ["./node_modules/@types/phoenix"],
+      "phoenix_live_view": ["../deps/phoenix_live_view"]
+    },
+    "target": "es2022", // match the esbuild target in config/config.exs
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["dom", "dom.iterable", "es2022"],
+    "types": [],
+    "isolatedModules": true,
+    "noEmit": true
+  },
+  "include": ["js/**/*.ts"]
+}
