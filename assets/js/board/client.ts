@@ -183,7 +183,7 @@ export class BoardClient {
     // The planning phase always comes first, also for somebody who joins late.
     if (this.planning) {
       const names = { ...this.planning.names, ...event.names };
-      this.planning = { ...this.planning, names };
+      this.planning = { ...this.planning, names, preview: this.preview };
       this.recording = { before: this.planning, action: event };
       this.play(false);
     }
@@ -308,8 +308,10 @@ export class BoardClient {
       } else {
         this.refusal = reply.reason;
       }
+      // The next question waits until the mouse moves on. Asked now, the order that was
+      // just given would show twice.
+      this.probeNumber++;
       this.probe = null;
-      this.askProbe();
       this.refresh();
     }
     this.sending = false;
@@ -462,7 +464,11 @@ export class BoardClient {
 
     const short = this.preview?.orders.findIndex((order) => !order.complete);
     if (short !== undefined && short >= 0) {
-      return plain(`Order ${short + 1} is cut short: no steps or points left`);
+      const upkeep = this.preview?.upkeep
+        ? `. Holding the cone costs ${this.preview.upkeep} points (K to drop it)`
+        : "";
+      const text = `Order ${short + 1} is cut short: no steps or points left`;
+      return plain(text + upkeep);
     }
     return plain("");
   }

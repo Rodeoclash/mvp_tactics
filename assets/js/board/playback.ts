@@ -1,11 +1,20 @@
 import type { Mark, Pawn, Scene } from "./draw";
 import type { Strip, StripCell } from "./panel";
-import type { ActionEvent, PlanningEvent, StepView, Tile } from "./wire";
+import type {
+  ActionEvent,
+  PlanningEvent,
+  Preview,
+  StepView,
+  Tile,
+} from "./wire";
 
 /** Part of a step in which characters move. Shots, and what they do, take the rest. */
 const MOVING = 0.6;
 
-/** An action phase, and the planning phase before it, which has the map and the names. */
+/**
+ * An action phase, and the planning phase before it, which has the map, the names, and the
+ * preview of the plan that was played.
+ */
 export interface Recording {
   before: PlanningEvent;
   action: ActionEvent;
@@ -122,11 +131,15 @@ export class Playback {
   /** What one's own character did, with the step that is playing marked. */
   strip(now: number): Strip {
     const { before, action } = this.recording;
-    const playing = this.isOver(now) ? null : this.index(now);
+    const playing = this.index(now);
+    const over = this.isOver(now);
     return {
       start: [`Turn ${action.turn}`, this.isReplay ? "replay" : "action"],
       cells: action.steps.map((step, index) =>
-        playedCell(step, before.you, index === playing),
+        // What is still to come is shown as planned, to give nothing away.
+        index > playing
+          ? plannedCell(step.step, before.preview)
+          : playedCell(step, before.you, index === playing && !over),
       ),
       end: [],
     };
@@ -149,6 +162,20 @@ export function coneTint(
   };
 }
 
+function plannedCell(number: number, preview: Preview | null): StripCell {
+  const planned = preview?.steps.find(({ step }) => step === number);
+  return {
+    step: number,
+    action: planned ? actionText(planned.action, planned.width) : "",
+    order: null,
+    tentative: false,
+    points: null,
+    bank: null,
+    cones: [],
+    playing: false,
+  };
+}
+
 function playedCell(
   step: StepView,
   you: number | null,
@@ -156,12 +183,13 @@ function playedCell(
 ): StripCell {
   const own = step.own.find(({ id }) => id === you);
   const cell = { step: step.step, order: null, tentative: false, playing };
-  if (!own?.alive) {
+  const killed = step.deaths.some(({ id }) => id === you);
+  if (!own || (!own.alive && !killed)) {
     return { ...cell, action: "Dead", points: null, bank: null, cones: [] };
   }
-  const { did, points, bank, cone, stopped } = own;
-  const action =
-    actionText(did.action, did.width) + (stopped ? ", stopped" : "");
+  const { did, points, bank, cone } = own;
+  const fate = killed ? ", killed" : own.stopped ? ", stopped" : "";
+  const action = actionText(did.action, did.width) + fate;
   const cones = cone ? [{ label: cone.width, armed: true }] : [];
   return { ...cell, action, points, bank, cones };
 }

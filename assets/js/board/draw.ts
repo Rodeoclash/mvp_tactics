@@ -106,7 +106,6 @@ export function draw(
 
   drawFloor(context, projection, map, lit, openDoors);
   for (const tint of scene.tints) drawTint(context, projection, tint);
-  for (const body of scene.bodies) drawBody(context, projection, body);
 
   // By diagonals, which is from back to front.
   for (let depth = 0; depth < map.width + map.height - 1; depth++) {
@@ -124,6 +123,7 @@ export function draw(
     }
   }
 
+  for (const body of scene.bodies) drawBody(context, projection, body);
   for (const trail of scene.trails) drawTrail(context, projection, trail);
   for (const way of scene.ways) drawWay(context, projection, way);
   for (const ghost of scene.ghosts) {

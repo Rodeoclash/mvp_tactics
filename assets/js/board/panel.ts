@@ -131,7 +131,7 @@ const STYLE = `
   border: 2px solid #3a404a; border-radius: 3px; white-space: nowrap; }
 #board .board-strip > .cell { background: #2b2f37; }
 #board .board-strip > .cell:hover { border-color: #ffe14d; }
-#board .board-strip > .filler { opacity: .55; }
+#board .board-strip > .filler { color: #8a92a0; }
 #board .board-strip > .tentative { border-style: dashed; border-color: #b9c0cc; }
 #board .board-strip > .playing { border-color: #fff; background: #4a5262; }
 #board .board-strip .action { font-weight: bold; }
@@ -241,8 +241,8 @@ function cellElement(cell: StripCell): HTMLElement {
     element("div", "action", cell.action),
   );
   if (cell.points !== null) {
-    const bank = cell.bank ? ` · bank ${cell.bank}` : "";
-    node.append(element("div", "", `${cell.points} pts${bank}`));
+    const left = `${cell.points} pts · bank ${cell.bank}`;
+    node.append(element("div", "", left));
   }
   for (const cone of cell.cones) {
     const look = cone ? `cone ${cone.armed ? "armed" : "dark"}` : "cone";
