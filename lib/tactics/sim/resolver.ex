@@ -75,7 +75,7 @@ defmodule Tactics.Sim.Resolver do
     end
 
     for character <- State.living(state.characters), into: %{} do
-      plan = Map.get_lazy(plans, character.id, fn -> Plan.empty(state.constants, character) end)
+      plan = plans |> Map.get_lazy(character.id, fn -> Plan.empty(state.constants, character) end) |> Plan.settle()
 
       case Plan.check(state.constants, state.board, character, plan) do
         :ok -> {character.id, plan}

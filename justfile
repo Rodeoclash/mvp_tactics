@@ -17,8 +17,9 @@ install: build
     {{ app }} mix assets.setup
     {{ app }} mix ecto.setup
 
-# Run the server on http://localhost:4010
+# Run pending migrations, then the server on http://localhost:4010
 start:
+    {{ app }} mix ecto.migrate
     docker compose up app
 
 # Stop and remove every container of this project; the data stays

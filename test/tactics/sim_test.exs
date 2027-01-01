@@ -177,6 +177,32 @@ defmodule Tactics.SimTest do
       end
     end
 
+    test "a draft that begins with an action holds nothing, and has all its points", %{state: state} do
+      for order <- [["go", [3, 0]], ["sprint", [3, 0]], ["shot", [5, 0]], ["overwatch", [0, 3], "wide"]],
+          orders <- [[order], [["go", [0, 0]], order]] do
+        {:ok, planned} = Sim.plan(state, 1, draft(orders, hold: true))
+        assert %{plan: %{"hold" => false}, preview: %{upkeep: 0, start: %{points: 8}}} = planned
+        assert {:ok, planned} == Sim.plan(state, 1, draft(orders))
+      end
+    end
+
+    test "a draft that begins with a wait pays the upkeep", %{state: state} do
+      for orders <- [[["wait"], ["go", [1, 0]]], [["go", [0, 0]], ["wait"]], [["go", [0, 0]]]] do
+        {:ok, planned} = Sim.plan(state, 1, draft(orders, hold: true))
+        assert %{plan: %{"hold" => true}, preview: %{upkeep: 6, start: %{points: 2}}} = planned
+        assert [%{from_step: 1} | _] = planned.preview.cones
+      end
+    end
+
+    test "a stored plan that holds but begins with an action pays nothing, and drops the cone", %{state: state} do
+      moves = List.duplicate(["move", [1, 0]], 5)
+      %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => steps(moves, hold: true)})
+      refute Enum.any?(trace, & &1.characters[1].cone)
+      assert hd(trace).characters[1].points == 7
+      assert tile(after_turn, 1) == [5, 0]
+      assert bank(after_turn, 1) == 3
+    end
+
     test "is refused without a cone, or without the points" do
       state = start(@open, @people, constants: [cone_wide_upkeep: 9])
       assert Sim.plan(state, 1, draft([], hold: true)) == {:error, :no_cone}
@@ -185,6 +211,7 @@ defmodule Tactics.SimTest do
       assert Sim.plan(state, 1, draft([], hold: true)) == {:error, :not_enough_points}
       refute Sim.empty_plan(state, 1)["hold"]
       assert play(state).characters[1].cone == nil
+      assert {:ok, _} = Sim.plan(state, 1, draft([["go", [1, 0]]], hold: true))
     end
   end
 
@@ -210,7 +237,7 @@ defmodule Tactics.SimTest do
       assert Sim.plan(state, 99, draft([])) == {:error, :no_such_character}
 
       held = play(state, %{1 => plan!(state, 1, [["overwatch", [4, 0], "wide"]])})
-      orders = [["shot", [4, 0]], ["shot", [4, 0]]]
+      orders = [["wait"], ["shot", [4, 0]], ["shot", [4, 0]]]
       assert Sim.plan(held, 1, draft(orders, hold: true)) == {:error, :not_enough_points}
     end
 

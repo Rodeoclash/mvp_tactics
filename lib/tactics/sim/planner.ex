@@ -19,6 +19,7 @@ defmodule Tactics.Sim.Planner do
   @spec compile(Percept.t(), draft :: term, tile_limit :: pos_integer | :infinity) :: {:ok, map} | {:error, atom}
   def compile(percept, draft, tile_limit \\ :infinity) do
     with {:ok, hold, orders} <- parse(draft),
+         hold = hold and waits_first?(orders, percept.self.tile),
          {:ok, points} <- Plan.points(percept.constants, percept.self, hold),
          run = start(percept, hold, points, tile_limit),
          {:ok, run} <- follow(orders, percept, run) do
@@ -41,6 +42,10 @@ defmodule Tactics.Sim.Planner do
 
   defp parse(%{"hold" => hold, "orders" => orders}) when is_boolean(hold) and is_list(orders), do: {:ok, hold, orders}
   defp parse(_), do: {:error, :invalid_draft}
+
+  # A walk to where one stands takes no step, so the order after it decides.
+  defp waits_first?([[walk, [x, y]] | rest], {x, y} = tile) when walk in ["go", "sprint"], do: waits_first?(rest, tile)
+  defp waits_first?(orders, _tile), do: orders == [] or hd(orders) == ["wait"]
 
   defp start(percept, hold, points, tile_limit) do
     %{constants: constants, self: self, doors: doors} = percept

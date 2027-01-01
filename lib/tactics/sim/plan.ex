@@ -25,6 +25,11 @@ defmodule Tactics.Sim.Plan do
     %{"hold" => hold, "steps" => List.duplicate(["wait"], constants.steps_per_turn)}
   end
 
+  @doc "The plan as it is played: one that begins with anything but a wait holds no cone, and pays for none."
+  @spec settle(t) :: t
+  def settle(%{"hold" => true, "steps" => [[action | _] | _]} = plan) when action != "wait", do: %{plan | "hold" => false}
+  def settle(plan), do: plan
+
   @doc "The points that a turn starts with, once a cone that is held is paid for."
   @spec points(Rules.constants(), map, hold :: boolean) ::
           {:ok, non_neg_integer} | {:error, :no_cone | :not_enough_points}

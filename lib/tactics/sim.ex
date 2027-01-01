@@ -55,6 +55,9 @@ defmodule Tactics.Sim do
     * `["wait"]`, one step
     * `["overwatch", tile, width]`
     * `["shot", tile]`
+
+  A cone is held, and paid for, only if the first step is a wait. Otherwise `"hold"` counts
+  as `false`.
   """
   @type draft :: %{String.t() => boolean | [[String.t() | tile]]}
 
