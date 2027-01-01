@@ -40,7 +40,7 @@ const HAND = "WristR";
 const GUN_SCALE = 0.0032;
 const GUN_GRIP = 0.0012;
 
-const GHOST = 0.45;
+const GHOST = 0.6;
 const STAND = 0.4;
 const DEAD = 0.65;
 const HURT = new Color("#ff3b30");

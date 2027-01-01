@@ -30,8 +30,9 @@ export function drawOverlay(
   for (const way of scene.ways) drawWay(context, eye, way);
   for (const stand of scene.stands) {
     drawArrow(context, eye, stand);
-    if (!stand.label) continue;
-    const { x, y } = middle(eye, stand.tile, stand.moved ? FIGURE_HEIGHT : 0);
+    // One that stays where it is has its name there.
+    if (!stand.label || !stand.moved) continue;
+    const { x, y } = middle(eye, stand.tile, FIGURE_HEIGHT);
     write(context, stand.label, { x, y: y - 10 }, stand.color);
   }
   if (scene.hover) outline(context, eye, scene.hover, "#ffffff", 2);
