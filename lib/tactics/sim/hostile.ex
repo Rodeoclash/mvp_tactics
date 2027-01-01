@@ -176,8 +176,8 @@ defmodule Tactics.Sim.Hostile do
 
     cond do
       near -> {watch(percept, near.tile, "narrow"), %{memory | target: near.tile, ran_from: nil}}
-      memory.target -> {run(percept, "sprint", memory.target), %{memory | ran_from: self.tile}}
-      self.tile != self.post.tile -> {run(percept, "go", self.post.tile), %{memory | ran_from: nil}}
+      memory.target -> {run(percept, memory.target), %{memory | ran_from: self.tile}}
+      self.tile != self.post.tile -> {run(percept, self.post.tile), %{memory | ran_from: nil}}
       self.facing != self.post.facing -> {face(percept, faced(self.post)), %{memory | ran_from: nil}}
       true -> {wait(percept), %{memory | ran_from: nil}}
     end
@@ -188,7 +188,7 @@ defmodule Tactics.Sim.Hostile do
 
   defp face(percept, {x, y}), do: compile(percept, [["face", [x, y]]], :infinity).plan
 
-  defp run(percept, how, {x, y}), do: compile(percept, [[how, [x, y]]], @hunter_tiles).plan
+  defp run(percept, {x, y}), do: compile(percept, [["go", [x, y]]], @hunter_tiles).plan
 
   # Holds the cone that is up if it is the right one, or else sets it up, after turning to it
   # if it has to.

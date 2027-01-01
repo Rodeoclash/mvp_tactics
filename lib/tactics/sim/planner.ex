@@ -45,7 +45,7 @@ defmodule Tactics.Sim.Planner do
   defp parse(_), do: {:error, :invalid_draft}
 
   # A walk to where one stands takes no step, so the order after it decides.
-  defp waits_first?([[walk, [x, y]] | rest], {x, y} = tile) when walk in ["go", "sprint"], do: waits_first?(rest, tile)
+  defp waits_first?([["go", [x, y]] | rest], {x, y} = tile), do: waits_first?(rest, tile)
   defp waits_first?(orders, _tile), do: orders == [] or hd(orders) == ["wait"]
 
   defp start(percept, hold, points, tile_limit) do
@@ -77,8 +77,15 @@ defmodule Tactics.Sim.Planner do
     end
   end
 
-  defp order(["go", tile], percept, run), do: travel(tile, percept, run, false)
-  defp order(["sprint", tile], percept, run), do: travel(tile, percept, run, true)
+  defp order(["go", target], percept, run) do
+    with {:ok, tile} <- parse_tile(percept, target) do
+      cond do
+        not Board.walkable?(percept.board, tile) -> {:error, :not_walkable}
+        tile == run.tile or exhausted?(run) -> {:ok, run, tile == run.tile}
+        true -> set_out(tile, percept, run)
+      end
+    end
+  end
 
   defp order(["wait"], _percept, run) do
     if run.steps_left == 0, do: {:error, :no_steps_left}, else: {:ok, wait(run, 1), true}
@@ -144,24 +151,9 @@ defmodule Tactics.Sim.Planner do
     end
   end
 
-  defp travel(target, percept, run, sprint?) do
-    with {:ok, tile} <- parse_tile(percept, target) do
-      cond do
-        not Board.walkable?(percept.board, tile) ->
-          {:error, :not_walkable}
-
-        tile == run.tile or exhausted?(run) ->
-          {:ok, run, tile == run.tile}
-
-        true ->
-          set_out(tile, percept, run, sprint?)
-      end
-    end
-  end
-
-  defp set_out(tile, percept, run, sprint?) do
+  defp set_out(tile, percept, run) do
     with {:ok, path} <- path(percept, run, tile) do
-      run = walk(path, percept, run, sprint?)
+      run = walk(path, percept, run)
       {:ok, run, run.tile == tile}
     end
   end
@@ -178,9 +170,10 @@ defmodule Tactics.Sim.Planner do
   # An atom is greater than any number, so a limit of `:infinity` is never used up.
   defp exhausted?(run), do: run.steps_left == 0 or run.points == 0 or run.tiles_left == 0
 
-  defp walk([], _percept, run, _sprint?), do: run
+  # Banked points go into the first steps that can cover two tiles.
+  defp walk([], _percept, run), do: run
 
-  defp walk([tile | rest] = path, percept, run, sprint?) do
+  defp walk([tile | rest] = path, percept, run) do
     closed? = &Board.closed_door?(percept.board, run.doors, &1)
 
     cond do
@@ -190,17 +183,17 @@ defmodule Tactics.Sim.Planner do
       closed?.(tile) ->
         direction = direction(run.tile, tile)
         run = act(%{run | doors: MapSet.put(run.doors, tile), facing: direction}, percept, ["open", to_list(direction)])
-        walk(path, percept, run, sprint?)
+        walk(path, percept, run)
 
-      sprint? and run.bank > 0 and run.tiles_left > 1 and rest != [] and not closed?.(hd(rest)) ->
+      run.bank > 0 and run.tiles_left > 1 and rest != [] and not closed?.(hd(rest)) ->
         [second | rest] = rest
         facing = direction(tile, second)
         step = ["sprint", [to_list(direction(run.tile, tile)), to_list(facing)]]
-        walk(rest, percept, act(%{run | bank: run.bank - 1, facing: facing}, percept, step, [tile, second]), sprint?)
+        walk(rest, percept, act(%{run | bank: run.bank - 1, facing: facing}, percept, step, [tile, second]))
 
       true ->
         facing = direction(run.tile, tile)
-        walk(rest, percept, act(%{run | facing: facing}, percept, ["move", to_list(facing)], [tile]), sprint?)
+        walk(rest, percept, act(%{run | facing: facing}, percept, ["move", to_list(facing)], [tile]))
     end
   end
 

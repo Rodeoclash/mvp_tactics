@@ -153,27 +153,55 @@ defmodule Tactics.SimTest do
       assert bank(state, 1) == 2
       assert bank(state, 2) == 4
 
-      state = play(state, %{1 => plan!(state, 1, [["go", [0, 0]], ["go", [1, 0]]])})
+      state = play(state, %{1 => steps(List.duplicate(["shot", [9, 3]], 7))})
       assert bank(state, 1) == 1
 
       state = play(state, %{1 => steps(List.duplicate(["shot", [9, 3]], 8))})
       assert bank(state, 1) == 0
     end
 
-    test "sprinting covers two tiles a step while banked points last" do
+    test "the first steps of a walk cover two tiles while banked points last" do
       state = start([".1...............", "#################", "2................"], @people)
-      assert preview!(state, 1, [["sprint", [16, 0]]]).end.tile == [9, 0]
+      assert preview!(state, 1, [["go", [16, 0]]]).end.tile == [9, 0]
 
       assert_raise ArgumentError, ~r/not_enough_points/, fn ->
         play(state, %{1 => steps([["sprint", [[1, 0], [1, 0]]]])})
       end
 
       state = play(state)
-      plan = plan!(state, 1, [["sprint", [16, 0]]])
+      plan = plan!(state, 1, [["go", [16, 0]]])
       %{state: state, trace: trace} = Sim.resolve(state, %{1 => plan})
       assert Enum.map(way(trace, 1), &hd/1) == [3, 5, 7, 9, 10, 11, 12, 13]
       assert Enum.map(trace, & &1.characters[1].bank) == [3, 2, 1, 0, 0, 0, 0, 0]
       assert bank(state, 1) == 0
+    end
+
+    # What each step of the orders does, with the bank after it. Waits that fill up are left out.
+    defp spending(state, orders) do
+      for %{order: order, action: action, bank: bank} <- preview!(state, 1, orders).steps,
+          order != nil,
+          do: {action, bank}
+    end
+
+    test "a step that covers one tile leaves the bank for the steps after it" do
+      state = @open |> start(@people) |> play()
+
+      assert spending(state, [["go", [1, 0]], ["go", [4, 0]]]) == [{"move", 4}, {"sprint", 3}, {"move", 3}]
+      assert spending(state, [["shot", [5, 0]], ["wait"], ["go", [2, 0]]]) == [{"shot", 4}, {"wait", 4}, {"sprint", 3}]
+      # A bank that is left is replaced, not added to.
+      assert preview!(state, 1, [["go", [1, 0]]]).banks == 4
+    end
+
+    test "a step that opens a door, and the one up to it, take nothing from the bank" do
+      state = ["1.+...", "######", "2....."] |> start(@people) |> play()
+
+      assert spending(state, [["go", [5, 0]]]) == [{"move", 4}, {"open", 4}, {"sprint", 3}, {"sprint", 2}]
+    end
+
+    test "there is no order to sprint, whatever is banked" do
+      state = @open |> start(@people) |> play()
+      assert Sim.plan(state, 1, draft([["sprint", [4, 0]]])) == {:error, :invalid_draft}
+      assert Sim.plan(state, 1, draft([["sprint", [0, 0]]])) == {:error, :invalid_draft}
     end
 
     test "a cone takes as many steps and points as its width" do
@@ -245,7 +273,6 @@ defmodule Tactics.SimTest do
     test "a draft that begins with an action holds nothing, and has all its points", %{state: state} do
       for order <- [
             ["go", [3, 0]],
-            ["sprint", [3, 0]],
             ["shot", [5, 0]],
             ["face", [5, 0]],
             ["overwatch", [0, 3], "wide"]

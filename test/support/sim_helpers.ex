@@ -155,14 +155,13 @@ defmodule Tactics.SimHelpers do
     for _ <- 1..:rand.uniform(3) do
       tile = random_tile(board)
 
-      case :rand.uniform(7) do
+      case :rand.uniform(6) do
         1 -> ["go", tile]
-        2 -> ["sprint", tile]
-        3 -> ["go", [div(board.width, 2), div(board.height, 2)]]
-        4 -> ["wait"]
-        5 -> ["overwatch", tile, Enum.random(["narrow", "medium", "wide"])]
-        6 -> ["shot", tile]
-        7 -> ["face", tile]
+        2 -> ["go", [div(board.width, 2), div(board.height, 2)]]
+        3 -> ["wait"]
+        4 -> ["overwatch", tile, Enum.random(["narrow", "medium", "wide"])]
+        5 -> ["shot", tile]
+        6 -> ["face", tile]
       end
     end
   end

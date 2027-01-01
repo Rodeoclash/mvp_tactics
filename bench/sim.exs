@@ -23,7 +23,7 @@ widths = ["narrow", "medium", "wide"]
 # and it fills more than half of the turn.
 draft = fn draft, state, id ->
   orders = [
-    [Enum.random(["go", "sprint"]), [Enum.random(8..27), Enum.random(1..22)]],
+    ["go", [Enum.random(8..27), Enum.random(1..22)]],
     ["overwatch", [Enum.random(0..35), Enum.random(0..23)], Enum.random(widths)]
   ]
 

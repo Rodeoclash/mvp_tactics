@@ -30,6 +30,10 @@ defmodule Tactics.Sim.HostileTest do
     end
   end
 
+  # A patrol that walks for the whole of its 5 tiles, and the same after a turn that left it points.
+  @walk List.duplicate("move", 5)
+  @hurry ["sprint", "sprint", "move"]
+
   # Nobody dies in these.
   @tough [constants: [health: 10_000]]
 
@@ -57,15 +61,14 @@ defmodule Tactics.Sim.HostileTest do
   test "a patrol walks its route, stops for somebody it saw, and walks on" do
     rows = ["2..........", "#####.#####", "1.........."]
     state = start(rows, %{1 => :a, 2 => {:patrol, route: [[0, 0], [10, 0]]}}, @tough)
-    walk = List.duplicate("move", 5)
 
     assert play_turns(state, [[], [], [["go", [7, 2]]], [], [], []]) == [
-             {walk, [5, 0]},
-             {walk, [10, 0]},
-             {walk, [5, 0]},
+             {@walk, [5, 0]},
+             {@hurry, [10, 0]},
+             {@hurry, [5, 0]},
              {{"medium", [6, 2]}, [5, 0]},
              {:hold, [5, 0]},
-             {walk, [0, 0]}
+             {@hurry, [0, 0]}
            ]
   end
 
@@ -87,8 +90,8 @@ defmodule Tactics.Sim.HostileTest do
              {[], [0, 0]},
              {["sprint", "sprint", "sprint"], [6, 0]},
              {["sprint", "move"], [9, 0]},
-             {List.duplicate("move", 6), [3, 0]},
-             {List.duplicate("move", 3), [0, 0]},
+             {["sprint", "sprint", "sprint"], [3, 0]},
+             {["sprint", "move"], [0, 0]},
              # It came back from the east, and its post looks south.
              {{:face, [0, 1]}, [0, 0]}
            ]
@@ -123,13 +126,12 @@ defmodule Tactics.Sim.HostileTest do
     test "a patrol does not notice who follows it, until it turns round" do
       people = %{1 => :a, 2 => {:patrol, facing: [1, 0], route: [[1, 0], [11, 0]]}}
       state = start(["12.........."], people, @arc)
-      walk = List.duplicate("move", 5)
       follow = [["wait"], ["go", [5, 0]]]
 
       assert play_turns(state, [follow, [], [], []]) == [
-               {walk, [6, 0]},
-               {walk, [11, 0]},
-               {walk, [6, 0]},
+               {@walk, [6, 0]},
+               {@hurry, [11, 0]},
+               {@hurry, [6, 0]},
                {{"medium", [5, 0]}, [6, 0]}
              ]
     end
@@ -253,7 +255,7 @@ defmodule Tactics.Sim.HostileTest do
       state = start(["12.........."], people, @hurt)
 
       assert play_turns(state, [List.duplicate(["wait"], 5) ++ [["shot", [6, 0]]], [], []]) == [
-               {List.duplicate("move", 5), [6, 0]},
+               {@walk, [6, 0]},
                {{:face, [5, 0]}, [6, 0]},
                {{"medium", [0, 0]}, [6, 0]}
              ]
@@ -262,14 +264,13 @@ defmodule Tactics.Sim.HostileTest do
     test "turns round on patrol, and walks on if it sees nobody" do
       people = %{1 => :a, 2 => {:patrol, facing: [1, 0], route: [[1, 0], [11, 0]]}}
       state = start([".2..........", "1###########"], people, @hurt)
-      walk = List.duplicate("move", 5)
       ambush = [["go", [0, 0]]] ++ List.duplicate(["wait"], 4) ++ [["shot", [6, 0]], ["go", [0, 1]]]
 
       assert play_turns(state, [ambush, [], [], []]) == [
-               {walk, [6, 0]},
+               {@walk, [6, 0]},
                {{:face, [5, 0]}, [6, 0]},
                {[], [6, 0]},
-               {walk, [11, 0]}
+               {@hurry, [11, 0]}
              ]
     end
 
@@ -300,7 +301,7 @@ defmodule Tactics.Sim.HostileTest do
       start(rows, %{1 => :a, 2 => {:sentry, facing: [1, 0]}}, [facing: %{1 => [0, -1]}] ++ @hurt)
     end
 
-    defp slip_past, do: [["sprint", [4, 3]], ["face", [3, 1]], ["shot", [3, 1]]]
+    defp slip_past, do: [["go", [4, 3]], ["face", [3, 1]], ["shot", [3, 1]]]
   end
 
   test "hostiles do not share what they see" do

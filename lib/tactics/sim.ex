@@ -56,7 +56,8 @@ defmodule Tactics.Sim do
   @typedoc """
   Decoded JSON: `%{"hold" => boolean, "orders" => [order]}`. An order is one of
 
-    * `["go", tile]`, `["sprint", tile]`
+    * `["go", tile]`. Its first steps with two more tiles of the way ahead cover both, for a
+      banked point each, until the bank is empty
     * `["wait"]`, one step
     * `["face", tile]`, turns to the nearest of the 8 directions
     * `["overwatch", tile, width]`
@@ -74,7 +75,8 @@ defmodule Tactics.Sim do
   @type plan :: Plan.t()
 
   @type action :: %{
-          # "move", "open", "sprint", "wait", "face", "overwatch" or "shot"
+          # "move", "open", "sprint", "wait", "face", "overwatch" or "shot". A sprint is a move
+          # of two tiles
           action: String.t(),
           # Of a cone, a shot, or a turn
           target: tile | nil,
@@ -85,7 +87,7 @@ defmodule Tactics.Sim do
   @type chance :: [non_neg_integer]
 
   @type preview :: %{
-          # As the turn begins: `points` are those left after the upkeep, `bank` is for sprinting
+          # As the turn begins: `points` are those left after the upkeep
           start: %{tile: tile, facing: direction, points: non_neg_integer, bank: non_neg_integer},
           upkeep: non_neg_integer,
           steps: [
