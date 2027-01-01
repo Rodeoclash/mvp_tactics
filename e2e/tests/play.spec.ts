@@ -1,49 +1,19 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { clickTile, enterRoom, tileCenter } from "./board";
 
-declare global {
-  interface Window {
-    __board?: { tileCenter(x: number, y: number): { x: number; y: number } };
-  }
-}
-
-async function tileCenter(page: Page, x: number, y: number) {
-  const at = await page.evaluate(
-    ([x, y]) => window.__board?.tileCenter(x, y),
-    [x, y],
-  );
-  if (!at) throw new Error("the board has no test handle");
-  return at;
-}
-
-/** Once the view has come to rest: it swings when it is turned. */
-async function clickTile(
-  page: Page,
-  x: number,
-  y: number,
-  button: "left" | "right" = "left",
-): Promise<void> {
-  let before = await tileCenter(page, x, y);
-  await expect
-    .poll(async () => {
-      const at = await tileCenter(page, x, y);
-      const moved = Math.hypot(at.x - before.x, at.y - before.y);
-      before = at;
-      return moved;
-    })
-    .toBe(0);
-  await page.mouse.click(before.x, before.y, { button });
-}
+/** `playback_step_ms` of config/config.exs. */
+const STEP_MS = 500;
 
 test("a player plans a turn against a sentry, and sees it played", async ({
   page,
 }) => {
+  await page.clock.install();
   await page.goto("/");
   // Set by the client code, and buttons do nothing before it.
   await expect(page.locator("[data-phx-main].phx-connected")).toBeVisible();
   await page.locator("#create-room").click();
 
-  await page.locator("#name").fill("Ada");
-  await page.locator("#save-name").click();
+  await enterRoom(page, "Ada");
 
   await page.locator("#join-a").click();
   await expect(page.locator("#side-a")).toContainText("Ada");
@@ -105,10 +75,18 @@ test("a player plans a turn against a sentry, and sees it played", async ({
   await page.keyboard.up("d");
   await expect(orders).toHaveCount(2);
 
+  // The clock of the page stands still, so that it shows each step for as long as it takes to
+  // look, and none is missed when the browser is slow to draw.
+  await page.clock.pauseAt(Date.now() + 1000);
   await page.locator("#ready-button").click();
   await expect(board).toHaveAttribute("data-phase", "action");
-  await expect(board).toHaveAttribute("data-playing-step", "2");
-  await expect(board).toHaveAttribute("data-playing-step", "6");
+  await expect(board).toHaveAttribute("data-playing-step", "1");
+  await page.clock.fastForward(STEP_MS / 2);
+  for (const step of ["2", "3", "4", "5", "6", "7", "8", ""]) {
+    await page.clock.fastForward(STEP_MS);
+    await expect(board).toHaveAttribute("data-playing-step", step);
+  }
+  await page.clock.resume();
 
   await expect(board).toHaveAttribute("data-turn", "2", { timeout: 15_000 });
   await expect(board).toHaveAttribute("data-phase", "planning");
