@@ -1,0 +1,328 @@
+# Isometric tactics: exploration spec
+
+Working title: none. This spec covers the first builds of an exploration. Its purpose is to find out, cheaply, whether simultaneous-turn tactics seen from above is fun, before anything of the larger game (section 12) is built. Most of what is built here is expected to be thrown away.
+
+Nothing is built yet. Everything below is the agreed target for the first playable (section 10), except where a section says otherwise.
+
+The predecessor is the first-person prototype in `/Users/samuel/Sites/fps_game_mvp`. It is reference material only. What carries over is the thinking: the fun is in out-predicting the other side, plans are locked before anything resolves so latency does not matter, and the core has to feel good before anything is added.
+
+## 1. Concept
+
+A tactics game on a square grid, drawn in an isometric view, played in simultaneous turns. Every player controls one character. All players plan a turn of 8 steps at the same time, then all plans resolve together, step by step. Characters shoot in two ways: an overwatch cone that fires by itself at enemies who enter it, and manual shots at a tile.
+
+The first playable is a combat harness: one map, rooms that people join by link, and computer-controlled enemies of three kinds.
+
+## 2. Core loop
+
+A match is a sequence of turns. Each turn has two phases.
+
+1. **Planning.** The board is frozen. Every player builds a plan for the next turn. It ends when every connected player has pressed Ready, or when `PLANNING_SECONDS` runs out.
+2. **Action.** The server resolves all plans together and sends each team what it could see. Each client plays that back, one step every `PLAYBACK_STEP_MS`.
+
+### 2.1 Steps and points
+
+- A turn has `STEPS_PER_TURN` steps (8). In each step a character does one thing.
+- A character gets `POINTS_PER_TURN` points (8) each turn. Every step spent on an action costs one point. Waiting is free.
+- Everyone's step 1 resolves together, then everyone's step 2, and so on. So "I cross the doorway on step 2, before your cone is up on step 3" is a real plan.
+
+### 2.2 Actions
+
+| Action | Steps | Points | What it does |
+| --- | --- | --- | --- |
+| Move | 1 | 1 | One tile, in any of 8 directions. Not diagonally between two blocked tiles. Moving into a closed door opens it instead, and the character stays where it is. |
+| Sprint | 1 | 1 and 1 banked | Two tiles in one step. Only with banked points (section 2.3). |
+| Wait | 1 | 0 | Nothing. The point stays unspent. |
+| Overwatch | 1 to 3, by width | the same | Sets up a cone towards a tile (section 3). It is armed from the step after the last one of these. |
+| Shot | 1 | 1 | Fires once at a tile (section 4.2). |
+
+### 2.3 Banked points
+
+- Points that are unspent when a turn ends carry over to the next turn, up to `BANK_MAX` (4, half a turn). What is banked replaces what was banked before.
+- A banked point is spent by sprinting: it is added to a move step, which then covers two tiles. So a bank gets a character farther, never longer, as in the FPS.
+- Points paid as upkeep for a cone (section 3.3) are spent, and do not bank.
+
+### 2.4 What a player sees while planning
+
+- The whole layout of the map. Only characters and the state of doors are hidden.
+- Every tile that anyone on the team has a line of sight to, and the enemies on them.
+- For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined.
+- Their own plan, as the server previews it (section 6): where they are on each step, the points left, the tiles their cone will cover, and the chance to hit a tile from where they will stand.
+- The drafts of teammates, as ghosts. Nothing of any other team's plan.
+- The last action phase again, on request.
+
+## 3. Overwatch
+
+### 3.1 The cone
+
+- A cone starts at the character and points at a tile that the player picks. It reaches `WEAPON_RANGE` tiles.
+- It has one of three widths. A tile is in the cone if it is as far to the side of the cone's axis, at most, as the width allows for its distance along the axis:
+
+| Width | Sideways for each tile along the axis | About | Steps and points to set up | Upkeep per turn |
+| --- | --- | --- | --- | --- |
+| Narrow | 1/4 | 14° either side | 1 | 5 |
+| Medium | 1/2 | 27° either side | 2 | 6 |
+| Wide | 1 | 45° either side | 3 | 7 |
+
+- A narrow cone is quick and a wide one is slow. That is the trade from the FPS.
+- A cone covers only tiles that its owner has a line of sight to at that moment.
+
+### 3.2 Firing
+
+- An armed cone fires one shot in every step at the nearest enemy that is in it, after everyone has moved in that step. Nearest by distance, and by the lowest character number among equals.
+- Each shot rolls to hit (section 4.1).
+
+### 3.3 Holding
+
+- A cone stays up until its owner does anything but wait. Moving, sprinting, a shot, or setting up another cone takes it down.
+- It also stays up over the end of a turn. A plan says whether it holds the cone. If it does, the owner pays the upkeep of its width out of that turn's points as the turn begins, and the cone is up from step 1. If the owner cannot pay, or the plan does not hold it, it is down from step 1.
+- What is left of the points can be spent later in the turn, which takes the cone down, or banked.
+- Every turn therefore starts with some cones up, but never for nothing.
+
+## 4. Shots and damage
+
+### 4.1 The roll
+
+Every shot rolls against a chance to hit, in whole percent:
+
+- `HIT_NEAR_PCT` (90) up to `HIT_NEAR_RANGE` (4 tiles), falling evenly to `HIT_FAR_PCT` (40) at `WEAPON_RANGE` (14 tiles). Nothing is hit beyond that.
+- Less `COVER_PENALTY_PCT` (30) if the target is in cover: the tile next to the target, on the line towards the shooter, is low cover.
+- Less `MOVING_PENALTY_PCT` (20) if the target moved in this step, or `SPRINT_PENALTY_PCT` (35) if it sprinted.
+- Never below `HIT_MIN_PCT` (5) or above `HIT_MAX_PCT` (95).
+
+A hit takes `SHOT_DAMAGE` (40) from `HEALTH` (100): three hits kill. A character that stands in view of an armed cone or of somebody who shoots at it can be dead within three steps. Death is meant to be fast to start with, and these numbers are the ones most likely to be tuned.
+
+All rolls come from one generator that is seeded per match and is part of the match state, so a recorded match replays exactly.
+
+### 4.2 Manual shots
+
+- A shot is aimed at a tile within `WEAPON_RANGE`, not at a character. It is fired after everyone has moved in that step, from where the shooter is then.
+- It hits, with the roll above, an enemy who is on that tile then, if the shooter has a line of sight to the tile. Otherwise it hits nothing.
+- So shooting at somebody in view who stands still is quick and sure, and shooting at somebody who moves is a guess at the tile.
+
+### 4.3 What shots do not do yet
+
+- Nothing can be hurt but characters: walls and doors take no damage yet, though that is intended (section 12).
+- There are no weapons with a splash yet.
+- Characters never hide each other and never stop a shot. Shots never hit one's own team.
+
+## 5. Sight
+
+- A character sees all round, up to `SIGHT_RANGE` tiles, along lines of sight. Walls and closed doors end a line. Low cover does not.
+- Line of sight is the same in both directions: if A sees B, B sees A.
+- A team sees what any of its living members sees.
+- **Hidden information stays on the server.** A client is sent only what its team could see:
+  - In the action phase, an enemy is in the playback only for the steps in which somebody of the team had it in sight, after the moves of that step.
+  - A shot is shown if the team sees where it came from or where it went. Of the end that the team does not see, nothing is told.
+  - The cones of other teams are never shown. One's own team's cones are.
+  - Health of enemies is shown while they are in sight.
+- A dead player goes on watching with the sight of the team.
+
+## 6. Preview
+
+The server computes every preview, and the client only draws and animates. The rules exist once, in Elixir.
+
+- Whenever a player changes the draft of the plan, the client sends it. The server checks it, keeps it as that player's draft, and answers with the preview of section 2.4. A draft that breaks a rule is refused with the reason, and the draft before it stands.
+- A preview is worked out from what the team knows. It takes no account of enemies out of sight, so a way that a hidden enemy blocks previews as free. What really happens is decided when the turn resolves.
+- When the planning time runs out, the latest draft counts as it stands.
+
+## 7. Resolving a step
+
+Within one step, in this order:
+
+1. Cones that are taken down, and those that a plan does not hold, go down. Upkeep is paid in step 1.
+2. Everyone moves at once. Doors that somebody walks into open.
+3. Sight is worked out for every team.
+4. Every armed cone and every manual shot fires, at the same time. Damage is added up, and then taken. So two characters can kill each other in the same step.
+5. Whoever has no health left is dead, and stays on the board as a body that blocks nothing.
+6. Cones whose setup ended in this step are armed from the next one.
+
+Moving at once:
+
+- Two characters who want the same tile in the same step both stay where they are.
+- So do two who want to swap tiles.
+- A character can move onto a tile that another one leaves in the same step, if that one gets away.
+- A character who is stopped loses the point all the same, and carries on with the rest of the plan from where it stands. A later move that is no longer possible is lost in the same way.
+- Nothing here depends on the number of a character.
+
+## 8. The harness
+
+### 8.1 Rooms
+
+- A room is created on the front page and shared by its link, `/r/<id>`. No accounts: a player enters a name.
+- In the lobby each player joins Squad A or Squad B, each of up to `TEAM_SIZE` (4). Anyone can add and remove hostiles, up to `MAX_HOSTILES` (8), each with an archetype.
+- Hostiles are a third side. They are enemies of both squads, and do not fight each other.
+- So a room can be one person against hostiles, a squad against hostiles, two squads against each other, or two squads and hostiles.
+- A match starts when everyone in the lobby is Ready, and at least two sides have somebody.
+- A match ends when at most one side has anybody alive, or after `MAX_TURNS` (40), which is a draw. Nobody respawns. Afterwards the room is back in the lobby.
+- A player who disconnects stays in the match and waits, holding a cone if one is up and can be paid for. Opening the link again in the same browser gives the place back.
+
+### 8.2 The map
+
+One hand-made map, `yard01`, about 36 x 24 tiles: open ground with low cover, a building of a few rooms with doors, and two or three ways between the ends.
+
+A map is a data file of tiles, so that maps can later be generated or built by players:
+
+| Tile | Walk | See through | Cover |
+| --- | --- | --- | --- |
+| Floor | yes | yes | no |
+| Wall | no | no | hides everything |
+| Low cover | no | yes | yes (section 4.1) |
+| Door, closed | opens when walked into | no | hides everything |
+| Door, open | yes | yes | no |
+
+It also holds the start tiles of each squad, and `MAX_HOSTILES` posts for hostiles, each with a tile, a direction to face, and a route to patrol. Doors are closed when a match starts, and stay open once opened.
+
+### 8.3 Hostiles
+
+Hostiles follow fixed rules that a player can learn by watching. Each gets only what it sees itself (hostiles do not share sight), and remembers where it last saw an enemy. The same state, memory, and archetype always give the same plan. They plan by the rules of section 2 like anyone.
+
+| Archetype | Rule | What it is there to teach |
+| --- | --- | --- |
+| Sentry | Never moves. Holds a medium cone the way its post faces. Once it has seen an enemy, it sets a narrow cone at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
+| Patrol | Walks its route, 5 tiles a turn. Once it has seen an enemy, it stops, and sets a medium cone at where it saw that one last in the next turn. After `HOSTILE_FORGET_TURNS` without seeing anybody, it walks on. | Reading a route, and being where it does not look |
+| Hunter | Stands at its post until it has seen an enemy. Then it runs to where it saw that one last, up to 6 tiles a turn, sprinting when it has banked points. With an enemy in sight within 6 tiles when the turn begins, it sets a narrow cone at it instead and holds. Having got there and seen nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait |
+
+### 8.4 Recorded matches
+
+Every match is recorded: the constants, the map, the seed, everyone's plan for every turn, and a hash of the state after each turn. That is enough to play it again exactly, and a test does so. Records are rows in Postgres, which is the only thing the harness stores. There is no viewer.
+
+## 9. Tunable constants
+
+Every value below lives in one config file, `config/config.exs`, under its name in lower case. Changing one must not require touching code. The first table is passed into the rules and stored with each recorded match. The second belongs to rooms and the client.
+
+| Constant | Start value | Meaning |
+| --- | --- | --- |
+| `STEPS_PER_TURN` | 8 | Steps in a turn |
+| `POINTS_PER_TURN` | 8 | Points a character gets each turn |
+| `BANK_MAX` | 4 | Most unspent points that carry over to the next turn |
+| `HEALTH` | 100 | Health of a character |
+| `SHOT_DAMAGE` | 40 | Damage of a hit |
+| `WEAPON_RANGE` | 14 | Tiles that a cone and a shot reach |
+| `SIGHT_RANGE` | 18 | Tiles that a character sees |
+| `HIT_NEAR_PCT`, `HIT_NEAR_RANGE` | 90, 4 | Chance to hit up to that many tiles |
+| `HIT_FAR_PCT` | 40 | Chance to hit at `WEAPON_RANGE` |
+| `COVER_PENALTY_PCT` | 30 | Taken off for a target in cover |
+| `MOVING_PENALTY_PCT` | 20 | Taken off for a target that moved in the step |
+| `SPRINT_PENALTY_PCT` | 35 | Taken off for a target that sprinted in the step |
+| `HIT_MIN_PCT`, `HIT_MAX_PCT` | 5, 95 | Bounds of the chance to hit |
+| `CONE_NARROW_SETUP`, `CONE_MEDIUM_SETUP`, `CONE_WIDE_SETUP` | 1, 2, 3 | Steps and points to set up a cone |
+| `CONE_NARROW_UPKEEP`, `CONE_MEDIUM_UPKEEP`, `CONE_WIDE_UPKEEP` | 5, 6, 7 | Points to hold a cone for a turn |
+| `HOSTILE_FORGET_TURNS` | 2 | Turns without seeing anybody after which a hostile goes back to what it did |
+
+| Constant | Start value | Meaning |
+| --- | --- | --- |
+| `PLANNING_SECONDS` | 30 | Upper bound on the planning phase. 0 means no limit |
+| `PLAYBACK_STEP_MS` | 500 | Wall-clock time to show one step |
+| `TEAM_SIZE` | 4 | Players in a squad |
+| `MAX_HOSTILES` | 8 | Hostiles in a room |
+| `MAX_TURNS` | 40 | Turns after which a match is a draw |
+| `EMPTY_ROOM_TTL_SECONDS` | 300 | How long a room stays open with nobody connected |
+| `MAP` | `yard01` | The map that rooms play |
+
+## 10. The first playable, and the order it is built in
+
+The test: Samuel plays the harness alone against hostiles, and with others when he likes, and says whether there is something in it. There is no pass mark: he will know it when he sees it.
+
+Build order, riskiest first:
+
+1. **The rules, in plain Elixir.** Plans, steps, moving at once, sight, cones, shots, banking, the three hostiles, the per-team filter, and the preview, as pure functions with tests. With it a benchmark of resolving a turn and of computing a preview with 16 characters on `yard01`. This answers whether Elixir is fast enough to run the simulation, before anything depends on the answer.
+2. **A playable room.** Lobby, the turn loop with its timer, drafts and previews over the socket, and the client: the board in an isometric view, the step strip, planning, and playback. One person can play against hostiles.
+3. **Recorded matches in Postgres,** and the test that replays one.
+
+Step 2 is what can be played. If planning a turn on the step strip is not pleasant alone against hostiles, that is reworked before anything else is built.
+
+## 11. Out of scope for the first playable
+
+- Grenades, weapons with a splash, more than one weapon, ammunition, reloading.
+- Walls and doors that take damage. Closing a door.
+- Revives and a downed state.
+- Items, inventory, anything a character carries.
+- An objective, an exit, extraction.
+- Town, accounts, persistent characters, daily limits.
+- Text cues for what was not seen ("gunfire to the east").
+- A facing for sight.
+- Generated maps, a map editor, more than one map.
+- A viewer for recorded matches.
+- Companions, drones, programming in the game.
+- Sound. Art beyond flat shapes, colours, and text labels.
+- Touch and gamepad controls.
+- Deployment. Everything runs locally.
+
+## 12. Where this is meant to go
+
+None of this is scope. It is listed so that early choices do not rule it out by accident.
+
+- The tactics of XCOM, in teams of up to four, each player one character.
+- The multiplayer shape of Legend of the Red Dragon: a limited number of missions a day.
+- A social, non-combat mode in the manner of Habbo Hotel: an inn, training, towns, houses that players fit out.
+- The combat mode as an extraction shooter: a dungeon that one goes into and has to get out of. Mostly against the environment, with some dungeons where squads meet.
+- The depth of NetHack.
+- Objects that define UI when held, as in Space Station 13.
+- Arriving somewhere and exploring it, as in Hired Guns.
+- Programming inside the game, perhaps for companions such as drones.
+- Later: a look from early-2000s graphic design.
+
+What has been kept open for these so far:
+
+- A player can own more than one unit in the data, though everyone has one.
+- Maps are plain tile data.
+- Teams are a number on a character, and any number of sides can be in a match.
+
+## 13. Risks and open questions
+
+- **Out-guessing rule-followers may not be fun.** The FPS was about out-predicting a mind, and its bots were never a measure of fun. Here most opponents are hostiles with fixed rules. If a single one is solved at once, depth has to come from mixes, fog, and what is at stake. If it is flat, the first things to try are hostiles that show what they intend, and text cues.
+- **A right guess can miss.** The FPS took out random spread because a guess that comes true has to pay. Here rolls are in on purpose. If overwatch feels unrewarding, the `HIT_` constants are the lever.
+- **Fast death with hidden enemies.** A character can die within a turn to somebody it never saw. Once death costs something, that may be too harsh. Revives are the intended answer, later.
+- **Holding a cone may still be cheap.** Upkeep leaves 1 to 3 points, which bank. A cone set up anew each turn costs less than holding one, and only leaves step 1 open. Whether that gap is worth the upkeep is for play to show. The `CONE_` constants are the levers.
+- **Eight steps may be too coarse or too much.** Too few steps leave no room for timing; too many make a plan a chore. `STEPS_PER_TURN` and `POINTS_PER_TURN` are the levers.
+- **Nothing to go for.** Without an objective, the best play against hostiles may be to wait. An exit or an objective is the first addition to consider.
+- **Diagonal moves cost the same as straight ones,** so going diagonally is faster. It is simple; whether it bothers is open.
+- **Previews over the internet.** Every change of a plan is a round trip. Locally that is instant. Over a real network it has not been measured.
+- **Daily limits and a social mode pull against each other.** One asks people to leave, the other to stay. Not yet discussed.
+- **A slow player sets the pace** for the room up to the timer, as in the FPS.
+
+### 13.1 Tried and removed
+
+Nothing yet.
+
+### 13.2 Measured
+
+Nothing yet. The benchmark of section 10, step 1, goes here, whatever it says.
+
+## 14. Decisions made while writing this spec
+
+These were not asked in the interview. Each is a starting position and can be changed.
+
+Rules:
+
+- A turn always has 8 steps. Banked points do not make it longer: they are spent only on sprinting, one with each move step that covers two tiles.
+- Any action but waiting takes a cone down. A character does not walk with a cone up. (The interview said that one could "hold and still shuffle a tile or two". As written, the points left after upkeep can be spent on that, but the cone goes down with the first of them.)
+- Upkeep is paid whole as the turn begins, not step by step.
+- There is no quick re-aim of a cone that is up. Another cone costs its whole setup.
+- A cone is armed from the step after its setup ends, and fires once in every step.
+- A cone has three widths and no free choice of angle. Its reach is that of the weapon.
+- A cone covers only what its owner sees, not what the team sees.
+- Moves in 8 directions at the same cost. No move diagonally between two blocked tiles.
+- A character who is stopped loses the point and carries on with the plan.
+- Walking into a closed door opens it and takes the step. Doors do not close.
+- Low cover cannot be walked on. Cover counts only for the tile right next to the target.
+- The moving penalty counts for the step of the shot alone.
+- No friendly fire. Characters do not block sight or shots.
+- Damage of a step is taken at once, so two characters can kill each other.
+- The whole layout of the map is known to everyone. Only characters and doors are hidden.
+- A shot is shown to a team that sees either end of it, with nothing about the end it does not see.
+- Teammates see each other's drafts.
+- Nobody respawns. A match ends when one side is left, or as a draw after 40 turns.
+- Hostiles are one side of their own, do not share sight, and know only what they see themselves.
+- Two squads and the hostiles, chosen in the lobby, so that one harness covers play alone, together, and against each other.
+- An empty plan holds a cone that is up if it can be paid for.
+- All rule arithmetic is in whole numbers.
+
+Technical:
+
+- One Mix project at the root, named `tactics`. No Rust and no WASM.
+- The rules are a pure Elixir context without processes, clocks, or host randomness. The generator is `:rand` with an explicit state that is kept in the match state.
+- One process per room, as in the FPS.
+- The pages are Phoenix LiveView. The board is one canvas, drawn by a TypeScript hook, in flat colours.
+- Recorded matches are rows in Postgres, from the first build, so that the Postgres hunch is tested on something real, however small.
+- Tests guard the rules, determinism, the per-team filter, and the replay of a recorded match. Rendering is covered by one browser smoke test in Docker, and no more.

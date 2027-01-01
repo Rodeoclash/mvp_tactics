@@ -1,0 +1,148 @@
+# Repository Guidelines
+
+> **State of the repo.** Nothing is built yet. Everything below is the agreed target, taken from `SPEC.md`. Update this file when reality differs, and keep this note true: list what exists and what does not.
+
+## Project Overview
+
+An exploration of a simultaneous-turn tactics game on a grid, drawn in an isometric view, played in a browser. Players each control one character, plan a turn of 8 steps at the same time, and all plans resolve together step by step. The first playable is a combat harness: one map, rooms joined by link, and three kinds of computer-controlled hostiles.
+
+`SPEC.md` is the source of truth for rules, constants, scope, and build order. Read it before any gameplay work. Section 11 lists what is out of scope; do not build those things. Section 10 gives the build order. Section 14 lists decisions that were made without asking the owner; add to it whenever you make one.
+
+This is an exploration. Most of it will be thrown away. Build what the spec asks for, plainly, and do not polish.
+
+## Who does what
+
+- Samuel designs the game and plays every build. Game design decisions are his.
+- The coordinator interviews him, owns `SPEC.md` and `AGENTS.md`, cuts work into slices, and checks what comes back.
+- Subagents write all code, tests, and build setup. If a rule in `SPEC.md` is unclear or cannot work as written, say so in your report instead of inventing a rule. If you have to decide something small to go on, decide, and list it in your report so that it goes into section 14.
+
+## Architecture & Data Flow
+
+| Part | Tech | Role |
+| --- | --- | --- |
+| Rules | Plain Elixir, the `Tactics.Sim` context | All game rules: plans, steps, movement, sight, cones, shots, hostiles, previews, and what each team is shown. Pure and deterministic |
+| Rooms | Elixir processes, the `Tactics.Rooms` context | Lobby, phase timers, drafts, calling the rules, sending each player their team's view |
+| Records | Ecto and Postgres, the `Tactics.Matches` context | Recorded matches |
+| Web | Phoenix LiveView, one canvas hook in TypeScript | Pages, lobby, HUD, the board, planning input, playback |
+
+One turn:
+
+```mermaid
+sequenceDiagram
+  participant C as Client (LiveView + canvas hook)
+  participant R as Room process
+  participant S as Tactics.Sim (pure)
+  Note over C: Planning
+  C->>R: draft plan, on every change
+  R->>S: preview(state, team's knowledge, draft)
+  S-->>R: preview, or the reason it is refused
+  R-->>C: preview
+  Note over R: all Ready, or PLANNING_SECONDS elapsed
+  R->>S: hostile_plan(state, hostile, memory) for each hostile
+  R->>S: resolve(state, all plans)
+  S-->>R: new state, trace per step, state hash
+  R->>S: view_for(team, trace)
+  R-->>C: only what this team saw
+  Note over C: Action: play the steps back
+  R->>R: append the turn (plans + hash) to the record
+```
+
+Architectural rules that must hold:
+
+- **The rules exist once.** Every game rule is in `Tactics.Sim`. Never reimplement one in a room, a LiveView, or TypeScript. The client draws what it is sent and sends plans. It works out nothing: not a path, not a cost, not a line of sight, not a chance to hit. If the client needs a number, the preview carries it.
+- **The rules are pure.** `Tactics.Sim` has no processes, no clock, no I/O, no database, and no host randomness. State in, state out. All randomness comes from one generator that is seeded per match and kept in the match state. Iterate maps and sets in a defined order (sort keys first) wherever the order can change a result. Use whole numbers only: no floats in any rule.
+- **Determinism.** The same constants, map, seed, and plans always give the same states and hashes. A test replays a recorded match and compares the hash of every turn.
+- **Server authority.** The only thing a client sends that affects a match is its plan. The server checks every draft against the rules and the state its turn starts from. The rest is about the room: name, side, ready, adding and removing hostiles.
+- **Hidden information stays on the server.** A client is sent only what its team could see (`SPEC.md` section 5). One function of `Tactics.Sim` makes a team's view of a state and of a trace, and everything that goes to a client passes through it. Never put the full state or trace into a socket's assigns, a `push_event`, or a PubSub message that more than one team receives. Send to each player separately. Previews are worked out from the team's knowledge, never from the full state.
+- **Hostiles are rules.** A hostile's plan is a pure function of what that hostile sees, its archetype, and its memory. Never hand the full state to the code that plans for one. The room keeps the memory and never looks inside.
+- **Tunables are data.** Every constant in `SPEC.md` section 9 lives in `config/config.exs`. Never hardcode one in Elixir or TypeScript. The constants of the rules are read once at the start of a match, passed down as an argument, and stored in the record.
+- **Maps are data.** A map is a file under `priv/maps/`. No rule names a map or a tile position.
+- **Rooms sequence, rules decide.** A room process owns timers, drafts, and the match state, and calls `Tactics.Sim`. No game logic in it.
+- **Postgres holds records only,** for now. Rooms live in memory. `Tactics.Matches` is the only module that calls the repo.
+
+## Development Commands
+
+Every command goes through `just`, which runs it in Docker. The host runs only `git`, `just`, `docker`, `gh`, and `curl`. Never run `mix`, `elixir`, `node`, or `npm` on it. Put every new command in the root `justfile`. `mise` pins `just` and nothing else.
+
+The target set of recipes, to be kept true here as they are built:
+
+```sh
+mise install        # install just
+just install        # build the dev images, fetch dependencies, create the database
+just start          # run the server on http://localhost:4000
+just test           # Elixir tests; takes a path, or path:line
+just bench          # time a turn and a preview (SPEC.md section 10, step 1)
+just e2e            # the browser smoke test, in Docker
+just check          # every static check; must pass before work is finished
+just test-all       # test and e2e
+just shell          # a shell in the dev container
+```
+
+`just check` is to run at least: `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix xref graph --format cycles --label compile-connected --fail-above 0`, `mix credo --strict`, `mix dialyzer`, and for the client `biome check` and `tsc --noEmit`.
+
+## Working constraints on this machine
+
+These apply to everyone, subagents included.
+
+- **Every toolchain runs in Docker.** See above.
+- **Never launch a browser, or any downloaded or freshly built binary, on the host.** The Mac runs Santa with an allow-list, which kills them and shows the owner a dialog. Browser tests run inside Docker only.
+- **Do not use tools that start an interpreter on the host,** such as an eval tool backed by the host's Python or Bun. Commit with plain `git`.
+- **The Mac sleeps,** and long runs fail when it does. `caffeinate -ims -t 3500 &` keeps it awake for a run; end it afterwards.
+- **A certificate error in an image build** (`UnknownIssuer` and the like) means TLS inspection is on. Stop and report it. Never disable certificate checks.
+- **Pin dependency versions exactly** (`==` in `mix.exs`, exact versions in `package.json`, image tags with a version) and commit lockfiles.
+- **Nothing is deployed.** Everything runs locally. Do not add CI, deploy scripts, or a production image unless asked.
+- **The old repository, `/Users/samuel/Sites/fps_game_mvp`, is read-only reference.** Do not change it, and do not copy its code across.
+
+## How Work Is Done Here
+
+The owner plays a build, says what to change, and plays again.
+
+- **A round is a branch.** Build on a branch, run `just check` and `just test-all`, merge to `main` with a fast-forward only if both pass, and delete the branch.
+- **A slice has its own files.** The coordinator names them. Do not edit files outside your slice; if you need a change there, say so in your report.
+- **Interfaces are written down first.** Where two slices meet, the coordinator fixes the interface in writing before either starts. Build to it, and report where it did not fit instead of changing it quietly.
+- **Do not run whole suites while you work.** Run the tests of your own files. The coordinator runs `just check` and `just test-all` once when the slices are back.
+- **Where tests stop.** Tests guard the rules, determinism, the per-team filter, and the replay of a recorded match. They do not chase coverage. The client has one browser smoke test and no unit tests, while it is likely to be thrown away.
+- **Tests that count on live values** are loosened when a rule change asks for it, never the rule. Say which in the report.
+- **A rule change updates `SPEC.md`** in the same round: the rule, the constants table, and section 14 if something was decided without asking. Something that is taken out goes into the table of section 13.1, with the reason.
+- **Reports to the owner** are short and plain: what can be played and how to start it, what was and was not verified, then what to watch for when playing.
+- **No polish.** Flat shapes, colours, and text labels. No sound. If you find yourself improving how something looks beyond what is needed to read the board, stop.
+
+## Code Conventions
+
+The reference guides are `~/Sites/code/CLAUDE.md`, `~/Sites/code/.claude/rules/elixir.md`, and `~/Sites/code/super_api/CLAUDE.md`. Read them before writing Elixir. The points below are the ones that matter most here.
+
+### Module design
+
+- A context is `<context>.ex` plus a `<context>/` directory. `<context>.ex` holds only the functions called from outside the context. Internal submodules are `@moduledoc false`.
+- Other code calls a context through its top-level module only. Contexts reference each other as a DAG: `Tactics.Sim` depends on nothing, `Tactics.Matches` and `Tactics.Rooms` may call `Tactics.Sim`, and `Tactics.Rooms` may call `Tactics.Matches`. The web layer calls contexts, never the other way.
+- Prefer deep modules. Avoid pass-through functions. Extend an existing function with an `opts` keyword list before adding a sibling.
+- No compile-time xref cycles. No `alias Foo.Bar, as: Baz`.
+- Do not destructure in function heads; destructure in the body. Callbacks whose clause is chosen by the message, such as `handle_call/3`, `handle_info/2`, and `handle_event/3`, are the exception.
+
+### Results and errors
+
+- `fetch/1` returns `{:ok, value}` or `{:error, :not_found}`. `get/1` is rarely the right choice.
+- A `case` over the app's own tagged tuples is exhaustive, with no catch-all clause. Messages arriving across a process boundary are the exception: give `handle_info/2` a catch-all that logs a warning.
+- Compile and test with `--warnings-as-errors`.
+
+### Processes and state
+
+- One GenServer per room, under a `DynamicSupervisor`, looked up through a `Registry` by room id.
+- Domain supervisors are small `use Supervisor` modules, `@moduledoc false`, started from the application supervisor.
+
+### Configuration
+
+- Config keys are `config :tactics, Module, key: value`. Every key has a default in `config/config.exs`. Environment variables are read in `config/runtime.exs` only.
+- Read config with `Application.fetch_env!`: no defaults at the call site, no `||`. Read it at the top of the call stack and pass values down.
+- Swappable dependencies are behaviours, with Mox in tests. Add Mox with the first one, not before.
+
+### Types and docs
+
+- `@spec` and `@type` on public functions. Name primitives in specs with aliases such as `@type room_id :: String.t()`.
+- `@moduledoc` and `@doc` describe the external API only. Comments explain what is not obvious from the code, and nothing else.
+- Styler runs under `mix format`. Credo runs with `strict: true`.
+
+### Client
+
+- TypeScript, bundled by Phoenix's esbuild. Biome formats and lints it.
+- One LiveView hook owns the canvas. It keeps no game state but what it was sent, and sends nothing but drafts and room actions.
