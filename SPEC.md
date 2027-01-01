@@ -429,4 +429,4 @@ Technical:
 - One process per room, as in the FPS.
 - The pages are Phoenix LiveView. The board is one canvas, drawn by a TypeScript hook, in flat colours.
 - Recorded matches are rows in Postgres, from the first build, so that the Postgres hunch is tested on something real, however small.
-- Tests guard the rules, determinism, the per-team filter, and the replay of a recorded match. Rendering is covered by one browser smoke test in Docker, and no more.
+- Tests guard the rules, determinism, the per-team filter, and the replay of a recorded match. Three browser tests in Docker, against the production image, cover a turn, a match of two players, and Ready pressed while orders are on their way; how things look is not tested.
