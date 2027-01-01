@@ -6,7 +6,6 @@ defmodule TacticsWeb.DemoControllerTest do
   import Tactics.SimHelpers, only: [draft: 1]
 
   alias Tactics.Matches
-  alias Tactics.Rooms
 
   # Names that appear nowhere else.
   @players [{"zebedee", :a}, {"quillon", :a}, {"wilhelmina", :b}]
@@ -18,8 +17,8 @@ defmodule TacticsWeb.DemoControllerTest do
 
     for turn <- 1..2, {token, _} <- @players do
       assert_receive {^token, :planning, %{turn: ^turn}}
-      {:ok, _} = Rooms.act(room, token, {:draft, draft([["go", [17, 14]]])})
-      :ok = Rooms.act(room, token, {:ready, true})
+      {:ok, _} = act(room, token, {:draft, draft([["go", [17, 14]]])})
+      :ok = act(room, token, {:ready, true})
     end
 
     assert_receive {"zebedee", :ended, %{outcome: :draw}}

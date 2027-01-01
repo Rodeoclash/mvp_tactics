@@ -19,13 +19,13 @@ defmodule Tactics.RoomsTest do
       assert %{players: [%{id: you, name: "Ann", side: nil, ready: false, connected: true}], you: you} = lobby
       connect(room, "bob")
 
-      assert :ok = Rooms.act(room, "ann", {:side, :a})
-      assert {:error, :full} = Rooms.act(room, "bob", {:side, :a})
-      assert :ok = Rooms.act(room, "bob", {:side, :b})
+      assert :ok = act(room, "ann", {:side, :a})
+      assert {:error, :full} = act(room, "bob", {:side, :a})
+      assert :ok = act(room, "bob", {:side, :b})
       assert_receive {"ann", :lobby, %{players: [%{side: :a}, %{side: :b}], can_start: true}}
 
       assert {:error, :full} = Rooms.join(room, "cat", "Cat", self())
-      assert :ok = Rooms.act(room, "bob", :leave)
+      assert :ok = act(room, "bob", :leave)
       assert {:ok, _} = Rooms.join(room, "cat", "Cat", self())
     end
 
@@ -33,10 +33,10 @@ defmodule Tactics.RoomsTest do
       room = room(max_hostiles: 1)
       connect(room, "ann")
 
-      assert :ok = Rooms.act(room, "ann", {:add_hostile, :hunter})
-      assert {:error, :full} = Rooms.act(room, "ann", {:add_hostile, :sentry})
+      assert :ok = act(room, "ann", {:add_hostile, :hunter})
+      assert {:error, :full} = act(room, "ann", {:add_hostile, :sentry})
       assert_receive {"ann", :lobby, %{hostiles: [%{id: id, kind: :hunter}]}}
-      assert :ok = Rooms.act(room, "ann", {:remove_hostile, id})
+      assert :ok = act(room, "ann", {:remove_hostile, id})
       assert_receive {"ann", :lobby, %{hostiles: []}}
     end
 
@@ -45,16 +45,16 @@ defmodule Tactics.RoomsTest do
       connect(room, "ann")
       connect(room, "bob")
 
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:ready, true})
-      for token <- ["ann", "bob"], do: :ok = Rooms.act(room, token, {:side, :a})
-      for token <- ["ann", "bob"], do: :ok = Rooms.act(room, token, {:ready, true})
+      assert {:error, :not_now} = act(room, "ann", {:ready, true})
+      for token <- ["ann", "bob"], do: :ok = act(room, token, {:side, :a})
+      for token <- ["ann", "bob"], do: :ok = act(room, token, {:ready, true})
       refute_received {_, :planning, _}
 
       # Another setup takes back Ready, so nobody is rushed into it.
-      assert :ok = Rooms.act(room, "ann", {:add_hostile, :sentry})
-      assert :ok = Rooms.act(room, "ann", {:ready, true})
+      assert :ok = act(room, "ann", {:add_hostile, :sentry})
+      assert :ok = act(room, "ann", {:ready, true})
       refute_received {_, :planning, _}
-      assert :ok = Rooms.act(room, "bob", {:ready, true})
+      assert :ok = act(room, "bob", {:ready, true})
 
       assert_receive {"ann", :planning, %{turn: 1, you: 1, team: [%{id: 2}], names: %{1 => "Ann", 2 => "Bob"}}}
       assert_receive {"bob", :planning, %{turn: 1, you: 2, seconds_left: nil}}
@@ -64,7 +64,7 @@ defmodule Tactics.RoomsTest do
       assert {:error, :not_found} = Rooms.join("nowhere", "ann", "Ann", self())
 
       room = room(empty_room_ttl_seconds: 1)
-      assert {:error, :not_found} = Rooms.act(room, "ann", :leave)
+      assert {:error, :not_found} = act(room, "ann", :leave)
       {ann, _} = connect(room, "ann")
       monitor = Process.monitor(room_pid(room))
 
@@ -89,7 +89,7 @@ defmodule Tactics.RoomsTest do
       assert :ok = Matches.verify(record)
 
       # The room can be played again.
-      assert :ok = Rooms.act(room, "ann", {:ready, true})
+      assert :ok = act(room, "ann", {:ready, true})
       assert_receive {"ann", :planning, %{turn: 1}}
     end
 
@@ -105,38 +105,38 @@ defmodule Tactics.RoomsTest do
     test "takes drafts only while planning, and keeps the last one that the rules allow" do
       room = room(playback_step_ms: @long)
       connect(room, "ann")
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:draft, draft([["wait"]])})
+      assert {:error, :not_now} = act(room, "ann", {:draft, draft([["wait"]])})
       start_match(room, [{"ann", :a}, {"bea", :a}, {"bob", :b}], [])
 
       walk = draft([["go", [3, 11]]])
-      assert {:ok, %{end: %{tile: [3, 11]}} = preview} = Rooms.act(room, "ann", {:draft, walk})
+      assert {:ok, %{end: %{tile: [3, 11]}} = preview} = act(room, "ann", {:draft, walk})
       assert_receive {"bea", :team_draft, %{id: 1, preview: ^preview}}
       refute_received {"ann", :team_draft, _}
       refute_received {"bob", :team_draft, _}
 
-      assert {:error, :not_walkable} = Rooms.act(room, "ann", {:draft, draft([["go", [0, 0]]])})
-      assert {:error, :invalid_draft} = Rooms.act(room, "ann", {:draft, %{}})
-      assert {:ok, %{end: %{tile: [4, 11]}}} = Rooms.act(room, "ann", {:probe, draft([["go", [4, 11]]])})
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:side, :b})
+      assert {:error, :not_walkable} = act(room, "ann", {:draft, draft([["go", [0, 0]]])})
+      assert {:error, :invalid_draft} = act(room, "ann", {:draft, %{}})
+      assert {:ok, %{end: %{tile: [4, 11]}}} = act(room, "ann", {:probe, draft([["go", [4, 11]]])})
+      assert {:error, :not_now} = act(room, "ann", {:side, :b})
       refute_received {"bea", :team_draft, _}
 
-      assert :ok = Rooms.act(room, "ann", {:ready, true})
+      assert :ok = act(room, "ann", {:ready, true})
       assert_receive {"bea", :ready, %{ready: [1]}}
       refute_received {"bob", :ready, _}
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:draft, draft([])})
-      assert :ok = Rooms.act(room, "ann", {:ready, false})
-      assert {:ok, _} = Rooms.act(room, "ann", {:draft, walk})
+      assert {:error, :not_now} = act(room, "ann", {:draft, draft([])})
+      assert :ok = act(room, "ann", {:ready, false})
+      assert {:ok, _} = act(room, "ann", {:draft, walk})
 
       # It ends as soon as the last of them is ready.
-      for token <- ["ann", "bea"], do: :ok = Rooms.act(room, token, {:ready, true})
+      for token <- ["ann", "bea"], do: :ok = act(room, token, {:ready, true})
       refute_received {_, :action, _}
-      assert :ok = Rooms.act(room, "bob", {:ready, true})
+      assert :ok = act(room, "bob", {:ready, true})
       assert_receive {"ann", :action, %{turn: 1, step_ms: @long, steps: steps}}
       assert %{own: [%{id: 1, tile: [3, 11]}, _]} = List.last(steps)
 
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:draft, walk})
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:probe, walk})
-      assert {:error, :not_now} = Rooms.act(room, "ann", {:ready, true})
+      assert {:error, :not_now} = act(room, "ann", {:draft, walk})
+      assert {:error, :not_now} = act(room, "ann", {:probe, walk})
+      assert {:error, :not_now} = act(room, "ann", {:ready, true})
     end
 
     test "goes on with the latest drafts when the time is up" do
@@ -144,8 +144,8 @@ defmodule Tactics.RoomsTest do
       start_match(room, [{"ann", :a}], [:sentry])
       assert_receive {"ann", :planning, %{seconds_left: 1}}
 
-      assert {:ok, _} = Rooms.act(room, "ann", {:draft, draft([["go", [4, 11]]])})
-      assert {:ok, _} = Rooms.act(room, "ann", {:draft, draft([["go", [3, 11]]])})
+      assert {:ok, _} = act(room, "ann", {:draft, draft([["go", [4, 11]]])})
+      assert {:ok, _} = act(room, "ann", {:draft, draft([["go", [3, 11]]])})
       assert_receive {"ann", :action, %{steps: steps}}, 2000
       assert %{own: [%{tile: [3, 11]}]} = List.last(steps)
     end
@@ -177,18 +177,19 @@ defmodule Tactics.RoomsTest do
       room = room(playback_step_ms: @long)
       %{"ann" => ann} = start_match(room, [{"ann", :a}], [:sentry])
       walk = draft([["go", [3, 11]]])
-      {:ok, preview} = Rooms.act(room, "ann", {:draft, walk})
+      {:ok, preview} = act(room, "ann", {:draft, walk})
 
       disconnect(room, ann)
       assert {:error, :match_running} = Rooms.join(room, "bob", "Bob", self())
-      {_, snapshot} = connect(room, "ann")
+      {second, snapshot} = connect(room, "ann")
       assert [planning: %{turn: 1, you: 1, draft: ^walk, preview: ^preview}] = snapshot
 
-      :ok = Rooms.act(room, "ann", {:ready, true})
+      :ok = act(room, "ann", {:ready, true})
       assert_receive {"ann", :action, action}
 
-      # The second connection takes over from the first.
+      # The third connection takes over from the second.
       {_, snapshot} = connect(room, "ann")
+      :sys.get_state(second)
       assert [planning: %{turn: 1, seconds_left: nil, view: %{turn: 1}}, action: ^action] = snapshot
       assert_receive {"ann", :replaced, %{}}
     end
@@ -196,8 +197,8 @@ defmodule Tactics.RoomsTest do
     test "a player who is away waits, and holds up nobody" do
       room = room(playback_step_ms: @long)
       %{"bea" => bea} = start_match(room, [{"ann", :a}, {"bea", :a}], [:sentry])
-      {:ok, _} = Rooms.act(room, "bea", {:draft, draft([["go", [3, 12]]])})
-      :ok = Rooms.act(room, "ann", {:ready, true})
+      {:ok, _} = act(room, "bea", {:draft, draft([["go", [3, 12]]])})
+      :ok = act(room, "ann", {:ready, true})
       refute_received {_, :action, _}
 
       disconnect(room, bea)
@@ -213,9 +214,9 @@ defmodule Tactics.RoomsTest do
     for turn <- 1..3 do
       assert_receive {"ann", :planning, %{turn: ^turn} = planning}
       send(self(), {:seen, planning})
-      {:ok, _} = Rooms.act(room, "bob", {:draft, draft([["go", [30, 11]]])})
-      {:ok, _} = Rooms.act(room, "abe", {:draft, draft([["go", [3, 12]]])})
-      for token <- ["bob", "ann", "abe"], do: :ok = Rooms.act(room, token, {:ready, true})
+      {:ok, _} = act(room, "bob", {:draft, draft([["go", [30, 11]]])})
+      {:ok, _} = act(room, "abe", {:draft, draft([["go", [3, 12]]])})
+      for token <- ["bob", "ann", "abe"], do: :ok = act(room, token, {:ready, true})
       assert_receive {"ann", :action, action}
       send(self(), {:seen, action})
     end
@@ -262,21 +263,21 @@ defmodule Tactics.RoomsTest do
 
   defp wait_and_ready(room, token) do
     assert_receive {^token, :planning, _}
-    :ok = Rooms.act(room, token, {:ready, true})
+    :ok = act(room, token, {:ready, true})
   end
 
   defp play_to_the_end(room, token, orders, turns \\ 0) do
     receive do
       {^token, :planning, %{turn: turn, alive: true}} ->
         assert turn == turns + 1
-        {:ok, _} = Rooms.act(room, token, {:draft, draft(orders)})
-        :ok = Rooms.act(room, token, {:ready, true})
+        {:ok, _} = act(room, token, {:draft, draft(orders)})
+        :ok = act(room, token, {:ready, true})
         play_to_the_end(room, token, orders, turn)
 
       {^token, :ended, %{outcome: outcome}} ->
         {turns, outcome}
     after
-      1000 -> flunk("The match stands still in turn #{turns}")
+      0 -> flunk("The match stands still in turn #{turns}")
     end
   end
 end

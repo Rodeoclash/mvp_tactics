@@ -1,7 +1,7 @@
 defmodule TacticsWeb.RoomLiveTest do
   use TacticsWeb.ConnCase, async: true
 
-  alias Tactics.Rooms
+  import Tactics.RoomHelpers, only: [room: 0, settle: 1]
 
   # Goes in by the form, as a browser does.
   defp enter(path, name) do
@@ -11,8 +11,15 @@ defmodule TacticsWeb.RoomLiveTest do
     {conn, view}
   end
 
+  # Waits until the room and the pages have handled all that came of the last action, and the
+  # events for the board have reached the test.
+  defp catch_up(room_id, views) do
+    settle(room_id)
+    for view <- views, do: render(view)
+  end
+
   test "from the lobby into a match, and back in after a reload" do
-    {:ok, room_id} = Rooms.create(planning_seconds: 0)
+    room_id = room()
     path = ~p"/r/#{room_id}"
     {conn, ann} = enter(path, " Ann ")
     {_, bob} = enter(path, "Bob")
@@ -33,6 +40,7 @@ defmodule TacticsWeb.RoomLiveTest do
     ann |> element("#lobby-ready") |> render_click()
     assert has_element?(bob, "#side-a li", "ready")
     bob |> element("#lobby-ready") |> render_click()
+    catch_up(room_id, [ann, bob])
 
     constants = Application.fetch_env!(:tactics, Tactics.Sim)[:constants]
 
@@ -61,6 +69,7 @@ defmodule TacticsWeb.RoomLiveTest do
     refute has_element?(ann, "#refusal")
 
     ann |> element("#ready-button") |> render_click()
+    catch_up(room_id, [ann])
     assert_push_event(ann, "locked", %{locked: true})
     assert has_element?(ann, "#status", "locked in")
     assert has_element?(ann, "#action-wait[disabled]")
@@ -68,6 +77,7 @@ defmodule TacticsWeb.RoomLiveTest do
     refute has_element?(bob, "#panel", "Ann")
 
     {:ok, again, _html} = live(conn, path)
+    catch_up(room_id, [ann, again])
     assert_push_event(again, "planning", %{draft: ^walk})
     assert_push_event(again, "locked", %{locked: true})
     assert has_element?(ann, "#notice", "another tab")
@@ -77,7 +87,7 @@ defmodule TacticsWeb.RoomLiveTest do
   end
 
   test "the panel tells where points went: the plan, a held cone, and the bank" do
-    {:ok, room_id} = Rooms.create(planning_seconds: 0, playback_step_ms: 0)
+    room_id = room()
     path = ~p"/r/#{room_id}"
     {_, ann} = enter(path, "Ann")
     {_, bob} = enter(path, "Bob")
@@ -96,6 +106,7 @@ defmodule TacticsWeb.RoomLiveTest do
     assert has_element?(ann, "#status", "Waiting for Bob")
     assert has_element?(bob, "#mate-1[data-state=ready]", "Ann")
     bob |> element("#ready-button") |> render_click()
+    catch_up(room_id, [ann])
     assert_push_event(ann, "planning", %{turn: 2})
 
     # The cone is held unless the player says otherwise, until the plan acts in step 1.
