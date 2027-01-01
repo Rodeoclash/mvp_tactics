@@ -58,7 +58,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 
 ## 3. The canvas hook
 
-The room page is a LiveView. It renders the lobby, and in a match a header (turn, time left, who is ready, the Ready button, the outcome) as HTML. Everything on the board is the hook's: the board, the step strip, the tools, hit chances, and playback.
+The room page is a LiveView. It renders the lobby, and in a match the panel (`docs/hud.md`) as HTML. Everything on the board is the hook's: the board, hit chances, and playback.
 
 The hook is named `Board`, on an element with `id="board"` and `phx-update="ignore"`.
 
@@ -75,14 +75,14 @@ The hook is named `Board`, on an element with `id="board"` and `phx-update="igno
 
 | Event | Payload | Reply |
 | --- | --- | --- |
-| `draft` | `{hold, orders}` | `{ok: true, preview}` or `{ok: false, reason}` |
+| `draft` | `{hold, orders}` | `{ok: true, preview}` or `{ok: false, reason, text}`, where `text` is the reason in words |
 | `probe` | `{hold, orders}` | the same |
 
 Ready is a button of the page, not of the hook. The hook must stop sending drafts once the page says the plan is locked; the page tells it with `push_event("locked", {locked: boolean})`.
 
 The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
 
-The panel at the bottom is HTML of the page (`RoomLive`), not of the hook. The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for it is in `docs/hud.md`.
+The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for the panel is in `docs/hud.md`.
 
 ### 3.3 Shapes
 
