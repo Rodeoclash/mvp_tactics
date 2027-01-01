@@ -56,8 +56,13 @@ const NO_ANSWER = {
 
 declare global {
   interface Window {
-    /** For the browser test. Where the middle of a tile is, in pixels of the viewport. */
-    __board?: { tileCenter(x: number, y: number): Point };
+    /** For the browser tests. */
+    __board?: {
+      /** Where the middle of a tile is, in pixels of the viewport. */
+      tileCenter(x: number, y: number): Point;
+      /** Whether nothing is moving, or about to: no other picture was asked for. */
+      isStill(): boolean;
+    };
   }
 }
 
@@ -112,6 +117,8 @@ export class BoardClient {
   /** Changes of the draft that wait for the answer to the one before them. */
   private edits: Edit[] = [];
   private sending = false;
+  /** Ready was pressed while some of them waited. The page would lock the plan without those. */
+  private heldReady: HTMLButtonElement | null = null;
   /** Goes up with each planning phase, so that answers to an earlier one are dropped. */
   private epoch = 0;
 
@@ -191,7 +198,10 @@ export class BoardClient {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.onBlur);
-    window.__board = { tileCenter: (x, y) => this.tileCenter(x, y) };
+    window.__board = {
+      tileCenter: (x, y) => this.tileCenter(x, y),
+      isStill: () => this.frame === null,
+    };
 
     this.refresh();
     this.observer = new ResizeObserver(() => this.resize());
@@ -215,6 +225,7 @@ export class BoardClient {
     const first = this.planning === null;
     this.epoch++;
     this.edits = [];
+    this.heldReady = null;
     this.sending = false;
     this.phase = "planning";
     this.planning = event;
@@ -252,6 +263,7 @@ export class BoardClient {
   onAction(event: ActionEvent): void {
     this.phase = "action";
     this.edits = [];
+    this.heldReady = null;
     this.unanswered = false;
     this.tool = "move";
     // The planning phase always comes first, also for somebody who joins late.
@@ -344,10 +356,17 @@ export class BoardClient {
     this.refresh();
   };
 
-  private readonly onPanelClick = ({ target }: MouseEvent): void => {
-    const button =
-      target instanceof Element &&
-      target.closest("button[data-command]:enabled");
+  private readonly onPanelClick = (event: MouseEvent): void => {
+    const { target } = event;
+    if (!(target instanceof Element)) return;
+    const ready = target.closest<HTMLButtonElement>("#ready-button");
+    if (ready && this.edits.length > 0) {
+      // LiveView listens on the window.
+      event.stopPropagation();
+      this.heldReady = ready;
+      return;
+    }
+    const button = target.closest("button[data-command]:enabled");
     if (!(button instanceof HTMLButtonElement)) return;
     this.commands[button.dataset.command ?? ""]();
   };
@@ -462,8 +481,12 @@ export class BoardClient {
       if (reply.ok) {
         this.draft = draft;
         this.preview = reply.preview;
-      } else if (this.tool === "move" && this.edits.length === 0) {
-        this.tool = edit.tool;
+      } else {
+        // The plan is not what it was when Ready was pressed.
+        this.heldReady = null;
+        if (this.tool === "move" && this.edits.length === 0) {
+          this.tool = edit.tool;
+        }
       }
       this.unanswered = !reply.ok && reply.reason === NO_ANSWER.reason;
       // The next question waits until the mouse moves on. Asked now, the order that was
@@ -473,6 +496,9 @@ export class BoardClient {
       this.refresh();
     }
     this.sending = false;
+    const ready = this.heldReady;
+    this.heldReady = null;
+    ready?.click();
   }
 
   private async ask(event: "draft" | "probe", draft: Draft): Promise<Reply> {

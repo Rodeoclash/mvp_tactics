@@ -23,7 +23,7 @@ The hook listens on `#panel`. No event of LiveView is involved, so nothing waits
 
 Keys without a button are the hook's: `W` `A` `S` `D`, the arrows, and `Esc`.
 
-Ready, the list of keys, and the way back to the lobby are ordinary `phx-click`s of the page.
+Ready, the list of keys, and the way back to the lobby are ordinary `phx-click`s of the page. If orders still wait for their turn to be sent, the hook keeps a click on `#ready-button` from the page and repeats it once the server has taken them all. It drops the click if one of them is refused, or if the time runs out.
 
 ## From the hook to the panel
 
@@ -35,6 +35,6 @@ Ready, the list of keys, and the way back to the lobby are ordinary `phx-click`s
 - A refused `draft` or `probe` is answered with `{ok: false, reason, text}`. `text` is the reason in words, for the mark on the board. The page shows that of a `draft` in the panel until the next order is taken or the player presses Ready.
 - `locked`, as in wire.md.
 
-## For the browser test
+## For the browser tests
 
-`#board` has `data-phase`, `data-turn`, and `data-playing-step`, and `window.__board.tileCenter(x, y)` says where a tile is on the page. The dots are `#dots [data-state]` with `left`, `spent`, and `upkeep`, and `#bank [data-state]` with `banked` and `banked-spent`.
+`#board` has `data-phase`, `data-turn`, and `data-playing-step`. `window.__board.tileCenter(x, y)` says where a tile is on the page, and `window.__board.isStill()` whether the view has come to rest, so that the tile stays there. A step lasts half a second, and an `expect` of Playwright looks no more often than that, so never wait for a single step while the clock of the page runs. The dots are `#dots [data-state]` with `left`, `spent`, and `upkeep`, and `#bank [data-state]` with `banked` and `banked-spent`.
