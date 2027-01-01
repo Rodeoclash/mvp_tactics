@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs the pending migrations, then the server. If a migration fails, the container stops
+# without ever being healthy.
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+./tactics eval Tactics.Release.migrate
+PHX_SERVER=true exec ./tactics start

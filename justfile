@@ -1,4 +1,5 @@
 app := "docker compose run --rm app"
+image_compose := "docker compose -f compose.image.yaml"
 
 # Dashes, curly quotes, and the ellipsis
 punctuation := "\u{2013}|\u{2014}|\u{2018}|\u{2019}|\u{201c}|\u{201d}|\u{2026}"
@@ -77,6 +78,21 @@ check: check-punctuation
 [private]
 check-punctuation:
     git grep --untracked -nE "{{ punctuation }}" -- ':!.credo/checks'; [ $? -eq 1 ]
+
+# Build the production image
+image:
+    {{ image_compose }} build
+
+# Run the production image with a database of its own, check what it serves, and remove both
+image-smoke: image
+    {{ image_compose }} up --abort-on-container-exit --exit-code-from smoke; \
+    status=$?; \
+    {{ image_compose }} down; \
+    exit $status
+
+# Put the image of a commit live through Coolify; GitHub Actions runs this, see README.md
+deploy sha:
+    scripts/deploy.sh {{ quote(sha) }}
 
 # Open a shell in the dev container
 shell:

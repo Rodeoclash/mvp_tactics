@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, a browser test, and `just bench`. The map format has levels, but the loader takes maps of one level only. Not built: build 3, which is height, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, a browser test, `just bench`, and the production image with the workflows that deploy it and roll it back. The map format has levels, but the loader takes maps of one level only. Not built: build 3, which is height, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
@@ -60,7 +60,7 @@ Architectural rules that must hold:
 - **Tunables are data.** Every constant in `SPEC.md` section 9 lives in `config/config.exs`. Never hardcode one in Elixir or TypeScript. The constants of the rules are read once at the start of a match, passed down as an argument, and stored in the record.
 - **Maps are data.** A map is a file under `priv/maps/`. No rule names a map or a tile position.
 - **Rooms sequence, rules decide.** A room process owns timers, drafts, and the match state, and calls `Tactics.Sim`. No game logic in it.
-- **Postgres holds records only,** for now. Rooms live in memory. `Tactics.Matches` is the only module that calls the repo.
+- **Postgres holds records only,** for now. Rooms live in memory. `Tactics.Matches` is the only module that calls the repo, except for `Tactics.Release`, which runs the migrations in production.
 
 ## Development Commands
 
@@ -79,13 +79,43 @@ just e2e            # the browser test, in Docker
 just check          # every static check; must pass before work is finished
 just test-all       # test and e2e
 just shell          # a shell in the dev container
+just image          # build the production image
+just image-smoke    # build it, run it with a database of its own, and check what it serves
+just deploy <sha>   # for GitHub Actions only, see "Deployment"
 ```
 
 `just bench` times a turn, a preview, a hostile's plan, and a squad's view (`SPEC.md` section 13.2 has the last numbers).
 
 `just check` runs the checks listed under "Code quality", the cheap ones first, and stops at the first that fails. The audits need the network, and can fail without a change here when an advisory is published. The first run takes longer, because Dialyzer builds its cache.
 
+`just image-smoke` uses `compose.image.yaml`, which is a Compose project of its own. It publishes no port and leaves the dev containers and their data alone.
+
 The host port is 4010, because another project on this machine uses 4000. Inside the containers the server listens on 4000.
+
+## Deployment
+
+Settings, environment variables, and rollback are in the "Deploy" section of `README.md`.
+
+- **A push to `main` deploys,** unless it changes only Markdown files. GitHub Actions builds the root `Dockerfile`, pushes the image to GHCR, and tells Coolify to run it.
+- **Do not push while the owner plays.** Every deploy closes all rooms and ends their matches. Recorded matches are in Postgres and survive.
+- **After a push,** wait for the CD run (`gh run watch`). It fails if the site does not answer `ok` on `/health/live`.
+- **`just deploy <sha>` is for the GitHub Actions runner,** and uses `curl` and `jq` there. To deploy or roll back by hand, run the CD or Rollback workflow.
+- **CI runs no tests or checks.** Run them here before you push, and `just image-smoke` after a change to the image, the configuration, or the dependencies.
+- **Migrations run at every start of the container,** before the server, and a failing one stops it. The old container still runs then, so a migration must leave a schema that the previous commit can use.
+- **One instance only,** because rooms live in memory.
+- **The image is named after the repository,** in lower case. `.github/workflows/cd.yml` and `scripts/deploy.sh` both derive it from `GITHUB_REPOSITORY`; do not write it out.
+- **What the workflows need:** the Actions secret `COOLIFY_TOKEN` and the variables `COOLIFY_APP_UUID` and `DEPLOY_HOST`.
+- **Where it runs:** **FILL IN**: the public domain, and the Coolify team and server.
+
+| File | What it is |
+| --- | --- |
+| `Dockerfile` | Production image, built by GitHub Actions and run by Coolify |
+| `rel/overlays/bin/server` | What the image starts: the migrations (`Tactics.Release`), then the server |
+| `config/prod.exs`, `config/runtime.exs` | Production configuration at build time, and from the environment |
+| `compose.image.yaml`, `scripts/image-smoke.sh` | `just image` and `just image-smoke` |
+| `.github/workflows/cd.yml` | Builds, pushes, and deploys the image |
+| `.github/workflows/rollback.yml` | Puts the image of an earlier commit live |
+| `scripts/deploy.sh` | Makes Coolify run the image of one commit and waits until it is live |
 
 ## Code quality
 
@@ -114,14 +144,13 @@ These apply to everyone, subagents included.
 - **The Mac sleeps,** and long runs fail when it does. `caffeinate -ims -t 3500 &` keeps it awake for a run; end it afterwards.
 - **A certificate error in an image build** (`UnknownIssuer` and the like) means TLS inspection is on. Stop and report it. Never disable certificate checks.
 - **Pin dependency versions exactly** (`==` in `mix.exs`, exact versions in `package.json`, image tags with a version) and commit lockfiles.
-- **Nothing is deployed.** Everything runs locally. Do not add CI, deploy scripts, or a production image unless asked.
 - **The old repository, `/Users/samuel/Sites/fps_game_mvp`, is read-only reference.** Do not change it, and do not copy its code across.
 
 ## How Work Is Done Here
 
 The owner plays a build, says what to change, and plays again.
 
-- **A round is a branch.** Build on a branch, run `just check` and `just test-all`, merge to `main` with a fast-forward only if both pass, and delete the branch.
+- **A round is a branch.** Build on a branch, run `just check` and `just test-all`, merge to `main` with a fast-forward only if both pass, push when the owner is not playing, and delete the branch.
 - **A slice has its own files.** The coordinator names them. Do not edit files outside your slice; if you need a change there, say so in your report.
 - **Interfaces are written down first.** Where two slices meet, the coordinator fixes the interface in writing before either starts. Build to it, and report where it did not fit instead of changing it quietly.
 - **Do not run whole suites while you work.** Run the tests of your own files. The coordinator runs `just check` and `just test-all` once when the slices are back.

@@ -24,4 +24,8 @@ defmodule TacticsWeb.Router do
     live "/r/:id", RoomLive
     post "/r/:id/name", NameController, :create
   end
+
+  scope "/health", TacticsWeb do
+    get "/live", HealthController, :live
+  end
 end

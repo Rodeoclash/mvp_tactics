@@ -46,3 +46,85 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 Point at a tile to see what a click would do, and at a step of the strip to see where you are then. The tiles with a blue tint are those that you would see from where the plan leaves you, and the yellow arrow is the way you would face.
 
 Zoomed in, the small map shows the whole board. Click on it to look somewhere else.
+
+## Deploy
+
+Every push to `main` goes live through GitHub Actions (`.github/workflows/cd.yml`), unless it changes only Markdown files:
+
+1. It builds the root `Dockerfile` and pushes the image to `ghcr.io/<owner>/<repo>`, in lower case, tagged with the commit SHA and `main`.
+2. It sets that SHA as the image tag of the application in Coolify, starts a deployment, and waits until Coolify has finished it and `https://<DEPLOY_HOST>/health/live` answers `ok`.
+
+The server only pulls and runs the image; it builds nothing. The image runs the pending migrations each time it starts, before the server. No tests run in Actions, so run them before you push. To try the production image here first, run `just image-smoke`. To deploy `main` again, run the CD workflow by hand from the Actions tab.
+
+To be filled in, once they exist:
+
+| What | Value |
+| --- | --- |
+| Public domain | **FILL IN** |
+| Coolify team and server | **FILL IN** |
+| GitHub repository, `<owner>/<repo>` | **FILL IN** |
+
+### One-time setup
+
+**1. Coolify Postgres.** On [Coolify Cloud](https://app.coolify.io), create a resource of type PostgreSQL, in the project, environment, server, and destination (Docker network) that the application will be in. Start it before the first deploy.
+
+| Setting | Value |
+| --- | --- |
+| Image | `postgres:18.7-trixie`, the version used in development. Set it when you create the database, because the path of the volume depends on it |
+| Initial database | `tactics` |
+| User and password | `postgres`, and the password that Coolify generates |
+| Persistent storage | the volume that Coolify adds. Check that its destination path is `/var/lib/postgresql` |
+| Port mappings, public access | none |
+| SSL | off. The traffic stays inside the Docker network |
+
+**2. Coolify application.** Create a resource of type Docker Image.
+
+| Setting | Value |
+| --- | --- |
+| Image | `ghcr.io/<owner>/<repo>`, in lower case |
+| Tag | `main`; the first deploy replaces it with a commit SHA |
+| Domain | `https://` and the public domain |
+| Ports exposes | `4000` |
+| Port mappings | empty. With one, Coolify stops the old container before it knows that the new one works |
+| Health check | enabled, `GET` on path `/health/live`, port `4000`, return code `200` |
+
+The image is built for `linux/amd64`, so the server must be x86-64.
+
+Environment variables. The container does not start without the first three:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | the internal URL that Coolify shows for the database, such as `postgres://postgres:<password>@<database UUID>:5432/tactics` |
+| `SECRET_KEY_BASE` | output of `docker compose run --rm app mix phx.gen.secret` |
+| `PHX_HOST` | the public domain, without `https://`. It must be the one that players open, or the server refuses their connections to the pages |
+| `POOL_SIZE` | optional, connections to the database (10) |
+| `ECTO_IPV6` | optional, `true` if the database is reached over IPv6 |
+| `PORT` | optional, the port that the server listens on (4000) |
+
+**3. GitHub.** In the repository, under Settings > Secrets and variables > Actions, create:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `COOLIFY_TOKEN` | a Coolify API token with the permissions `read`, `write`, and `deploy`, from Keys & Tokens > API tokens |
+| Variable | `COOLIFY_APP_UUID` | the UUID of the application, the last part of its address in Coolify |
+| Variable | `DEPLOY_HOST` | the public domain, without `https://`, the same as `PHX_HOST` |
+
+**4. Image access.** The first run of the CD workflow creates the package in GHCR. GitHub makes new packages private, so that run's deploy fails until the server can pull the image. Either make the package public (on GitHub, open the package > Package settings > Change visibility), or run `docker login ghcr.io` on the server, as the user that Coolify connects with, using a personal access token that has only `read:packages`. Then re-run the failed job.
+
+If the repository gets another name, so does the image: change it in the application in Coolify, and see to the access of the new package.
+
+### Roll back
+
+Run the Rollback workflow from the Actions tab with the full SHA of an earlier commit on `main` that the CD workflow has built. It puts that commit's image live without a build. The next deploy puts the newest commit live again, so revert the bad one first.
+
+If a new container does not become healthy, for example because a migration failed, Coolify keeps the old one running and the workflow fails. The application still has the new tag then, so roll back before you restart it in Coolify.
+
+A rollback does not undo migrations.
+
+### Good to know
+
+- Every deploy or restart closes all rooms and ends their matches. Recorded matches are in Postgres and survive. A match is recorded when it ends, so one that a deploy cuts short is not.
+- Run one instance only. Each room lives in the memory of one server, and a second one would not know it.
+- During a deploy, the old container still runs while the new one migrates the database. Write migrations that the previous commit can live with.
+- Pages connect to the server by WebSocket, under the path `/live`. A proxy or firewall in front of Coolify has to let that through.
+- The volume is not a backup. Set up scheduled backups of the database in Coolify if the recorded matches matter.

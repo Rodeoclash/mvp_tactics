@@ -1,0 +1,7 @@
+.git
+**/node_modules
+_build
+deps
+cover
+e2e
+priv/static/assets

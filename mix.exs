@@ -61,7 +61,8 @@ defmodule Tactics.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
       "assets.setup": ["esbuild.install --if-missing"],
-      "assets.build": ["esbuild tactics"]
+      "assets.build": ["esbuild tactics"],
+      "assets.deploy": ["esbuild tactics --minify", "phx.digest"]
     ]
   end
 end

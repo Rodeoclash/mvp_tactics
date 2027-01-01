@@ -1,0 +1,46 @@
+# The production image with a database of its own, for `just image` and `just image-smoke`.
+# A project name of its own, so `down` never touches the dev containers, network, or volumes.
+name: tactics-image
+
+services:
+  app:
+    build: .
+    image: tactics-image
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &environment
+      DATABASE_URL: ecto://postgres:postgres@postgres/tactics
+      SECRET_KEY_BASE: smoke-only-not-a-secret-smoke-only-not-a-secret-smoke-only-not-a-secret
+      PHX_HOST: tactics.example
+    # The check itself is the one of the image.
+    healthcheck:
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  postgres:
+    image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: tactics
+    tmpfs: /var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the server that initialises the database only listens on a socket.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  smoke:
+    image: tactics-image
+    pull_policy: never
+    # Shares the network of the app, so no port is published on the host.
+    network_mode: "service:app"
+    depends_on:
+      app:
+        condition: service_healthy
+    environment: *environment
+    command: bash /smoke.sh
+    volumes:
+      - ./scripts/image-smoke.sh:/smoke.sh:ro

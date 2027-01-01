@@ -17,3 +17,22 @@ if config_env() == :dev do
     config :tactics, Tactics.Repo, database: database
   end
 end
+
+# Set by rel/overlays/bin/server, so that the other commands of a release start no server.
+if System.get_env("PHX_SERVER") do
+  config :tactics, TacticsWeb.Endpoint, server: true
+end
+
+if config_env() == :prod do
+  config :tactics, Tactics.Repo,
+    url: System.fetch_env!("DATABASE_URL"),
+    pool_size: String.to_integer(System.get_env("POOL_SIZE", "10")),
+    socket_options: if(System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: [])
+
+  config :tactics, TacticsWeb.Endpoint,
+    # The public address. The origin check of the sockets lets only this host in.
+    url: [host: System.fetch_env!("PHX_HOST"), port: 443, scheme: "https"],
+    # All interfaces, IPv4 too.
+    http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}, port: String.to_integer(System.get_env("PORT", "4000"))],
+    secret_key_base: System.fetch_env!("SECRET_KEY_BASE")
+end

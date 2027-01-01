@@ -15,6 +15,8 @@ defmodule TacticsWeb.Endpoint do
   plug Plug.Static,
     at: "/",
     from: :tactics,
+    # The .gz files that `mix assets.deploy` writes.
+    gzip: not code_reloading?,
     only: TacticsWeb.static_paths(),
     raise_on_missing_only: code_reloading?
 

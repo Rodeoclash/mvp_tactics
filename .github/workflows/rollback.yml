@@ -1,0 +1,47 @@
+name: Rollback
+
+# Puts an earlier commit's image live again, without a rebuild (`just deploy`)
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full SHA of a commit on main whose image is in GHCR
+        required: true
+        type: string
+
+permissions: {}
+
+# Shared with cd.yml: one run at a time, never cancelled halfway
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.11.4
+          install_args: just
+          cache: false
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - run: just deploy "$SHA"
+        env:
+          SHA: ${{ inputs.sha }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
