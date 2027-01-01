@@ -102,318 +102,319 @@ defmodule Tactics.SimTest do
       assert new.(Keyword.delete(constants(), :health)) == {:error, {:missing_constants, [:health]}}
       assert new.(constants(team_size: 4)) == {:error, {:unknown_constants, [:team_size]}}
       assert new.(constants(health: 99.5)) == {:error, {:invalid_constant, :health}}
-      assert new.(constants(cone_wide_setup: 9)) == {:error, {:invalid_constant, :cone_wide_setup}}
-      assert new.(constants(cone_wide_setup: 8)) == {:error, {:invalid_constant, :cone_wide_setup}}
+      assert new.(constants(move_max: 0)) == {:error, {:invalid_constant, :move_max}}
+      assert new.(constants(default_gun: "bow")) == {:error, {:invalid_constant, :default_gun}}
+
+      for {key, value} <- [{"range", 1}, {"arm", 0}, {"cycle", 0}, {"cone", "huge"}, {"damage", nil}, {"id", "same"}] do
+        assert new.(constants(guns: guns(%{key => value}))) == {:error, {:invalid_constant, :guns}}
+      end
+
       assert new.(constants(sight_arc_deg: 120)) == {:error, {:invalid_constant, :sight_arc_deg}}
     end
 
     test "refuses a roster that does not fit" do
       new = &Sim.new(constants(), yard01(), 1, &1)
-      player = %{id: 1, side: :a, kind: :player}
+      player = %{id: 1, side: :a, kind: :player, gun: "smg"}
 
       assert new.([player, player]) == {:error, :invalid_roster}
       assert new.([%{player | kind: :sentry}]) == {:error, :invalid_roster}
+      assert new.([%{player | gun: "bow"}]) == {:error, :invalid_roster}
+      assert new.([Map.delete(player, :gun)]) == {:error, :invalid_roster}
       assert new.(for id <- 1..5, do: %{player | id: id}) == {:error, :too_many_characters}
     end
   end
 
-  describe "points and steps" do
-    test "a move takes a step and a point, in any of 8 directions" do
+  describe "a move" do
+    test "goes one tile a step, in any of 8 directions" do
       state = start(["...", ".1.", "...", "###", "2.."], @people)
 
       for dx <- -1..1, dy <- -1..1, {dx, dy} != {0, 0} do
-        %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => steps([["move", [dx, dy]]])})
-        assert tile(after_turn, 1) == [1 + dx, 1 + dy]
-        assert hd(trace).characters[1].points == 7
+        %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => way([[dx, dy]])})
+        assert {tile(after_turn, 1), facing(after_turn, 1)} == {[1 + dx, 1 + dy], [dx, dy]}
+        assert actions(trace, 1) == ["move" | List.duplicate("idle", 7)]
       end
     end
 
-    test "nobody moves diagonally between two blocked tiles" do
+    test "does not go diagonally between two blocked tiles" do
       state = start(["1#.", "o..", "###", "2.."], @people)
-      assert state |> play(%{1 => steps([["move", [1, 1]]])}) |> tile(1) == [0, 0]
+      assert state |> play(%{1 => way([[1, 1]])}) |> tile(1) == [0, 0]
 
       state = start(["1#.", "...", "###", "2.."], @people)
-      assert state |> play(%{1 => steps([["move", [1, 1]]])}) |> tile(1) == [1, 1]
+      assert state |> play(%{1 => way([[1, 1]])}) |> tile(1) == [1, 1]
     end
 
-    test "walls, low cover, and the edge of the map stop a move, which is paid for" do
-      state = start(["#1o", "###", "2.."], @people)
+    test "ends at a wall, low cover, and the edge of the map" do
+      state = start(["#1o", "...", "###", "2.."], @people)
 
       for direction <- [[-1, 0], [1, 0], [0, -1]] do
-        [step | _] = Sim.resolve(state, %{1 => steps([["move", direction]])}).trace
-        assert %{tile: {1, 0}, points: 7} = step.characters[1]
-        assert step.moves[1].stopped
+        [step | _] = Sim.resolve(state, %{1 => way([direction, [0, 1]])}).trace
+        assert step.moves[1] == %{path: [], opened: nil, stopped: true}
+        assert state |> play(%{1 => way([direction, [0, 1]])}) |> tile(1) == [1, 0]
       end
     end
 
-    test "unspent points are banked, up to the cap, in place of what was banked" do
+    test "covers `move_max` tiles at most, and says when it is cut short" do
       state = start(@open, @people)
+      preview = preview!(state, 1, [9, 0])
+      assert %{path: [_, _, _, _, _, [6, 0]], steps: 6, complete: false} = preview.move
+      assert %{tile: [6, 0], facing: [1, 0]} = preview.end
+      assert Enum.map(preview.steps, & &1.action) == List.duplicate("move", 6) ++ ["idle", "idle"]
+      assert preview!(state, 1, [6, 0]).move.complete
 
-      state = play(state, %{1 => plan!(state, 1, [["go", [6, 0]]])})
-      assert bank(state, 1) == 2
-      assert bank(state, 2) == 4
-
-      state = play(state, %{1 => steps(List.duplicate(["shot", [9, 3]], 7))})
-      assert bank(state, 1) == 1
-
-      state = play(state, %{1 => steps(List.duplicate(["shot", [9, 3]], 8))})
-      assert bank(state, 1) == 0
+      far = start(@open, @people, constants: [move_max: 20])
+      assert %{steps: 8, complete: false} = preview!(far, 1, [9, 0]).move
     end
 
-    test "the first steps of a walk cover two tiles while banked points last" do
-      state = start([".1...............", "#################", "2................"], @people)
-      assert preview!(state, 1, [["go", [16, 0]]]).end.tile == [9, 0]
-
-      assert_raise ArgumentError, ~r/not_enough_points/, fn ->
-        play(state, %{1 => steps([["sprint", [[1, 0], [1, 0]]]])})
-      end
-
-      state = play(state)
-      plan = plan!(state, 1, [["go", [16, 0]]])
-      %{state: state, trace: trace} = Sim.resolve(state, %{1 => plan})
-      assert Enum.map(way(trace, 1), &hd/1) == [3, 5, 7, 9, 10, 11, 12, 13]
-      assert Enum.map(trace, & &1.characters[1].bank) == [3, 2, 1, 0, 0, 0, 0, 0]
-      assert bank(state, 1) == 0
-    end
-
-    # What each step of the orders does, with the bank after it. Waits that fill up are left out.
-    defp spending(state, orders) do
-      for %{order: order, action: action, bank: bank} <- preview!(state, 1, orders).steps,
-          order != nil,
-          do: {action, bank}
-    end
-
-    test "a step that covers one tile leaves the bank for the steps after it" do
-      state = @open |> start(@people) |> play()
-
-      assert spending(state, [["go", [1, 0]], ["go", [4, 0]]]) == [{"move", 4}, {"sprint", 3}, {"move", 3}]
-      assert spending(state, [["shot", [5, 0]], ["wait"], ["go", [2, 0]]]) == [{"shot", 4}, {"wait", 4}, {"sprint", 3}]
-      # A bank that is left is replaced, not added to.
-      assert preview!(state, 1, [["go", [1, 0]]]).banks == 4
-    end
-
-    test "a step that opens a door, and the one up to it, take nothing from the bank" do
-      state = ["1.+...", "######", "2....."] |> start(@people) |> play()
-
-      assert spending(state, [["go", [5, 0]]]) == [{"move", 4}, {"open", 4}, {"sprint", 3}, {"sprint", 2}]
-    end
-
-    test "there is no order to sprint, whatever is banked" do
-      state = @open |> start(@people) |> play()
-      assert Sim.plan(state, 1, draft([["sprint", [4, 0]]])) == {:error, :invalid_draft}
-      assert Sim.plan(state, 1, draft([["sprint", [0, 0]]])) == {:error, :invalid_draft}
-    end
-
-    test "a cone takes as many steps and points as its width" do
+    test "to where the character stands is none" do
       state = start(@open, @people)
+      assert Sim.plan(state, 1, draft([0, 0], [3, 0])) == Sim.plan(state, 1, draft(nil, [3, 0]))
+      assert %{move: nil, cone: nil, shots: 0} = preview!(state, 1, [0, 0])
+    end
 
-      for {width, setup} <- [{"narrow", 1}, {"medium", 2}, {"wide", 3}] do
-        plan = plan!(state, 1, [["overwatch", [5, 0], width]])
-        %{state: state, trace: trace} = Sim.resolve(state, %{1 => plan})
-        assert Enum.find_index(trace, &(&1.characters[1].cone != nil)) == setup
-        assert List.last(trace).characters[1].points == 8 - setup
-        assert state.characters[1].cone.width == width
+    test "spends a step on each closed door" do
+      state = start(["1.+...", "######", "2....."], @people)
+      preview = preview!(state, 1, [5, 0], [4, 0])
+      assert Enum.map(preview.steps, & &1.action) == ~w(move open move move move move arm armed)
+      assert %{path: [_, _, _, _, [5, 0]], steps: 6, complete: true} = preview.move
+
+      # With the turn over as the door opens, the character stands in front of it.
+      state = start(["1.+...", "######", "2....."], @people, constants: [steps_per_turn: 2])
+      plan = plan!(state, 1, [5, 0])
+      assert %{path: [[1, 0]], steps: 2, complete: false} = preview!(state, 1, [5, 0]).move
+      state = play(state, %{1 => plan})
+      assert tile(state, 1) == [1, 0]
+      assert MapSet.member?(state.doors, {2, 0})
+    end
+  end
+
+  describe "an aim" do
+    # By gun: how many steps it arms, and how many after that lie between two shots.
+    @guns [{"shotgun", 1, 2}, {"smg", 1, 1}, {"rifle", 2, 2}]
+
+    test "begins the step after the move, and is armed once the gun has come up" do
+      for {gun, arm, cycle} <- @guns, tiles <- [0, 3, 6] do
+        # 2 stands still at the end of the way of 1, two tiles on.
+        row = "1" <> String.duplicate(".", tiles + 1) <> "2"
+        state = start([row], @people, guns: %{1 => gun}, constants: certain(health: 1000))
+        move = if tiles > 0, do: [tiles, 0]
+        preview = preview!(state, 1, move, [tiles + 1, 0])
+        armed = tiles + arm + 1
+        assert %{from_step: ^armed, kept: false} = preview.cone
+
+        %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => plan!(state, 1, move, [tiles + 1, 0])})
+
+        expected =
+          List.duplicate("move", tiles) ++ List.duplicate("arm", arm) ++ List.duplicate("armed", max(8 - tiles - arm, 0))
+
+        assert {gun, tiles, actions(trace, 1)} == {gun, tiles, expected}
+        assert Enum.map(preview.steps, & &1.action) == expected
+
+        fired = for step <- armed..8//cycle, do: {step, 1, 2}
+        assert {gun, tiles, shots(trace)} == {gun, tiles, fired}
+        assert preview.shots == length(fired)
+
+        # It goes on in the next turn where this one left off.
+        last = armed + cycle * length(fired) - 8
+        assert shots(Sim.resolve(after_turn, %{}).trace) == for(step <- last..8//cycle, do: {step, 1, 2})
+        kept = preview!(after_turn, 1, nil)
+        assert %{kept: true, target: [_, 0]} = kept.cone
+        assert kept.cone.from_step == max(armed - 8, 1)
+        assert kept.shots == length(Enum.to_list(last..8//cycle))
       end
     end
 
-    test "plans that break the rules raise" do
+    test "turns the character as it begins, however far round that is" do
+      state = start(["..1..", "#####", "2...."], @people, constants: [sight_arc_deg: 180])
+      trace = Sim.resolve(state, %{1 => plan!(state, 1, [4, 0], [0, 0])}).trace
+      assert trace |> Enum.take(4) |> Enum.map(& &1.characters[1].facing) == [{1, 0}, {1, 0}, {-1, 0}, {-1, 0}]
+
+      preview = preview!(state, 1, [4, 0], [0, 0])
+      assert preview.start == %{tile: [2, 0], facing: [1, 0]}
+      assert %{tile: [4, 0], facing: [-1, 0]} = preview.end
+      assert Enum.map(preview.end.chances, &Enum.take(&1, 2)) == for(x <- 0..3, do: [x, 0])
+    end
+
+    test "that the move leaves no step for begins with the next turn" do
+      state = start(["..1+..", "######", "2....."], @people, constants: [move_max: 7, steps_per_turn: 2])
+      preview = preview!(state, 1, [4, 0], [1, 0])
+      assert %{cone: %{from_step: 4}, shots: 0, end: %{tile: [3, 0], facing: [1, 0]}} = preview
+
+      state = play(state, %{1 => plan!(state, 1, [4, 0], [1, 0])})
+      assert facing(state, 1) == [1, 0]
+      assert [%{cone: %{target: [1, 0], armed: false, tiles: tiles}}] = Sim.view(state, :a).own
+      assert tiles == preview.cone.tiles
+      assert %{cone: %{from_step: 2, kept: true}, end: %{facing: [-1, 0]}} = preview!(state, 1, nil)
+      %{state: state, trace: trace} = Sim.resolve(state, %{})
+      assert actions(trace, 1) == ["arm", "armed"]
+      assert facing(state, 1) == [-1, 0]
+    end
+  end
+
+  describe "a cone that is up" do
+    setup do
+      state = start(@open, @people)
+      %{state: play(state, %{1 => plan!(state, 1, nil, [5, 0])})}
+    end
+
+    test "is kept by a plan with neither move nor aim, and by none", %{state: state} do
+      assert Sim.hash(play(state)) == Sim.hash(play(state, %{1 => plan!(state, 1, nil)}))
+      assert Sim.empty_plan() == plan!(state, 1, nil)
+      assert actions(Sim.resolve(state, %{}).trace, 1) == List.duplicate("armed", 8)
+      assert %{cone: %{from_step: 1, kept: true}, shots: 8} = preview!(state, 1, nil)
+      assert [%{cone: %{target: [5, 0], armed: true}}] = Sim.view(state, :a).own
+    end
+
+    test "is taken down by a move, in its first step", %{state: state} do
+      trace = Sim.resolve(state, %{1 => plan!(state, 1, [2, 0])}).trace
+      assert Enum.all?(trace, &(&1.characters[1].cone == nil))
+      assert preview!(state, 1, [2, 0]).cone == nil
+    end
+
+    test "is taken down by a move that gets nowhere", %{state: state} do
+      assert cone(play(state, %{1 => way([[-1, 0]])}), 1) == nil
+    end
+
+    test "is taken down by another aim, which arms from the beginning", %{state: state} do
+      for target <- [[5, 0], [0, 3]] do
+        trace = Sim.resolve(state, %{1 => plan!(state, 1, nil, target)}).trace
+        assert actions(trace, 1) == ["arm" | List.duplicate("armed", 7)]
+      end
+    end
+  end
+
+  describe "plans that were not made by plan/3" do
+    test "raise if they break the rules" do
       state = start(@open, @people)
 
       for plan <- [
-            steps([["move", [2, 0]]]),
-            steps([["move", [0, 0]]]),
-            steps([["fly", [1, 0]]]),
-            steps([["shot", [99, 0]]]),
-            steps([["face", [99, 0]]]),
-            steps([["face", nil]]),
-            steps([["overwatch", [5, 0], "medium", 1]]),
-            steps([["overwatch", [5, 0], "medium", 2]]),
-            steps([["overwatch", [5, 0], "medium", 1], ["overwatch", [6, 0], "medium", 2]]),
-            steps([], hold: true),
-            %{"hold" => false, "steps" => []},
+            way([[2, 0]]),
+            way([[0, 0]]),
+            way([["fly", 0]]),
+            way([nil]),
+            way(nil),
+            way(List.duplicate([1, 0], 7)),
+            way([], [99, 0]),
+            way([], "there"),
+            %{"move" => []},
             %{}
           ] do
         assert_raise ArgumentError, fn -> play(state, %{1 => plan}) end
       end
 
-      assert_raise ArgumentError, fn -> play(state, %{99 => steps([])}) end
-    end
-  end
-
-  describe "holding a cone" do
-    setup do
-      state = start(@open, @people)
-      %{state: play(state, %{1 => plan!(state, 1, [["overwatch", [5, 0], "medium"]])})}
-    end
-
-    test "costs the upkeep and keeps the cone up from step 1", %{state: state} do
-      %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => plan!(state, 1, [], hold: true)})
-      assert Enum.all?(trace, & &1.characters[1].cone)
-      assert bank(after_turn, 1) == 2
-    end
-
-    test "is what an empty or a missing plan does", %{state: state} do
-      assert Sim.empty_plan(state, 1)["hold"]
-      assert Sim.hash(play(state)) == Sim.hash(play(state, %{1 => plan!(state, 1, [], hold: true)}))
-    end
-
-    test "a cone that is not held is down from step 1, and costs nothing", %{state: state} do
-      %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => plan!(state, 1, [])})
-      refute Enum.any?(trace, & &1.characters[1].cone)
-      assert bank(after_turn, 1) == 4
-    end
-
-    test "any action but waiting takes the cone down", %{state: state} do
-      for action <- [["move", [1, 0]], ["shot", [5, 0]], ["face", [5, 0]], ["overwatch", [0, 3], "narrow", 1]] do
-        trace = Sim.resolve(state, %{1 => steps([["wait"], action], hold: true)}).trace
-        assert [%{}, nil | _] = Enum.map(trace, & &1.characters[1].cone)
-      end
-    end
-
-    test "a draft that begins with an action holds nothing, and has all its points", %{state: state} do
-      for order <- [
-            ["go", [3, 0]],
-            ["shot", [5, 0]],
-            ["face", [5, 0]],
-            ["overwatch", [0, 3], "wide"]
-          ],
-          orders <- [[order], [["go", [0, 0]], order]] do
-        {:ok, planned} = Sim.plan(state, 1, draft(orders, hold: true))
-        assert %{plan: %{"hold" => false}, preview: %{upkeep: 0, start: %{points: 8}}} = planned
-        assert {:ok, planned} == Sim.plan(state, 1, draft(orders))
-      end
-    end
-
-    test "a draft that begins with a wait pays the upkeep", %{state: state} do
-      for orders <- [[["wait"], ["go", [1, 0]]], [["go", [0, 0]], ["wait"]], [["go", [0, 0]]]] do
-        {:ok, planned} = Sim.plan(state, 1, draft(orders, hold: true))
-        assert %{plan: %{"hold" => true}, preview: %{upkeep: 6, start: %{points: 2}}} = planned
-        assert [%{from_step: 1} | _] = planned.preview.cones
-      end
-    end
-
-    test "a stored plan that holds but begins with an action pays nothing, and drops the cone", %{state: state} do
-      moves = List.duplicate(["move", [1, 0]], 5)
-      %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => steps(moves, hold: true)})
-      refute Enum.any?(trace, & &1.characters[1].cone)
-      assert hd(trace).characters[1].points == 7
-      assert tile(after_turn, 1) == [5, 0]
-      assert bank(after_turn, 1) == 3
-    end
-
-    test "is refused without a cone, or without the points" do
-      state = start(@open, @people, constants: [cone_wide_upkeep: 9])
-      assert Sim.plan(state, 1, draft([], hold: true)) == {:error, :no_cone}
-
-      state = play(state, %{1 => plan!(state, 1, [["overwatch", [5, 0], "wide"]])})
-      assert Sim.plan(state, 1, draft([], hold: true)) == {:error, :not_enough_points}
-      refute Sim.empty_plan(state, 1)["hold"]
-      assert play(state).characters[1].cone == nil
-      assert {:ok, _} = Sim.plan(state, 1, draft([["go", [1, 0]]], hold: true))
+      assert_raise ArgumentError, fn -> play(state, %{99 => way([])}) end
     end
   end
 
   describe "plan/3" do
     test "refuses a draft with a reason" do
       state = start(["1....#.", "..o..#.", "..............................", "######", "2....."], @people)
-      refused = fn orders -> Sim.plan(state, 1, draft(orders)) end
+      refused = fn move, aim -> Sim.plan(state, 1, draft(move, aim)) end
 
-      assert refused.([["go", [99, 0]]]) == {:error, :outside_map}
-      assert refused.([["go", [2, 1]]]) == {:error, :not_walkable}
-      assert refused.([["go", [0, 4]]]) == {:error, :no_path}
-      assert refused.([["shot", [0, 0]]]) == {:error, :own_tile}
-      assert refused.([["overwatch", [0, 0], "wide"]]) == {:error, :own_tile}
-      assert refused.([["shot", [15, 2]]]) == {:error, :out_of_range}
-      assert refused.(List.duplicate(["wait"], 9)) == {:error, :no_steps_left}
-      assert refused.(List.duplicate(["wait"], 6) ++ [["overwatch", [1, 0], "wide"]]) == {:error, :no_steps_left}
+      assert refused.([99, 0], nil) == {:error, :outside_map}
+      assert refused.([2, 1], nil) == {:error, :not_walkable}
+      assert refused.([0, 4], nil) == {:error, :no_path}
+      assert refused.(nil, [99, 0]) == {:error, :outside_map}
+      assert refused.(nil, [0, 0]) == {:error, :own_tile}
+      assert refused.([3, 0], [3, 0]) == {:error, :own_tile}
+      # The live range of an SMG is 10, and it counts from where the move ends.
+      assert refused.(nil, [11, 2]) == {:error, :out_of_range}
+      assert {:ok, _} = refused.([3, 2], [11, 2])
+      # A wall or a low cover can be aimed at.
+      assert {:ok, _} = refused.(nil, [5, 0])
 
-      for orders <- [[["go"]], [["overwatch", [1, 0], "huge"]], [["go", ["1", 0]]], ["wait"], nil] do
-        assert refused.(orders) == {:error, :invalid_draft}
+      for {move, aim} <- [{"there", nil}, {[1], nil}, {["1", 0], nil}, {nil, [1, 0, 0]}, {nil, 3}] do
+        assert refused.(move, aim) == {:error, :invalid_draft}
       end
 
-      assert Sim.plan(state, 1, %{}) == {:error, :invalid_draft}
-      assert Sim.plan(state, 99, draft([])) == {:error, :no_such_character}
+      for draft <- [%{}, nil, %{"move" => nil}, %{"orders" => [], "hold" => false}] do
+        assert Sim.plan(state, 1, draft) == {:error, :invalid_draft}
+      end
 
-      held = play(state, %{1 => plan!(state, 1, [["overwatch", [4, 0], "wide"]])})
-      orders = [["wait"], ["shot", [4, 0]], ["shot", [4, 0]]]
-      assert Sim.plan(held, 1, draft(orders, hold: true)) == {:error, :not_enough_points}
-    end
-
-    test "walks as far as the steps allow, and says so" do
-      state = start(@open, @people)
-      assert %{orders: [%{steps: 8, complete: false}], end: %{tile: [8, 0]}} = preview!(state, 1, [["go", [9, 0]]])
-
-      assert %{orders: [%{steps: 3, complete: true}, %{steps: 0, complete: true}], end: %{tile: [3, 3]}} =
-               preview!(state, 1, [["go", [3, 3]], ["go", [3, 3]]])
+      assert Sim.plan(state, 99, draft(nil)) == {:error, :no_such_character}
     end
 
     test "goes around those in sight, and through if there is no other way" do
       around = start(["1.3..", "....."], %{1 => :a, 3 => :b})
-      refute [2, 0] in Enum.map(preview!(around, 1, [["go", [4, 0]]]).steps, & &1.tile)
+      refute [2, 0] in preview!(around, 1, [4, 0]).move.path
 
       through = start(["1.3.."], %{1 => :a, 3 => :b})
-      assert preview!(through, 1, [["go", [4, 0]]]).end.tile == [4, 0]
+      assert preview!(through, 1, [4, 0]).end.tile == [4, 0]
     end
 
     test "a plan is the same after a round trip through JSON, and everything encodes" do
       state = start(@open, @people)
-      orders = [["overwatch", [5, 0], "narrow"], ["wait"], ["shot", [5, 0]], ["go", [3, 3]]]
-      {:ok, %{plan: plan, preview: preview}} = Sim.plan(state, 1, draft(orders))
+      {:ok, %{plan: plan, preview: preview}} = Sim.plan(state, 1, draft([3, 3], [5, 0]))
       assert plan |> Jason.encode!() |> Jason.decode!() == plan
       assert Jason.encode!(preview)
+    end
+
+    test "says what the gun of the character is" do
+      state = start(@open, @people, guns: %{1 => "rifle"})
+
+      assert preview!(state, 1, nil).gun ==
+               %{id: "rifle", name: "Rifle", cone: "narrow", range: 16, arm: 2, cycle: 2, damage: 50}
     end
 
     test "the preview is what happens when nothing hidden interferes" do
       :rand.seed(:exsss, 7)
       map = yard01()
+      guns = Enum.map(Sim.guns(constants()), & &1.id)
 
       for seed <- 1..60 do
-        {:ok, state} = Sim.new(constants(), map, seed, [%{id: 1, side: :a, kind: :player}])
+        roster = [%{id: 1, side: :a, kind: :player, gun: Enum.at(guns, rem(seed, 3))}]
+        {:ok, state} = Sim.new(constants(), map, seed, roster)
 
-        Enum.reduce(1..6, state, fn _, state ->
-          hold = state.characters[1].cone != nil and :rand.uniform(2) == 1
-
-          case Sim.plan(state, 1, draft(random_orders(map), hold: hold)) do
-            {:ok, %{plan: plan, preview: preview}} ->
-              %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => plan})
-              steps = Sim.trace_view(state, trace, :a)
-              own = Enum.map(steps, &hd(&1.own))
-
-              for key <- [:tile, :facing, :path, :points, :bank] do
-                assert Enum.map(own, & &1[key]) == Enum.map(preview.steps, & &1[key])
-              end
-
-              for {step, number} <- Enum.with_index(own, 1) do
-                cone = Enum.find(preview.cones, &(number >= &1.from_step and number <= (&1.to_step || 8)))
-                assert step.cone == (cone && Map.take(cone, [:target, :width, :tiles]))
-              end
-
-              view = Sim.view(after_turn, :a)
-              [%{tile: tile, facing: facing, bank: bank, cone: cone}] = view.own
-              assert {tile, facing, bank} == {preview.end.tile, preview.end.facing, preview.banks}
-              assert view.visible == preview.end.sees
-              assert cone != nil == Enum.any?(preview.cones, &(&1.to_step == nil))
-              after_turn
-
-            {:error, _} ->
-              state
+        Enum.reduce(1..8, state, fn _, state ->
+          case Sim.plan(state, 1, random_draft(map)) do
+            {:ok, %{plan: plan, preview: preview}} -> check_preview(state, plan, preview)
+            {:error, _} -> state
           end
         end)
       end
+    end
+
+    defp check_preview(state, plan, preview) do
+      %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => plan})
+      steps = Sim.trace_view(state, trace, :a)
+      own = Enum.map(steps, &hd(&1.own))
+
+      for key <- [:tile, :facing], do: assert(Enum.map(own, & &1[key]) == Enum.map(preview.steps, & &1[key]))
+      assert Enum.map(own, & &1.did) == Enum.map(preview.steps, & &1.action)
+      assert Enum.flat_map(own, & &1.path) == if(preview.move, do: preview.move.path, else: [])
+
+      for {%{cone: cone, did: did}, number} <- Enum.with_index(own, 1) do
+        assert cone != nil == did in ["arm", "armed"]
+        if cone, do: assert(cone == %{target: preview.cone.target, tiles: preview.cone.tiles, armed: did == "armed"})
+        assert did == "armed" == (preview.cone != nil and number >= preview.cone.from_step)
+      end
+
+      view = Sim.view(after_turn, :a)
+      [%{tile: tile, facing: facing, cone: cone}] = view.own
+      assert {tile, facing} == {preview.end.tile, preview.end.facing}
+      assert view.visible == preview.end.sees
+
+      assert Enum.map(preview.end.chances, fn [x, y, _] -> [x, y] end) ==
+               if(preview.cone, do: preview.cone.tiles, else: [])
+
+      if preview.cone,
+        do: assert(Map.take(cone, [:target, :tiles]) == Map.take(preview.cone, [:target, :tiles])),
+        else: assert(cone == nil)
+
+      after_turn
     end
   end
 
   describe "outcome/1" do
     test "is won by the last side alive, and a draw when nobody is" do
-      state = start(["1...2"], @people, constants: certain(health: 40))
+      state = start(["1...2"], @people, constants: certain(health: 20))
       assert Sim.outcome(state) == :running
 
-      won = play(state, %{1 => steps([["shot", [4, 0]]])})
+      won = play(state, %{1 => plan!(state, 1, nil, [4, 0])})
       assert Sim.outcome(won) == {:won, :a}
 
-      draw = play(state, %{1 => steps([["shot", [4, 0]]]), 2 => steps([["shot", [0, 0]]])})
+      draw = play(state, %{1 => plan!(state, 1, nil, [4, 0]), 2 => plan!(state, 2, nil, [0, 0])})
       assert Sim.outcome(draw) == :draw
-      assert Sim.plan(draw, 1, draft([])) == {:error, :dead}
+      assert Sim.plan(draw, 1, draft(nil)) == {:error, :dead}
       assert Sim.outcome(play(draw)) == :draw
     end
   end

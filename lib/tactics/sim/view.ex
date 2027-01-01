@@ -5,7 +5,6 @@ defmodule Tactics.Sim.View do
   @moduledoc false
 
   alias Tactics.Sim.Board
-  alias Tactics.Sim.Plan
   alias Tactics.Sim.Rules
   alias Tactics.Sim.State
 
@@ -21,10 +20,7 @@ defmodule Tactics.Sim.View do
         turn: state.turn,
         side: side,
         map: board.layout,
-        own:
-          Enum.map(own, fn character ->
-            character |> own_character(cone(state, state.doors, character)) |> Map.put(:bank, character.bank)
-          end),
+        own: for(character <- own, do: own_character(character, cone_tiles(state, state.doors, character))),
         enemies: for(id <- known.seen, do: enemy(characters[id])),
         trails:
           for {id, pieces} <- Enum.sort(known.trails), not is_map_key(known.bodies, id) do
@@ -70,11 +66,9 @@ defmodule Tactics.Sim.View do
               character
               |> own_character(cones[cone_key(character, step.doors)])
               |> Map.merge(%{
-                did: step.actions |> Map.get(id, ["wait"]) |> Plan.describe(),
+                did: Map.get(step.actions, id, "idle"),
                 path: Enum.map(move.path, &to_list/1),
-                stopped: move.stopped,
-                points: character.points,
-                bank: character.bank
+                stopped: move.stopped
               })
             end),
           enemies:
@@ -100,9 +94,13 @@ defmodule Tactics.Sim.View do
     own? = characters[shot.shooter].side == side
     from? = own? or shot.shooter in known.seen
     # A squad sees the tile of each of its own, so this covers shots at them too.
-    to? = shot.arrives and to_list(shot.to) in visible
+    to? = to_list(shot.to) in visible
 
-    from = if from?, do: %{from: to_list(shot.from), shooter: shot.shooter}, else: %{from: nil, shooter: nil}
+    from =
+      if from?,
+        do: %{from: to_list(shot.from), shooter: shot.shooter, gun: shot.gun},
+        else: %{from: nil, shooter: nil, gun: nil}
+
     to = if to?, do: %{to: to_list(shot.to), target: shot.target, hit: shot.hit}, else: %{to: nil, target: nil, hit: nil}
     # The chance gives away the distance, so it is only told of the squad's own shots.
     pct = if own? and to?, do: shot.pct
@@ -121,6 +119,7 @@ defmodule Tactics.Sim.View do
             side: characters[id].side,
             tile: to_list(sighting.tile),
             facing: to_list(sighting.facing),
+            gun: sighting.gun,
             turn: sighting.turn
           }
         end,
@@ -144,31 +143,38 @@ defmodule Tactics.Sim.View do
     characters |> Map.values() |> Enum.filter(&(&1.side == side)) |> Enum.sort_by(& &1.id)
   end
 
-  defp own_character(character, cone) do
-    %{id: id, tile: tile, facing: facing, health: health} = character
-    %{id: id, tile: to_list(tile), facing: to_list(facing), health: health, alive: health > 0, cone: cone}
+  defp own_character(character, cone_tiles) do
+    character |> described() |> Map.merge(%{alive: character.health > 0, cone: cone(character.cone, cone_tiles)})
   end
 
-  defp enemy(character) do
-    %{id: id, side: side, tile: tile, facing: facing, health: health} = character
-    %{id: id, side: side, tile: to_list(tile), facing: to_list(facing), health: health}
+  defp enemy(character), do: character |> described() |> Map.put(:side, character.side)
+
+  defp described(character) do
+    %{id: id, tile: tile, facing: facing, health: health, gun: gun} = character
+    %{id: id, tile: to_list(tile), facing: to_list(facing), health: health, gun: gun}
   end
+
+  defp cone(nil, _tiles), do: nil
+  defp cone(cone, tiles), do: %{target: to_list(cone.target), tiles: tiles, armed: cone.arming == 0}
 
   defp body(character), do: %{id: character.id, side: character.side, tile: to_list(character.tile)}
 
-  defp cone_key(character, doors), do: {character.tile, character.facing, character.cone, doors}
+  defp cone_key(character, doors), do: {character.tile, character.gun, character.cone && character.cone.target, doors}
 
   defp cone_entry(state, doors, character, cones) do
     key = cone_key(character, doors)
-    {key, Map.get_lazy(cones, key, fn -> cone(state, doors, character) end)}
+    {key, Map.get_lazy(cones, key, fn -> cone_tiles(state, doors, character) end)}
   end
 
-  defp cone(_state, _doors, %{cone: nil}), do: nil
+  defp cone_tiles(_state, _doors, %{cone: nil}), do: nil
 
-  defp cone(state, doors, character) do
-    %{cone: cone} = character
-    tiles = Rules.cone_tiles(state.constants, state.board, doors, character, cone)
-    %{target: to_list(cone.target), width: cone.width, tiles: Enum.map(tiles, &to_list/1)}
+  defp cone_tiles(state, doors, character) do
+    %{constants: constants, board: board} = state
+
+    tiles =
+      Rules.cone_tiles(constants, board, doors, constants.guns[character.gun], character.tile, character.cone.target)
+
+    Enum.map(tiles, &to_list/1)
   end
 
   # From where and which way a squad looks. Who dies in a step still saw in it.

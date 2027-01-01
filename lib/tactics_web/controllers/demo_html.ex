@@ -8,7 +8,8 @@ defmodule TacticsWeb.DemoHTML do
       <h1>Demos</h1>
       <p>
         The last {@most_listed} matches, newest first. A demo is a JSON file with everything that it
-        takes to play the match again on the same build. It has no names of players.
+        takes to play the match again on the same build. It has no names of players. Demos of an older
+        format are from before the rules changed, and cannot be played again.
       </p>
       <p :if={@demos == []}>No match has been recorded yet.</p>
       <table :if={@demos != []} id="demos">
@@ -36,7 +37,7 @@ defmodule TacticsWeb.DemoHTML do
             <td>{demo.hostiles}</td>
             <td>{winner(demo.outcome)}</td>
             <td title={demo.build}>{String.slice(demo.build, 0, 7)}</td>
-            <td>{demo.format}</td>
+            <td>{demo.format}{if not demo.replays, do: " (cannot be played again)"}</td>
             <td><a href={~p"/demos/#{demo.id}"}>Download</a></td>
           </tr>
         </tbody>

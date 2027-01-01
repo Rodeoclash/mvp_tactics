@@ -38,6 +38,7 @@ defmodule Tactics.Rooms do
 
   @type action ::
           {:side, Sim.squad()}
+          | {:gun, Sim.gun_id()}
           | {:ready, boolean}
           | {:add_hostile, :sentry | :patrol | :hunter}
           | {:remove_hostile, hostile_id :: pos_integer}
@@ -62,7 +63,8 @@ defmodule Tactics.Rooms do
   def create(opts \\ []) do
     settings = :tactics |> Application.fetch_env!(__MODULE__) |> Keyword.merge(opts) |> Map.new()
     room_id = Base.encode32(:crypto.strong_rand_bytes(5), case: :lower)
-    {:ok, _} = DynamicSupervisor.start_child(Tactics.Rooms.RoomSupervisor, {Room, {room_id, settings}})
+    constants = :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants)
+    {:ok, _} = DynamicSupervisor.start_child(Tactics.Rooms.RoomSupervisor, {Room, {room_id, settings, constants}})
     {:ok, room_id}
   end
 
@@ -84,7 +86,7 @@ defmodule Tactics.Rooms do
   a side. The error is `:not_found` if the room is gone or the token is not in it.
   """
   @spec act(room_id, token, action) ::
-          :ok | {:ok, Sim.preview()} | {:error, :not_now | :full | :not_found | Sim.plan_error()}
+          :ok | {:ok, Sim.preview()} | {:error, :not_now | :full | :no_such_gun | :not_found | Sim.plan_error()}
   def act(room_id, token, action) when is_binary(room_id) and is_binary(token) do
     call(room_id, {:act, token, action})
   end

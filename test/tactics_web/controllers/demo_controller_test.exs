@@ -17,7 +17,7 @@ defmodule TacticsWeb.DemoControllerTest do
 
     for turn <- 1..2, {token, _} <- @players do
       assert_receive {^token, :planning, %{turn: ^turn}}
-      {:ok, _} = act(room, token, {:draft, draft([["go", [17, 14]]])})
+      {:ok, _} = act(room, token, {:draft, draft([17, 14])})
       :ok = act(room, token, {:ready, true})
     end
 
@@ -38,7 +38,7 @@ defmodule TacticsWeb.DemoControllerTest do
 
     cells = page |> LazyHTML.query("#demo-#{newer} td") |> Enum.map(&LazyHTML.text/1)
     today = Date.to_iso8601(Date.utc_today())
-    assert [ended, "yard01", "2", "2", "1", "1", "Nobody, a draw", "dev", "1", "Download"] = cells
+    assert [ended, "yard01", "2", "2", "1", "1", "Nobody, a draw", "dev", "2", "Download"] = cells
     assert ended =~ ~r/^#{today} \d\d:\d\d$/
 
     refute LazyHTML.text(page) =~ ~r/zebedee|quillon|wilhelmina/i
@@ -54,7 +54,7 @@ defmodule TacticsWeb.DemoControllerTest do
     file_name = "tactics-#{id}-yard01-#{Date.utc_today()}.json"
     assert get_resp_header(conn, "content-disposition") == [~s(attachment; filename="#{file_name}")]
 
-    assert %{"format" => 1, "build" => "dev", "turns" => [_, _]} = Jason.decode!(json)
+    assert %{"format" => 2, "build" => "dev", "turns" => [_, _]} = Jason.decode!(json)
     assert :ok = json |> Matches.read_demo!() |> Matches.verify()
     refute json =~ ~r/zebedee|quillon|wilhelmina/i
   end

@@ -22,7 +22,7 @@ defmodule Tactics.Matches do
   @type recorded :: %{
           # The git commit that the match was played on, or "dev"
           build: String.t(),
-          constants: keyword(non_neg_integer),
+          constants: Sim.constants(),
           # The name of a file in `priv/maps/`, without its ending
           map: String.t(),
           seed: integer,
@@ -43,7 +43,9 @@ defmodule Tactics.Matches do
           # As in `t:recorded/0`, or "unknown" for a match from before builds were recorded
           build: String.t(),
           # The version of the format of its demo
-          format: pos_integer
+          format: pos_integer,
+          # Whether that is the one of today. An older demo can be downloaded, but not played again
+          replays: boolean
         }
 
   @doc "Stores a match that has ended."

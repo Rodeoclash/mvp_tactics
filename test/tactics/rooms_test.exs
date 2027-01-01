@@ -3,7 +3,7 @@ defmodule Tactics.RoomsTest do
   use Tactics.DataCase, async: false
 
   import Tactics.RoomHelpers
-  import Tactics.SimHelpers, only: [constants: 0, draft: 1]
+  import Tactics.SimHelpers, only: [constants: 0, draft: 1, draft: 2]
 
   alias Tactics.Matches
   alias Tactics.Matches.Match
@@ -16,7 +16,7 @@ defmodule Tactics.RoomsTest do
     test "seats players up to the size of a squad and of the room" do
       room = room(team_size: 1)
       {_, [lobby: lobby]} = connect(room, "ann")
-      assert %{players: [%{id: you, name: "Ann", side: nil, ready: false, connected: true}], you: you} = lobby
+      assert %{players: [%{id: you, name: "Ann", side: nil, gun: "smg", ready: false, connected: true}], you: you} = lobby
       connect(room, "bob")
 
       assert :ok = act(room, "ann", {:side, :a})
@@ -40,6 +40,28 @@ defmodule Tactics.RoomsTest do
       assert_receive {"ann", :lobby, %{hostiles: []}}
     end
 
+    test "lets each player pick a gun, which takes back no Ready, and tells what hostiles carry" do
+      room = room()
+      {_, [lobby: lobby]} = connect(room, "ann")
+      assert lobby.guns == Sim.guns(constants())
+      connect(room, "bob")
+      for token <- ["ann", "bob"], do: :ok = act(room, token, {:side, :a})
+      for kind <- [:sentry, :patrol, :hunter], do: :ok = act(room, "ann", {:add_hostile, kind})
+      :ok = act(room, "bob", {:ready, true})
+
+      assert {:error, :no_such_gun} = act(room, "ann", {:gun, "bow"})
+      assert :ok = act(room, "ann", {:gun, "rifle"})
+      assert_receive {"bob", :lobby, %{players: [%{gun: "rifle", ready: false}, %{gun: "smg", ready: true}]} = lobby}
+      assert [%{gun: "rifle"}, %{gun: "smg"}, %{gun: "shotgun"}] = lobby.hostiles
+
+      :ok = act(room, "ann", {:ready, true})
+      assert_receive {"ann", :planning, %{view: %{own: [%{id: 1, gun: "rifle"}, %{id: 2, gun: "smg"}]}} = planning}
+      assert planning.preview.gun.id == "rifle"
+      assert planning.guns == lobby.guns
+      assert planning.constants |> Map.keys() |> Enum.sort() == [:move_max, :sight_arc_deg, :sight_range, :steps_per_turn]
+      assert {:error, :not_now} = act(room, "ann", {:gun, "smg"})
+    end
+
     test "starts when everybody is ready and two sides have somebody" do
       room = room()
       connect(room, "ann")
@@ -56,7 +78,15 @@ defmodule Tactics.RoomsTest do
       refute_received {_, :planning, _}
       assert :ok = act(room, "bob", {:ready, true})
 
-      assert_receive {"ann", :planning, %{turn: 1, you: 1, team: [%{id: 2}], names: %{1 => "Ann", 2 => "Bob"}}}
+      assert_receive {"ann", :planning,
+                      %{
+                        turn: 1,
+                        you: 1,
+                        draft: %{"move" => nil, "aim" => nil},
+                        team: [%{id: 2}],
+                        names: %{1 => "Ann", 2 => "Bob"}
+                      }}
+
       assert_receive {"bob", :planning, %{turn: 1, you: 2, seconds_left: nil}}
     end
 
@@ -80,7 +110,7 @@ defmodule Tactics.RoomsTest do
       room = room()
       start_match(room, [{"ann", :a}], [:hunter, :sentry, :patrol, :hunter, :patrol, :sentry])
 
-      {turns, outcome} = play_to_the_end(room, "ann", [["go", [17, 14]]])
+      {turns, outcome} = play_to_the_end(room, "ann", draft([17, 14]))
 
       assert_receive {"ann", :lobby, %{last_outcome: ^outcome, players: [%{ready: false}]}}
       assert %Match{id: id} = Repo.one!(Match)
@@ -105,25 +135,25 @@ defmodule Tactics.RoomsTest do
     test "takes drafts only while planning, and keeps the last one that the rules allow" do
       room = room(playback_step_ms: @long)
       connect(room, "ann")
-      assert {:error, :not_now} = act(room, "ann", {:draft, draft([["wait"]])})
+      assert {:error, :not_now} = act(room, "ann", {:draft, draft(nil)})
       start_match(room, [{"ann", :a}, {"bea", :a}, {"bob", :b}], [])
 
-      walk = draft([["go", [3, 11]]])
+      walk = draft([3, 11])
       assert {:ok, %{end: %{tile: [3, 11]}} = preview} = act(room, "ann", {:draft, walk})
       assert_receive {"bea", :team_draft, %{id: 1, preview: ^preview}}
       refute_received {"ann", :team_draft, _}
       refute_received {"bob", :team_draft, _}
 
-      assert {:error, :not_walkable} = act(room, "ann", {:draft, draft([["go", [0, 0]]])})
+      assert {:error, :not_walkable} = act(room, "ann", {:draft, draft([0, 0])})
       assert {:error, :invalid_draft} = act(room, "ann", {:draft, %{}})
-      assert {:ok, %{end: %{tile: [4, 11]}}} = act(room, "ann", {:probe, draft([["go", [4, 11]]])})
+      assert {:ok, %{end: %{tile: [4, 11]}}} = act(room, "ann", {:probe, draft([4, 11])})
       assert {:error, :not_now} = act(room, "ann", {:side, :b})
       refute_received {"bea", :team_draft, _}
 
       assert :ok = act(room, "ann", {:ready, true})
       assert_receive {"bea", :ready, %{ready: [1]}}
       refute_received {"bob", :ready, _}
-      assert {:error, :not_now} = act(room, "ann", {:draft, draft([])})
+      assert {:error, :not_now} = act(room, "ann", {:draft, draft(nil)})
       assert :ok = act(room, "ann", {:ready, false})
       assert {:ok, _} = act(room, "ann", {:draft, walk})
 
@@ -144,8 +174,8 @@ defmodule Tactics.RoomsTest do
       start_match(room, [{"ann", :a}], [:sentry])
       assert_receive {"ann", :planning, %{seconds_left: 1}}
 
-      assert {:ok, _} = act(room, "ann", {:draft, draft([["go", [4, 11]]])})
-      assert {:ok, _} = act(room, "ann", {:draft, draft([["go", [3, 11]]])})
+      assert {:ok, _} = act(room, "ann", {:draft, draft([4, 11])})
+      assert {:ok, _} = act(room, "ann", {:draft, draft([3, 11])})
       assert_receive {"ann", :action, %{steps: steps}}, 2000
       assert %{own: [%{tile: [3, 11]}]} = List.last(steps)
     end
@@ -153,7 +183,7 @@ defmodule Tactics.RoomsTest do
 
   test "hostiles are dealt in an order that follows from the seed, and the record has it" do
     kinds = List.duplicate(:sentry, 4) ++ List.duplicate(:patrol, 4)
-    people = [%{id: 1, side: :a, name: "Ann"}]
+    people = [%{id: 1, side: :a, name: "Ann", gun: "rifle"}]
 
     roster = fn seed ->
       opts = [constants: constants(), map: "yard01", max_turns: 1, seed: seed]
@@ -166,9 +196,10 @@ defmodule Tactics.RoomsTest do
     assert length(Enum.uniq(rosters)) > 1
 
     for [player | hostiles] <- rosters do
-      assert player == %{id: 1, side: :a, kind: :player}
+      assert player == %{id: 1, side: :a, kind: :player, gun: "rifle"}
       assert Enum.map(hostiles, & &1.id) == Enum.to_list(2..9)
       assert hostiles |> Enum.map(& &1.kind) |> Enum.sort() == Enum.sort(kinds)
+      assert Enum.all?(hostiles, &(&1.gun == Sim.default_gun(constants(), &1.kind)))
     end
   end
 
@@ -176,7 +207,7 @@ defmodule Tactics.RoomsTest do
     test "a player who comes back gets the place and the draft again, and strangers stay out" do
       room = room(playback_step_ms: @long)
       %{"ann" => ann} = start_match(room, [{"ann", :a}], [:sentry])
-      walk = draft([["go", [3, 11]]])
+      walk = draft([3, 11])
       {:ok, preview} = act(room, "ann", {:draft, walk})
 
       disconnect(room, ann)
@@ -197,7 +228,7 @@ defmodule Tactics.RoomsTest do
     test "a player who is away waits, and holds up nobody" do
       room = room(playback_step_ms: @long)
       %{"bea" => bea} = start_match(room, [{"ann", :a}, {"bea", :a}], [:sentry])
-      {:ok, _} = act(room, "bea", {:draft, draft([["go", [3, 12]]])})
+      {:ok, _} = act(room, "bea", {:draft, draft([3, 12])})
       :ok = act(room, "ann", {:ready, true})
       refute_received {_, :action, _}
 
@@ -214,8 +245,8 @@ defmodule Tactics.RoomsTest do
     for turn <- 1..3 do
       assert_receive {"ann", :planning, %{turn: ^turn} = planning}
       send(self(), {:seen, planning})
-      {:ok, _} = act(room, "bob", {:draft, draft([["go", [30, 11]]])})
-      {:ok, _} = act(room, "abe", {:draft, draft([["go", [3, 12]]])})
+      {:ok, _} = act(room, "bob", {:draft, draft([30, 11])})
+      {:ok, _} = act(room, "abe", {:draft, draft([3, 12])})
       for token <- ["bob", "ann", "abe"], do: :ok = act(room, token, {:ready, true})
       assert_receive {"ann", :action, action}
       send(self(), {:seen, action})
@@ -266,13 +297,13 @@ defmodule Tactics.RoomsTest do
     :ok = act(room, token, {:ready, true})
   end
 
-  defp play_to_the_end(room, token, orders, turns \\ 0) do
+  defp play_to_the_end(room, token, draft, turns \\ 0) do
     receive do
       {^token, :planning, %{turn: turn, alive: true}} ->
         assert turn == turns + 1
-        {:ok, _} = act(room, token, {:draft, draft(orders)})
+        {:ok, _} = act(room, token, {:draft, draft})
         :ok = act(room, token, {:ready, true})
-        play_to_the_end(room, token, orders, turn)
+        play_to_the_end(room, token, draft, turn)
 
       {^token, :ended, %{outcome: outcome}} ->
         {turns, outcome}

@@ -15,6 +15,7 @@ defmodule Tactics.Sim.Knowledge do
   @type sighting :: %{
           tile: Board.tile(),
           facing: Board.direction(),
+          gun: Rules.gun_id(),
           turn: non_neg_integer,
           step: non_neg_integer
         }
@@ -138,9 +139,10 @@ defmodule Tactics.Sim.Knowledge do
 
     %Percept{
       constants: state.constants,
-      board: state.board,
+      board: Board.without_places(state.board),
       turn: state.turn,
       self: character,
+      gun: state.constants.guns[character.gun],
       doors: known.doors,
       enemies: enemies,
       sightings: known.sightings,
@@ -163,7 +165,10 @@ defmodule Tactics.Sim.Knowledge do
   defp side(observer), do: observer
 
   defp put_sightings(sightings, seen, {turn, step}) do
-    Enum.reduce(seen, sightings, &Map.put(&2, &1.id, %{tile: &1.tile, facing: &1.facing, turn: turn, step: step}))
+    Enum.reduce(seen, sightings, fn character, sightings ->
+      sighting = character |> Map.take([:tile, :facing, :gun]) |> Map.merge(%{turn: turn, step: step})
+      Map.put(sightings, character.id, sighting)
+    end)
   end
 
   # A sighting of this turn stays even if its tile is in view and empty: an enemy who steps

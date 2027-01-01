@@ -16,21 +16,28 @@ defmodule Tactics.SimHelpers do
   @types "priv/types.json"
 
   # No chance involved: every shot hits.
-  @certain [hit_near_pct: 100, hit_far_pct: 100, hit_max_pct: 100, cover_penalty_pct: 0] ++
-             [moving_penalty_pct: 0, sprint_penalty_pct: 0]
+  @certain [hit_max_pct: 100, cover_penalty_pct: 0, moving_penalty_pct: 0]
 
   def constants(overrides \\ []) do
     :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants) |> Keyword.merge(overrides)
   end
 
-  def certain(overrides \\ []), do: Keyword.merge(@certain, overrides)
+  def certain(overrides \\ []) do
+    [guns: guns(%{"near_pct" => 100, "far_pct" => 100})] |> Keyword.merge(@certain) |> Keyword.merge(overrides)
+  end
+
+  @doc "The live guns, with something changed in all of them."
+  def guns(changes), do: for(gun <- constants()[:guns], do: Map.merge(gun, changes))
 
   def yard01 do
     {:ok, map} = Sim.load_map(File.read!(@yard01), File.read!(@types))
     map
   end
 
-  @doc "Options are `:constants`, `:seed`, and `:facing` of the players by id, which is east if not given."
+  @doc """
+  Options are `:constants`, `:seed`, and by id `:facing` of the players, which is east if not
+  given, and `:guns`.
+  """
   def start(rows, people, opts \\ []) do
     places = places(rows)
     ids = Enum.sort(Map.keys(people))
@@ -44,8 +51,14 @@ defmodule Tactics.SimHelpers do
 
     map = arena(rows, %{"a" => starts.(:a), "b" => starts.(:b)}, posts)
 
-    roster = Enum.map(ids, &roster_entry(&1, people[&1]))
     constants = constants(Keyword.merge([sight_arc_deg: 360], opts[:constants] || []))
+
+    roster =
+      for id <- ids do
+        entry = roster_entry(id, people[id])
+        Map.put(entry, :gun, opts[:guns][id] || Sim.default_gun(constants, entry.kind))
+      end
+
     {:ok, state} = Sim.new(constants, map, opts[:seed] || 1, roster)
     state
   end
@@ -91,20 +104,18 @@ defmodule Tactics.SimHelpers do
     map
   end
 
-  @doc "A plan from its first steps. The rest are waits."
-  def steps(steps, opts \\ []) do
-    %{"hold" => opts[:hold] || false, "steps" => steps ++ List.duplicate(["wait"], 8 - length(steps))}
-  end
+  @doc "A plan as the rules play it, from directions. It need not be one that a draft can give."
+  def way(directions, aim \\ nil), do: %{"move" => directions, "aim" => aim}
 
-  def draft(orders, opts \\ []), do: %{"hold" => opts[:hold] || false, "orders" => orders}
+  def draft(move, aim \\ nil), do: %{"move" => move, "aim" => aim}
 
-  def plan!(state, id, orders, opts \\ []) do
-    {:ok, %{plan: plan}} = Sim.plan(state, id, draft(orders, opts))
+  def plan!(state, id, move, aim \\ nil) do
+    {:ok, %{plan: plan}} = Sim.plan(state, id, draft(move, aim))
     plan
   end
 
-  def preview!(state, id, orders, opts \\ []) do
-    {:ok, %{preview: preview}} = Sim.plan(state, id, draft(orders, opts))
+  def preview!(state, id, move, aim \\ nil) do
+    {:ok, %{preview: preview}} = Sim.plan(state, id, draft(move, aim))
     preview
   end
 
@@ -114,15 +125,18 @@ defmodule Tactics.SimHelpers do
   def tile(state, id), do: Tuple.to_list(state.characters[id].tile)
   def facing(state, id), do: Tuple.to_list(state.characters[id].facing)
   def health(state, id), do: state.characters[id].health
-  def bank(state, id), do: state.characters[id].bank
+  def cone(state, id), do: state.characters[id].cone
 
   @doc "Where a character was after each step."
-  def way(trace, id), do: Enum.map(trace, &Tuple.to_list(&1.characters[id].tile))
+  def tiles(trace, id), do: Enum.map(trace, &Tuple.to_list(&1.characters[id].tile))
+
+  @doc "What a character did in each step."
+  def actions(trace, id), do: Enum.map(trace, & &1.actions[id])
 
   @doc "`{step, shooter, target}` of every shot of a turn."
   def shots(trace), do: for(step <- trace, shot <- step.shots, do: {step.step, shot.shooter, shot.target})
 
-  @doc "A turn of plans for everybody: orders for the players, rules for the hostiles."
+  @doc "A turn of plans for everybody: drawn at random for the players, rules for the hostiles."
   def random_plans(state, memories) do
     state.characters
     |> Enum.sort()
@@ -141,29 +155,19 @@ defmodule Tactics.SimHelpers do
     end)
   end
 
-  # Orders that the rules refuse are drawn again.
+  # A draft that the rules refuse is drawn again.
   defp random_plan(state, id) do
-    hold = state.characters[id].cone != nil and :rand.uniform(2) == 1
-
-    case Sim.plan(state, id, draft(random_orders(state.board), hold: hold)) do
+    case Sim.plan(state, id, random_draft(state.board)) do
       {:ok, %{plan: plan}} -> plan
       {:error, _} -> random_plan(state, id)
     end
   end
 
-  def random_orders(board) do
-    for _ <- 1..:rand.uniform(3) do
-      tile = random_tile(board)
-
-      case :rand.uniform(6) do
-        1 -> ["go", tile]
-        2 -> ["go", [div(board.width, 2), div(board.height, 2)]]
-        3 -> ["wait"]
-        4 -> ["overwatch", tile, Enum.random(["narrow", "medium", "wide"])]
-        5 -> ["shot", tile]
-        6 -> ["face", tile]
-      end
-    end
+  @doc "A move in two of three, half of them to the middle of the map, and an aim in two of three."
+  def random_draft(board) do
+    move = Enum.random([nil, random_tile(board), [div(board.width, 2), div(board.height, 2)]])
+    aim = Enum.random([nil, random_tile(board), random_tile(board)])
+    draft(move, aim)
   end
 
   def random_tile(board) do
@@ -172,10 +176,15 @@ defmodule Tactics.SimHelpers do
   end
 
   def full_roster do
-    for(id <- 1..4, do: %{id: id, side: :a, kind: :player}) ++
-      for(id <- 5..8, do: %{id: id, side: :b, kind: :player}) ++
-      for {kind, id} <- Enum.with_index([:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol], 9) do
-        %{id: id, side: :hostile, kind: kind}
-      end
+    squads = for id <- 1..8, do: {id, if(id <= 4, do: :a, else: :b), :player}
+    kinds = [:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol]
+    hostiles = for {kind, id} <- Enum.with_index(kinds, 9), do: {id, :hostile, kind}
+    guns = Enum.map(constants()[:guns], & &1["id"])
+
+    for {id, side, kind} <- squads ++ hostiles do
+      # Every gun is in each squad.
+      gun = if kind == :player, do: Enum.at(guns, rem(id, 3)), else: Sim.default_gun(constants(), kind)
+      %{id: id, side: side, kind: kind, gun: gun}
+    end
   end
 end

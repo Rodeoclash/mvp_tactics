@@ -32,6 +32,10 @@ defmodule Tactics.Sim.Board do
 
   def directions, do: @directions
 
+  @doc "The map as everybody knows it, without what says where characters start and hostiles go."
+  @spec without_places(t) :: t
+  def without_places(board), do: %{board | starts: %{a: [], b: []}, posts: [], digest: ""}
+
   def inside?(board, {x, y}), do: x >= 0 and y >= 0 and x < board.width and y < board.height
 
   def walkable?(board, tile), do: inside?(board, tile) and at(board, tile).walk

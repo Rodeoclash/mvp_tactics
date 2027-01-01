@@ -1,11 +1,17 @@
 defmodule Tactics.Sim.Hostile do
   @moduledoc false
-  # The three archetypes. They plan from a percept and their memory, with the same orders
-  # that a player gives.
+  # The three archetypes. They plan from a percept and their memory, with the same drafts that
+  # a player sends: one move, then one aim.
   #
-  # Any of them turns on the spot when it is hurt by somebody it has not seen. Apart from
-  # that, a patrol turns whose way led on after it saw somebody, and so do a sentry and a
-  # hunter who no longer face as their post does.
+  # What they do with nobody on their mind:
+  #
+  # - a sentry and a hunter stand at their post and aim the way it faces;
+  # - a patrol walks to the next waypoint of its route and aims the way it goes on from there.
+  #
+  # Somebody is on their mind from when they see an enemy until they have seen nobody for
+  # `hostile_forget_turns`. Then a sentry and a patrol stand and aim at where that was, and a
+  # hunter runs up to there first. Any of them turns round when it is hurt by somebody it has
+  # not seen.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Percept
@@ -14,8 +20,6 @@ defmodule Tactics.Sim.Hostile do
   alias Tactics.Sim.Rules
 
   @patrol_tiles 5
-  @hunter_tiles 6
-  @hunter_stand_range 6
 
   # As the map is drawn, from the top.
   @clockwise [{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}]
@@ -29,28 +33,22 @@ defmodule Tactics.Sim.Hostile do
           target: Board.tile() | nil,
           # Turns since then, or since it was hurt last if it turned
           quiet: non_neg_integer,
-          # Hunters: where it set out for its target in the turn before, if it did
-          ran_from: Board.tile() | nil,
-          # Patrols: the waypoint to go to next
-          next: non_neg_integer,
-          # Patrols: where the turn before should have ended, and the waypoint after that
-          expected: {Board.tile(), non_neg_integer} | nil
+          # Hunters: where it stood in the turn before, if it was after somebody
+          chased_from: Board.tile() | nil,
+          # Patrols: the waypoint that it goes to
+          waypoint: non_neg_integer
         }
 
   @spec plan(Percept.t(), memory | nil) :: {Plan.t(), memory}
   def plan(percept, memory) do
     %{self: self} = percept
-    memory = memory || first_memory(self)
+    memory = memory || %{health: self.health, turned: false, target: nil, quiet: 0, chased_from: nil, waypoint: 0}
     hurt? = self.health < memory.health
     memory = %{memory | health: self.health}
 
     if hurt? and not saw_anybody?(percept),
       do: turn(percept, memory),
       else: act(percept, recall(percept, memory))
-  end
-
-  defp first_memory(self) do
-    %{health: self.health, turned: false, target: nil, quiet: 0, ran_from: nil, next: 0, expected: nil}
   end
 
   # Since the plan before. Whoever was in sight then, and left with the first step, does not
@@ -64,28 +62,20 @@ defmodule Tactics.Sim.Hostile do
   # matters.
   defp turn(percept, memory) do
     eighths = if memory.turned, do: 2, else: 4
-    {face(percept, beside(percept, eighths)), %{memory | turned: true, target: nil, quiet: 0, ran_from: nil}}
+
+    {aim(percept, beside(percept, percept.self.facing, eighths)),
+     %{memory | turned: true, target: nil, quiet: 0, chased_from: nil}}
   end
 
-  # The tile in front of it after a turn. At the edge of a map there may be none to turn to,
-  # and then it is the one nearest to that.
-  defp beside(percept, eighths) do
+  # The tile next to it that is so many eighths of a turn on from a direction. At the edge of a
+  # map there may be none, and then it is the one nearest to that.
+  defp beside(percept, direction, eighths) do
     %{self: self, board: board} = percept
-    wanted = Enum.find_index(@clockwise, &(&1 == self.facing)) + eighths
+    ahead = Enum.find_index(@clockwise, &(&1 == direction)) + eighths
 
     [0, 1, -1, 2, -2, 3, -3]
-    |> Enum.map(&faced(%{self | facing: Enum.at(@clockwise, Integer.mod(wanted + &1, 8))}))
+    |> Enum.map(&in_front(%{self | facing: Enum.at(@clockwise, Integer.mod(ahead + &1, 8))}))
     |> Enum.find(&Board.inside?(board, &1))
-  end
-
-  defp act(percept, %{turned: true} = memory), do: {wait(percept), memory}
-
-  defp act(percept, memory) do
-    case percept.self.kind do
-      :sentry -> {sentry(percept, memory), memory}
-      :patrol -> patrol(percept, memory)
-      :hunter -> hunter(percept, memory)
-    end
   end
 
   defp recall(percept, memory) do
@@ -107,7 +97,7 @@ defmodule Tactics.Sim.Hostile do
     %{self: self, constants: constants} = percept
 
     memory.quiet >= constants.hostile_forget_turns and
-      (self.kind != :hunter or memory.turned or self.tile in [memory.target, memory.ran_from])
+      (self.kind != :hunter or memory.turned or self.tile == memory.chased_from)
   end
 
   # Where an enemy was seen last in the turn just played. Among several, one in sight now,
@@ -130,94 +120,123 @@ defmodule Tactics.Sim.Hostile do
     end
   end
 
-  defp sentry(percept, memory) do
-    %{self: self} = percept
+  defp act(_percept, %{turned: true} = memory), do: {Plan.empty(), memory}
 
-    cond do
-      memory.target -> watch(percept, memory.target, "narrow")
-      self.facing == self.post.facing -> watch(percept, faced(self.post), "medium")
-      true -> turn_and_watch(percept, faced(self.post), "medium")
+  defp act(percept, memory) do
+    case {percept.self.kind, memory.target} do
+      {:sentry, nil} -> {guard(percept), memory}
+      {:patrol, nil} -> patrol(percept, memory)
+      {:hunter, nil} -> {go_home(percept), %{memory | chased_from: nil}}
+      {:hunter, target} -> {hunt(percept, target), %{memory | chased_from: percept.self.tile}}
+      {_, target} -> {watch(percept, target), memory}
     end
   end
 
+  # Aims the way the post faces.
+  defp guard(percept), do: aim(percept, beside(percept, percept.self.post.facing, 0))
+
+  # Goes for one waypoint a turn, and passes over those on which it sees somebody stand.
+  defp patrol(percept, memory) do
+    %{self: self, occupied: occupied} = percept
+    route = Enum.with_index(self.post.route)
+
+    case next_waypoint(route, memory.waypoint, [self.tile | MapSet.to_list(occupied)]) do
+      nil ->
+        {guard(percept), memory}
+
+      {tile, index} ->
+        {after_it, _} = next_waypoint(route, index, [tile]) || {nil, index}
+        {walk(percept, tile, @patrol_tiles, &way_on(percept, &1, after_it)), %{memory | waypoint: index}}
+    end
+  end
+
+  # The first one from `index` on, round the route, that is not on one of the tiles.
+  defp next_waypoint(route, index, tiles) do
+    {passed, ahead} = Enum.split(route, index)
+    Enum.find(ahead ++ passed, fn {tile, _} -> tile not in tiles end)
+  end
+
+  defp go_home(percept) do
+    %{self: self} = percept
+    %{tile: home} = self.post
+    if self.tile == home, do: guard(percept), else: walk(percept, home, :infinity, fn _ -> in_front(self.post) end)
+  end
+
+  # Aims along the way that is left, or if there is none at the tile that `arrived` gives.
+  defp walk(percept, tile, tile_limit, arrived) do
+    run = compile(percept, tile, nil, tile_limit)
+    target = if run.tile == tile, do: arrived.(run), else: way_on(percept, run, tile)
+    compile(percept, tile, target, tile_limit).plan
+  end
+
+  # The next tile of the way to a tile, from where a run ends.
+  defp way_on(_percept, _run, nil), do: nil
+
+  defp way_on(percept, run, tile) do
+    {:ok, [next | _]} = Planner.path(percept, run.doors, run.tile, tile)
+    next
+  end
+
+  # Stands if the enemy is in sight and in range of its gun. Otherwise it runs, but not onto the
+  # tile itself, so that it has something to aim at.
+  defp hunt(percept, target) do
+    %{self: self, gun: gun, enemies: enemies} = percept
+    in_range? = Enum.any?(enemies, &(&1.tile == target)) and Board.within?(self.tile, target, gun.range)
+
+    case Planner.path(percept, percept.doors, self.tile, target) do
+      {:ok, [_, _ | _] = path} when not in_range? ->
+        short = length(path) - 1
+        run = compile(percept, target, nil, short)
+        compile(percept, target, towards(run.tile, target, gun.range), short).plan
+
+      # It is there, or sees somebody whom it cannot get to.
+      {:ok, _} ->
+        watch(percept, target)
+
+      {:error, :no_path} ->
+        watch(percept, target)
+    end
+  end
+
+  # A cone that already covers the target stays as it is, because another would have to arm.
+  defp watch(percept, target) do
+    %{self: self, constants: constants, board: board, doors: doors, gun: gun} = percept
+
+    cond do
+      # It walked onto the tile since. There is no way to point at it.
+      target == self.tile -> aim(percept, beside(percept, self.facing, 0))
+      self.cone && Rules.in_cone?(constants, board, doors, gun, self.tile, self.cone.target, target) -> Plan.empty()
+      true -> aim(percept, towards(self.tile, target, gun.range))
+    end
+  end
+
+  # A cone that is up with the same target stays as it is.
+  defp aim(%{self: %{cone: %{target: target}}}, target), do: Plan.empty()
+  defp aim(percept, target), do: compile(percept, nil, target, :infinity).plan
+
   # The tile in front of a post or a character.
-  defp faced(eye) do
+  defp in_front(eye) do
     %{tile: {x, y}, facing: {dx, dy}} = eye
     {x + dx, y + dy}
   end
 
-  defp patrol(percept, %{target: nil} = memory) do
-    %{self: self} = percept
-    route = self.post.route
+  # The target if it is in range, or the last tile on the line to it that is.
+  defp towards({x, y} = from, {tx, ty}, range) do
+    {dx, dy} = {tx - x, ty - y}
+    long = max(abs(dx), abs(dy))
+    on_line = fn distance, i -> Integer.floor_div(2 * distance * i + long, 2 * long) end
 
-    next =
-      case memory.expected do
-        {tile, next} when tile == self.tile -> next
-        _ -> memory.next
-      end
-
-    {passed, ahead} = Enum.split(route, next)
-    orders = Enum.map(ahead ++ passed, fn {x, y} -> ["go", [x, y]] end)
-    run = compile(percept, orders, @patrol_tiles)
-    reached = Enum.count(Enum.take_while(run.orders, & &1.complete))
-
-    {run.plan, %{memory | next: next, expected: {run.tile, rem(next + reached, length(route))}}}
+    long..1//-1
+    |> Enum.map(&{x + on_line.(dx, &1), y + on_line.(dy, &1)})
+    |> Enum.find(&Board.within?(from, &1, range))
   end
 
-  defp patrol(percept, memory), do: {watch(percept, memory.target, "medium"), memory}
-
-  defp hunter(percept, memory) do
-    %{self: self} = percept
-
-    near =
-      percept.enemies
-      |> Enum.filter(&Board.within?(self.tile, &1.tile, @hunter_stand_range))
-      |> Enum.min_by(&{Board.distance_squared(self.tile, &1.tile), &1.id}, fn -> nil end)
-
-    cond do
-      near -> {watch(percept, near.tile, "narrow"), %{memory | target: near.tile, ran_from: nil}}
-      memory.target -> {run(percept, memory.target), %{memory | ran_from: self.tile}}
-      self.tile != self.post.tile -> {run(percept, self.post.tile), %{memory | ran_from: nil}}
-      self.facing != self.post.facing -> {face(percept, faced(self.post)), %{memory | ran_from: nil}}
-      true -> {wait(percept), %{memory | ran_from: nil}}
-    end
-  end
-
-  # Holds no cone.
-  defp wait(percept), do: compile(percept, [], :infinity).plan
-
-  defp face(percept, {x, y}), do: compile(percept, [["face", [x, y]]], :infinity).plan
-
-  defp run(percept, {x, y}), do: compile(percept, [["go", [x, y]]], @hunter_tiles).plan
-
-  # Holds the cone that is up if it is the right one, or else sets it up, after turning to it
-  # if it has to.
-  defp watch(percept, target, width) do
-    %{self: self, constants: constants} = percept
-    {x, y} = target
-
-    cond do
-      self.cone == %{target: target, width: width} and Plan.empty(constants, self)["hold"] ->
-        Plan.empty(constants, self)
-
-      # It walked onto the tile since. There is no way to point a cone at it.
-      target == self.tile ->
-        wait(percept)
-
-      Rules.faces?(constants, self, target) ->
-        compile(percept, [["overwatch", [x, y], width]], :infinity).plan
-
-      true ->
-        turn_and_watch(percept, target, width)
-    end
-  end
-
-  defp turn_and_watch(percept, {x, y}, width) do
-    compile(percept, [["face", [x, y]], ["overwatch", [x, y], width]], :infinity).plan
-  end
-
-  defp compile(percept, orders, tile_limit) do
-    {:ok, run} = Planner.compile(percept, %{"hold" => false, "orders" => orders}, tile_limit)
+  defp compile(percept, move, aim, tile_limit) do
+    draft = %{"move" => to_list(move), "aim" => to_list(aim)}
+    {:ok, run} = Planner.compile(percept, draft, tile_limit)
     run
   end
+
+  defp to_list(nil), do: nil
+  defp to_list({x, y}), do: [x, y]
 end

@@ -23,6 +23,7 @@ defmodule Tactics.Sim do
   alias Tactics.Sim.Plan
   alias Tactics.Sim.Planner
   alias Tactics.Sim.Resolver
+  alias Tactics.Sim.Rules
   alias Tactics.Sim.State
   alias Tactics.Sim.View
 
@@ -42,7 +43,7 @@ defmodule Tactics.Sim do
   @type squad :: :a | :b
   @type side :: squad | :hostile
   @type kind :: :player | :sentry | :patrol | :hunter
-  @type roster :: [%{id: char_id, side: side, kind: kind}]
+  @type roster :: [%{id: char_id, side: side, kind: kind, gun: gun_id}]
 
   @typedoc "`[x, y]`"
   @type tile :: [non_neg_integer]
@@ -50,82 +51,80 @@ defmodule Tactics.Sim do
   @typedoc "`[dx, dy]`, each of -1, 0, and 1, and never both 0"
   @type direction :: [-1..1]
 
-  @typedoc ~S(`"narrow"`, `"medium"` or `"wide"`)
-  @type width :: String.t()
+  @typedoc "The `id` of one of the guns in the constants"
+  @type gun_id :: String.t()
 
   @typedoc """
-  Decoded JSON: `%{"hold" => boolean, "orders" => [order]}`. An order is one of
-
-    * `["go", tile]`. Its first steps with two more tiles of the way ahead cover both, for a
-      banked point each, until the bank is empty
-    * `["wait"]`, one step
-    * `["face", tile]`, turns to the nearest of the 8 directions
-    * `["overwatch", tile, width]`
-    * `["shot", tile]`
-
-  A cone is held, and paid for, only if the first step is a wait. Otherwise `"hold"` counts
-  as `false`.
+  The keyword list under `config :tactics, Tactics.Sim, :constants`: numbers, the ids of guns,
+  and under `:guns` a list of maps with string keys. All of it is the same after a round trip
+  through JSON, but for the names of the constants.
   """
-  @type draft :: %{String.t() => boolean | [[String.t() | tile]]}
+  @type constants :: keyword(non_neg_integer | gun_id | [map])
+
+  @type gun :: %{
+          id: gun_id,
+          name: String.t(),
+          # "narrow", "medium" or "wide"
+          cone: String.t(),
+          range: pos_integer,
+          arm: pos_integer,
+          cycle: pos_integer,
+          damage: non_neg_integer
+        }
 
   @typedoc """
-  `%{"hold" => boolean, "steps" => [step]}` with one entry for each step of the turn. It is
-  the same after a round trip through JSON. Callers have no need to look inside.
+  Decoded JSON: `%{"move" => tile | nil, "aim" => tile | nil}`. The character moves to the one
+  and then aims at the other. With neither, a cone that is up stays up. A move that is too long
+  is cut short, and one to where the character stands is none.
+  """
+  @type draft :: %{String.t() => tile | nil}
+
+  @typedoc """
+  `%{"move" => [direction], "aim" => tile | nil}`, with a direction for each tile of the way. It
+  is the same after a round trip through JSON. Callers have no need to look inside.
   """
   @type plan :: Plan.t()
 
-  @type action :: %{
-          # "move", "open", "sprint", "wait", "face", "overwatch" or "shot". A sprint is a move
-          # of two tiles
-          action: String.t(),
-          # Of a cone, a shot, or a turn
-          target: tile | nil,
-          width: width | nil
-        }
+  @typedoc ~S"""
+  What a character does in a step: `"move"`, `"open"` (a door), `"arm"` (the cone is coming
+  up), `"armed"`, or `"idle"`
+  """
+  @type action :: String.t()
 
   @typedoc "`[x, y, percent]`"
   @type chance :: [non_neg_integer]
 
   @type preview :: %{
-          # As the turn begins: `points` are those left after the upkeep
-          start: %{tile: tile, facing: direction, points: non_neg_integer, bank: non_neg_integer},
-          upkeep: non_neg_integer,
-          steps: [
+          start: %{tile: tile, facing: direction},
+          gun: gun,
+          move:
             %{
-              step: pos_integer,
-              action: String.t(),
-              target: tile | nil,
-              width: width | nil,
-              # Index of the order it belongs to, or nil for the waits that fill up the turn
-              order: non_neg_integer | nil,
-              # These four are after the step
-              tile: tile,
-              facing: direction,
-              points: non_neg_integer,
-              bank: non_neg_integer,
-              # The tiles entered: none, one, or two
+              # The tiles entered, in order
               path: [tile],
-              # Of a shot, at somebody who stands still
-              hit_pct: 0..100 | nil
+              # With those that go into opening doors
+              steps: pos_integer,
+              # false if it was cut short
+              complete: boolean
             }
-          ],
-          # One for each order. A walk is not complete if steps or points ran out on the way
-          orders: [%{steps: non_neg_integer, complete: boolean}],
-          # What carries over to the next turn
-          banks: non_neg_integer,
-          cones: [
+            | nil,
+          # One for every step of the turn, as it is after the step
+          steps: [%{step: pos_integer, action: action, tile: tile, facing: direction}],
+          cone:
             %{
               target: tile,
-              width: width,
-              # One more than a turn has steps if it is armed only for the next turn
+              # From where the plan leaves the character
+              tiles: [tile],
+              # The first step in which it is armed. More than a turn has steps if that is only in
+              # a later turn
               from_step: pos_integer,
-              # nil if it is still up when the turn ends
-              to_step: pos_integer | nil,
-              tiles: [tile]
+              # Whether it is the one that was up before
+              kept: boolean
             }
-          ],
-          # Where the orders end, what the character would see from there, and the chance to hit
-          # somebody who stands still
+            | nil,
+          # How often the cone could fire in this turn at most
+          shots: non_neg_integer,
+          # Where the turn ends, what the character would see from there, and the chance to hit
+          # somebody who stands still in the cone
           end: %{tile: tile, facing: direction, sees: [tile], chances: [chance]}
         }
 
@@ -133,19 +132,26 @@ defmodule Tactics.Sim do
           :no_such_character
           | :dead
           | :invalid_draft
-          | :no_cone
-          | :not_enough_points
-          | :no_steps_left
           | :outside_map
           | :not_walkable
           | :no_path
           | :own_tile
           | :out_of_range
-          | :out_of_arc
 
-  @type cone_view :: %{target: tile, width: width, tiles: [tile]}
+  @typedoc """
+  `armed` is whether it can fire: of a view from the first step of the turn on, and of a step
+  view in that step
+  """
+  @type cone_view :: %{target: tile, tiles: [tile], armed: boolean}
   @typedoc "As it was seen last"
-  @type ghost :: %{id: char_id, side: side, tile: tile, facing: direction, turn: non_neg_integer}
+  @type ghost :: %{
+          id: char_id,
+          side: side,
+          tile: tile,
+          facing: direction,
+          gun: gun_id,
+          turn: non_neg_integer
+        }
   @type body :: %{id: char_id, side: side, tile: tile}
   @type door :: %{tile: tile, open: boolean}
 
@@ -180,11 +186,13 @@ defmodule Tactics.Sim do
               facing: direction,
               health: non_neg_integer,
               alive: boolean,
-              bank: non_neg_integer,
+              gun: gun_id,
               cone: cone_view | nil
             }
           ],
-          enemies: [%{id: char_id, side: side, tile: tile, facing: direction, health: pos_integer}],
+          enemies: [
+            %{id: char_id, side: side, tile: tile, facing: direction, health: pos_integer, gun: gun_id}
+          ],
           ghosts: [ghost],
           trails: [%{id: char_id, side: side, pieces: [[tile]]}],
           bodies: [body],
@@ -201,10 +209,10 @@ defmodule Tactics.Sim do
               facing: direction,
               health: non_neg_integer,
               alive: boolean,
-              points: non_neg_integer,
-              bank: non_neg_integer,
+              gun: gun_id,
               cone: cone_view | nil,
               did: action,
+              # The tile entered, or none
               path: [tile],
               stopped: boolean
             }
@@ -217,6 +225,7 @@ defmodule Tactics.Sim do
               tile: tile,
               facing: direction,
               health: non_neg_integer,
+              gun: gun_id,
               from: tile | nil
             }
           ],
@@ -224,6 +233,8 @@ defmodule Tactics.Sim do
             %{
               from: tile | nil,
               shooter: char_id | nil,
+              # As little known as the shooter
+              gun: gun_id | nil,
               to: tile | nil,
               target: char_id | nil,
               hit: boolean | nil,
@@ -258,13 +269,26 @@ defmodule Tactics.Sim do
     MapFile.load(map_json, types_json)
   end
 
+  @doc "The guns that there are, in the order of the constants."
+  @spec guns(constants) :: [gun]
+  def guns(constants) when is_list(constants) do
+    for gun <- Keyword.fetch!(constants, :guns), do: gun |> Rules.gun() |> Rules.describe_gun()
+  end
+
+  @doc "What somebody carries who did not pick: a player, or a kind of hostile."
+  @spec default_gun(constants, kind) :: gun_id
+  def default_gun(constants, :player), do: Keyword.fetch!(constants, :default_gun)
+  def default_gun(constants, :sentry), do: Keyword.fetch!(constants, :sentry_gun)
+  def default_gun(constants, :patrol), do: Keyword.fetch!(constants, :patrol_gun)
+  def default_gun(constants, :hunter), do: Keyword.fetch!(constants, :hunter_gun)
+
   @doc """
   Starts a match. Start tiles and posts are dealt in the order of the roster.
 
   `constants` is the keyword list under `config :tactics, Tactics.Sim, :constants`, with
-  exactly those keys. Players belong to a squad, and the other kinds to `:hostile`.
+  exactly those keys. `guns/1` and `default_gun/2` read them for the roster. Players belong to a squad, and the other kinds to `:hostile`.
   """
-  @spec new(constants :: keyword(non_neg_integer), game_map, seed :: integer, roster) ::
+  @spec new(constants, game_map, seed :: integer, roster) ::
           {:ok, state}
           | {:error,
              {:missing_constants, [atom]}
@@ -298,11 +322,9 @@ defmodule Tactics.Sim do
     end
   end
 
-  @doc "A plan to wait all turn, holding a cone that is up if it can be paid for."
-  @spec empty_plan(state, char_id) :: plan
-  def empty_plan(%State{} = state, char_id) do
-    Plan.empty(state.constants, Map.fetch!(state.characters, char_id))
-  end
+  @doc "A plan without a move and an aim. A cone that is up stays up, and goes on arming."
+  @spec empty_plan() :: plan
+  def empty_plan, do: Plan.empty()
 
   @doc """
   The plan of a hostile, from what it sees itself and its memory. The memory is `nil` at
@@ -311,13 +333,13 @@ defmodule Tactics.Sim do
   @spec hostile_plan(state, char_id, memory) :: {plan, memory}
   def hostile_plan(%State{} = state, char_id, memory) do
     case Map.fetch!(state.characters, char_id) do
-      %{health: 0} -> {empty_plan(state, char_id), memory}
+      %{health: 0} -> {empty_plan(), memory}
       %{side: :hostile} -> state |> Knowledge.percept(char_id) |> Hostile.plan(memory)
     end
   end
 
   @doc """
-  Plays a turn. Whoever has no plan gets the one of `empty_plan/2`, and plans of the dead
+  Plays a turn. Whoever has no plan gets the one of `empty_plan/0`, and plans of the dead
   are ignored. Raises an `ArgumentError` for a plan that breaks the rules.
   """
   @spec resolve(state, plans :: %{char_id => plan}) :: %{state: state, trace: trace}

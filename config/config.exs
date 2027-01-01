@@ -41,51 +41,71 @@ config :tactics, Tactics.Sim,
   constants: [
     # Steps in a turn
     steps_per_turn: 8,
-    # Points a character gets each turn
-    points_per_turn: 8,
-    # Most unspent points that carry over to the next turn
-    bank_max: 4,
+    # Tiles that a move covers at most
+    move_max: 6,
     # Health of a character
     health: 100,
-    # Damage of a hit
-    shot_damage: 40,
-    # Tiles that a cone and a shot reach
-    weapon_range: 14,
+    # What there is to carry. `range` is in tiles, at least 2. `arm` is how many steps a cone
+    # takes to come up, and `cycle` how many steps lie between two shots. The chance to hit is
+    # `near_pct` up to `near_range` tiles and falls evenly to `far_pct` at the full range. The
+    # keys are strings, so that a recorded match has them as they are here.
+    guns: [
+      %{
+        "id" => "shotgun",
+        "name" => "Shotgun",
+        "cone" => "wide",
+        "range" => 6,
+        "arm" => 1,
+        "cycle" => 2,
+        "damage" => 60,
+        "near_pct" => 95,
+        "near_range" => 3,
+        "far_pct" => 50
+      },
+      %{
+        "id" => "smg",
+        "name" => "SMG",
+        "cone" => "medium",
+        "range" => 10,
+        "arm" => 1,
+        "cycle" => 1,
+        "damage" => 25,
+        "near_pct" => 80,
+        "near_range" => 4,
+        "far_pct" => 35
+      },
+      %{
+        "id" => "rifle",
+        "name" => "Rifle",
+        "cone" => "narrow",
+        "range" => 16,
+        "arm" => 2,
+        "cycle" => 2,
+        "damage" => 50,
+        "near_pct" => 90,
+        "near_range" => 6,
+        "far_pct" => 55
+      }
+    ],
+    # What a player carries who did not pick
+    default_gun: "smg",
+    # What each kind of hostile carries
+    sentry_gun: "rifle",
+    patrol_gun: "smg",
+    hunter_gun: "shotgun",
     # Tiles that a character sees
     sight_range: 18,
     # Width of the arc that a character sees, around the direction it faces: 90, 180, 270,
     # or 360, which sees all round
     sight_arc_deg: 180,
-    # Points that turning on the spot costs
-    face_points: 1,
-    # Chance to hit up to hit_near_range tiles
-    hit_near_pct: 90,
-    # Tiles up to which hit_near_pct holds
-    hit_near_range: 4,
-    # Chance to hit at weapon_range
-    hit_far_pct: 40,
     # Taken off for a target in cover
     cover_penalty_pct: 30,
     # Taken off for a target that moved in the step
     moving_penalty_pct: 20,
-    # Taken off for a target that sprinted in the step
-    sprint_penalty_pct: 35,
     # Lower bound of the chance to hit
     hit_min_pct: 5,
     # Upper bound of the chance to hit
     hit_max_pct: 95,
-    # Steps and points to set up a narrow cone
-    cone_narrow_setup: 1,
-    # Steps and points to set up a medium cone
-    cone_medium_setup: 2,
-    # Steps and points to set up a wide cone
-    cone_wide_setup: 3,
-    # Points to hold a narrow cone for a turn
-    cone_narrow_upkeep: 5,
-    # Points to hold a medium cone for a turn
-    cone_medium_upkeep: 6,
-    # Points to hold a wide cone for a turn
-    cone_wide_upkeep: 7,
     # Turns without seeing anybody after which a hostile goes back to what it did
     hostile_forget_turns: 2
   ]

@@ -28,11 +28,13 @@ defmodule Tactics.Rooms.Match do
                 turns: []
               ]
 
-  @type person :: %{id: Sim.char_id(), side: Sim.squad(), name: String.t()}
+  @type person :: %{id: Sim.char_id(), side: Sim.squad(), name: String.t(), gun: Sim.gun_id()}
 
   # Those that the client needs for labels.
-  @shown_constants [:steps_per_turn, :points_per_turn, :sight_arc_deg, :weapon_range, :sight_range] ++
-                     [:face_points, :cone_narrow_setup, :cone_medium_setup, :cone_wide_setup]
+  @shown_constants [:steps_per_turn, :move_max, :sight_arc_deg, :sight_range]
+
+  # Keeps a cone that is up.
+  @empty_draft %{"move" => nil, "aim" => nil}
 
   @doc """
   `people` are numbered from 1. The hostiles get the numbers after them, and with those their
@@ -42,10 +44,10 @@ defmodule Tactics.Rooms.Match do
   def start(people, kinds, opts) do
     hostiles =
       for {kind, id} <- kinds |> deal(Keyword.fetch!(opts, :seed)) |> Enum.with_index(length(people) + 1) do
-        %{id: id, side: :hostile, kind: kind}
+        %{id: id, side: :hostile, kind: kind, gun: Sim.default_gun(opts[:constants], kind)}
       end
 
-    roster = Enum.map(people, &%{id: &1.id, side: &1.side, kind: :player}) ++ hostiles
+    roster = Enum.map(people, &%{id: &1.id, side: &1.side, kind: :player, gun: &1.gun}) ++ hostiles
     labels = Map.merge(Map.new(people, &{&1.id, &1.name}), Map.new(hostiles, &{&1.id, "H#{&1.id}"}))
 
     match = struct!(__MODULE__, [roster: roster, labels: labels] ++ opts)
@@ -75,9 +77,8 @@ defmodule Tactics.Rooms.Match do
 
     drafts =
       Map.new(living(match), fn id ->
-        draft = %{"hold" => Sim.empty_plan(state, id)["hold"], "orders" => []}
-        {:ok, planned} = Sim.plan(state, id, draft)
-        {id, Map.put(planned, :draft, draft)}
+        {:ok, planned} = Sim.plan(state, id, @empty_draft)
+        {id, Map.put(planned, :draft, @empty_draft)}
       end)
 
     %{match | drafts: drafts}
@@ -105,13 +106,13 @@ defmodule Tactics.Rooms.Match do
 
   def ready?(match, id), do: id in match.ready
 
-  @doc "Plays the turn. Players who are not `connected` wait, whatever they had planned."
+  @doc "Plays the turn. Players who are not `connected` stay, with their cone if one is up, whatever they had planned."
   def resolve(match, connected) do
     %{state: state, drafts: drafts, memories: memories, turns: turns} = match
 
     plans =
       Map.new(drafts, fn {id, %{plan: plan}} ->
-        {id, if(id in connected, do: plan, else: Sim.empty_plan(state, id))}
+        {id, if(id in connected, do: plan, else: Sim.empty_plan())}
       end)
 
     hostile = for %{id: id, side: :hostile} <- match.roster, do: {id, Sim.hostile_plan(state, id, memories[id])}
@@ -153,6 +154,7 @@ defmodule Tactics.Rooms.Match do
       max_turns: match.max_turns,
       max_health: match.constants[:health],
       constants: Map.new(Keyword.take(match.constants, @shown_constants)),
+      guns: Sim.guns(match.constants),
       you: id,
       alive: own != nil,
       names: names(match, [view]),

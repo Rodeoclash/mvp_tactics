@@ -7,6 +7,7 @@ defmodule Tactics.Rooms.Room do
 
   alias Tactics.Matches
   alias Tactics.Rooms.Match
+  alias Tactics.Sim
 
   require Logger
 
@@ -17,15 +18,17 @@ defmodule Tactics.Rooms.Room do
 
   def via(room_id), do: {:via, Registry, {Tactics.Rooms.Registry, room_id}}
 
-  def start_link({room_id, settings}) do
-    GenServer.start_link(__MODULE__, {room_id, settings}, name: via(room_id))
+  def start_link({room_id, settings, constants}) do
+    GenServer.start_link(__MODULE__, {room_id, settings, constants}, name: via(room_id))
   end
 
   @impl true
-  def init({room_id, settings}) do
+  def init({room_id, settings, constants}) do
     state = %{
       id: room_id,
       settings: settings,
+      # Of the rules
+      constants: constants,
       # By token
       players: %{},
       hostiles: [],
@@ -60,6 +63,7 @@ defmodule Tactics.Rooms.Room do
           token: token,
           name: name,
           side: nil,
+          gun: Sim.default_gun(state.constants, :player),
           ready: false,
           pid: nil,
           monitor: nil,
@@ -195,6 +199,17 @@ defmodule Tactics.Rooms.Room do
     end
   end
 
+  # Nobody else has to think again for that, so Ready stays.
+  defp act({:gun, gun}, player, %{match: nil} = state) do
+    if Enum.any?(Sim.guns(state.constants), &(&1.id == gun)) do
+      state = put_player(%{player | gun: gun}, state)
+      announce_lobby(state)
+      {:ok, state}
+    else
+      {{:error, :no_such_gun}, state}
+    end
+  end
+
   defp act({:add_hostile, kind}, _player, %{match: nil} = state) when kind in @kinds do
     %{hostiles: hostiles, next_id: id, settings: settings} = state
 
@@ -295,10 +310,11 @@ defmodule Tactics.Rooms.Room do
       you: player.id,
       players:
         for(
-          %{id: id, name: name, side: side, ready: ready, pid: pid} <- players(state),
-          do: %{id: id, name: name, side: side, ready: ready, connected: pid != nil}
+          %{id: id, name: name, side: side, gun: gun, ready: ready, pid: pid} <- players(state),
+          do: %{id: id, name: name, side: side, gun: gun, ready: ready, connected: pid != nil}
         ),
-      hostiles: state.hostiles,
+      hostiles: Enum.map(state.hostiles, &Map.put(&1, :gun, Sim.default_gun(state.constants, &1.kind))),
+      guns: Sim.guns(state.constants),
       can_start: can_start?(state),
       last_outcome: state.last_outcome
     }
@@ -307,8 +323,7 @@ defmodule Tactics.Rooms.Room do
   ## The match
 
   defp start_match(state) do
-    %{settings: settings, hostiles: hostiles} = state
-    constants = :tactics |> Application.fetch_env!(Tactics.Sim) |> Keyword.fetch!(:constants)
+    %{settings: settings, constants: constants, hostiles: hostiles} = state
 
     seated =
       state
@@ -317,7 +332,7 @@ defmodule Tactics.Rooms.Room do
       |> Enum.with_index(1)
       |> Enum.map(fn {player, char_id} -> %{player | char_id: char_id} end)
 
-    people = Enum.map(seated, &%{id: &1.char_id, side: &1.side, name: &1.name})
+    people = Enum.map(seated, &%{id: &1.char_id, side: &1.side, name: &1.name, gun: &1.gun})
 
     match =
       Match.start(people, Enum.map(hostiles, & &1.kind),

@@ -7,7 +7,7 @@ defmodule Tactics.Matches.Match do
 
   # The version of the shape of a demo, and of `constants`, `roster`, and `turns`. Count it up
   # when that changes.
-  @format 1
+  @format 2
 
   # In the order of the file, so that whoever opens one sees first what it is.
   @demo_fields [:format, :build, :map, :seed, :outcome, :constants, :roster, :turns]
@@ -63,8 +63,9 @@ defmodule Tactics.Matches.Match do
       outcome: record_outcome(outcome),
       constants: constants |> Enum.sort() |> Enum.map(fn {key, value} -> {String.to_atom(key), value} end),
       roster:
-        Enum.map(roster, fn %{"id" => id, "side" => side, "kind" => kind} ->
-          %{id: id, side: Map.fetch!(@sides, side), kind: Map.fetch!(@kinds, kind)}
+        Enum.map(roster, fn %{"id" => id, "side" => side, "kind" => kind} = entry ->
+          # There were no guns in format 1.
+          %{id: id, side: Map.fetch!(@sides, side), kind: Map.fetch!(@kinds, kind), gun: entry["gun"]}
         end),
       turns:
         Enum.map(turns, fn %{"plans" => plans, "hash" => hash} ->
@@ -76,13 +77,14 @@ defmodule Tactics.Matches.Match do
   @doc "`row` has the fields of a match but `turns`, which is how many there are."
   @spec to_summary(map) :: map
   def to_summary(row) do
-    %{roster: roster, outcome: outcome, inserted_at: ended_at} = row
+    %{roster: roster, outcome: outcome, inserted_at: ended_at, format: format} = row
     sizes = Enum.frequencies_by(roster, & &1["side"])
 
     row
     |> Map.take([:id, :format, :build, :map, :turns])
     |> Map.merge(%{
       ended_at: ended_at,
+      replays: format == @format,
       squads: %{a: Map.get(sizes, "a", 0), b: Map.get(sizes, "b", 0)},
       hostiles: Map.get(sizes, "hostile", 0),
       outcome: record_outcome(outcome)

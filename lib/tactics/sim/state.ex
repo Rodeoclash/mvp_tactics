@@ -17,8 +17,11 @@ defmodule Tactics.Sim.State do
           tile: Board.tile(),
           facing: Board.direction(),
           health: non_neg_integer,
-          bank: non_neg_integer,
-          cone: Rules.cone() | nil,
+          gun: Rules.gun_id(),
+          # Steps until the gun can fire again
+          reload: non_neg_integer,
+          # `arming` is how many steps it still takes to come up
+          cone: %{target: Board.tile(), arming: non_neg_integer} | nil,
           post: Board.post() | nil
         }
 
@@ -38,7 +41,7 @@ defmodule Tactics.Sim.State do
   @spec new(keyword, Board.t(), integer, [map]) :: {:ok, t} | {:error, term}
   def new(constants, board, seed, roster) do
     with {:ok, constants} <- Rules.constants(constants),
-         :ok <- check_roster(roster),
+         :ok <- check_roster(roster, constants.guns),
          {:ok, characters} <- place(roster, board, constants) do
       doors = MapSet.new()
 
@@ -55,21 +58,22 @@ defmodule Tactics.Sim.State do
     end
   end
 
-  defp check_roster([_ | _] = roster) do
+  defp check_roster([_ | _] = roster, guns) do
     ids = Enum.map(roster, & &1[:id])
 
-    if Enum.all?(roster, &valid_entry?/1) and ids == Enum.uniq(ids),
+    if Enum.all?(roster, &valid_entry?(&1, guns)) and ids == Enum.uniq(ids),
       do: :ok,
       else: {:error, :invalid_roster}
   end
 
-  defp check_roster(_), do: {:error, :invalid_roster}
+  defp check_roster(_, _guns), do: {:error, :invalid_roster}
 
-  defp valid_entry?(%{id: id, side: side, kind: kind}) when is_integer(id) and id > 0 do
-    (side in [:a, :b] and kind == :player) or (side == :hostile and kind in [:sentry, :patrol, :hunter])
+  defp valid_entry?(%{id: id, side: side, kind: kind, gun: gun}, guns) when is_integer(id) and id > 0 do
+    is_map_key(guns, gun) and
+      ((side in [:a, :b] and kind == :player) or (side == :hostile and kind in [:sentry, :patrol, :hunter]))
   end
 
-  defp valid_entry?(_), do: false
+  defp valid_entry?(_, _guns), do: false
 
   defp place(roster, board, constants) do
     places = Map.put(board.starts, :hostile, board.posts)
@@ -82,11 +86,11 @@ defmodule Tactics.Sim.State do
 
         [place | rest] ->
           character =
-            Map.merge(Map.take(entry, [:id, :side, :kind]), %{
+            Map.merge(Map.take(entry, [:id, :side, :kind, :gun]), %{
               tile: place.tile,
               facing: place.facing,
               health: constants.health,
-              bank: 0,
+              reload: 0,
               cone: nil,
               post: if(entry.side == :hostile, do: place)
             })
