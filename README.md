@@ -58,7 +58,7 @@ The server only pulls and runs the image; it builds nothing. The image runs the 
 
 | What | Value |
 | --- | --- |
-| Public domain | `mvp-tactics.richardson.co.nz`, an A record in Route 53 |
+| Public domain | `mvp-isometric.richardson.co.nz`, an A record in Route 53 |
 | Coolify team and server | team "Samuel Richardson", server `personal` |
 | GitHub repository, `<owner>/<repo>` | `Rodeoclash/mvp_tactics` |
 
