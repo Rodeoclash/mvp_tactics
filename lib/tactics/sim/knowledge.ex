@@ -1,0 +1,182 @@
+defmodule Tactics.Sim.Knowledge do
+  @moduledoc false
+  # What each observer knows. A squad is one observer, and every hostile is one of its own.
+  # It is kept in the match state, and brought up to date after the moves of every step.
+
+  alias Tactics.Sim.Board
+  alias Tactics.Sim.Percept
+  alias Tactics.Sim.Rules
+
+  @type id :: pos_integer
+  @type observer :: :a | :b | id
+  @type moment :: {turn :: non_neg_integer, step :: non_neg_integer}
+  @type sighting :: %{tile: Board.tile(), turn: non_neg_integer, step: non_neg_integer}
+  @type known :: %{
+          # Living enemies in sight, by id
+          seen: [id],
+          # Where every enemy was seen last, those in sight included
+          sightings: %{id => sighting},
+          # The way of each enemy in the turn just played, in pieces, latest first
+          trails: %{id => [[Board.tile()]]},
+          # Doors known to be open
+          doors: Board.open(),
+          # Enemies known to be dead, and where they lie
+          bodies: %{id => Board.tile()}
+        }
+  @type t :: %{observer => known}
+
+  def observer(%{side: :hostile, id: id}), do: id
+  def observer(%{side: side}), do: side
+
+  @spec new(Rules.constants(), Board.t(), Board.open(), map) :: t
+  def new(constants, board, doors, characters) do
+    nothing = %{seen: [], sightings: %{}, trails: %{}, doors: MapSet.new(), bodies: %{}}
+
+    characters
+    |> Map.new(fn {_, character} -> {observer(character), nothing} end)
+    |> observe(constants, board, doors, characters, {0, constants.steps_per_turn})
+  end
+
+  @doc "A turn begins with the enemies that are in sight now. Trails start anew from them."
+  @spec begin_turn(t, map, turn :: pos_integer) :: t
+  def begin_turn(knowledge, characters, turn) do
+    Map.new(knowledge, fn {observer, known} ->
+      seen = Enum.map(known.seen, &characters[&1])
+
+      {observer,
+       %{
+         known
+         | sightings: put_sightings(known.sightings, seen, {turn, 0}),
+           trails: Map.new(seen, &{&1.id, [[&1.tile]]})
+       }}
+    end)
+  end
+
+  @doc "Takes in what everyone sees, after the moves of a step."
+  @spec observe(t, Rules.constants(), Board.t(), Board.open(), map, moment) :: t
+  def observe(knowledge, constants, board, doors, characters, moment) do
+    groups = groups(characters)
+    dead = for {_, character} <- characters, character.health == 0, do: character
+
+    Map.new(knowledge, fn {observer, known} ->
+      members = Map.get(groups, observer, [])
+      sees? = fn tile -> Enum.any?(members, &Board.sees?(board, doors, &1.tile, tile, constants.sight_range)) end
+      seen = seen(members, groups, sees?)
+
+      {observer,
+       %{
+         seen: Enum.map(seen, & &1.id),
+         sightings: known.sightings |> put_sightings(seen, moment) |> drop_disproved(seen, sees?, moment),
+         trails: put_trails(known, seen),
+         doors: for(door <- doors, not MapSet.member?(known.doors, door), sees?.(door), into: known.doors, do: door),
+         bodies:
+           for(
+             body <- dead,
+             side(observer) != body.side,
+             not is_map_key(known.bodies, body.id),
+             sees?.(body.tile),
+             into: known.bodies,
+             do: {body.id, body.tile}
+           )
+       }}
+    end)
+  end
+
+  @doc "Enemies who died in a step in sight of an observer are known to be dead."
+  @spec witness(t, map, died :: [id]) :: t
+  def witness(knowledge, _characters, []), do: knowledge
+
+  def witness(knowledge, characters, died) do
+    Map.new(knowledge, fn {observer, known} ->
+      bodies = for id <- died, id in known.seen, into: known.bodies, do: {id, characters[id].tile}
+      {observer, %{known | bodies: bodies}}
+    end)
+  end
+
+  @doc "A turn is over: who is in sight now, with the eyes of those still alive."
+  @spec settle(t, Rules.constants(), Board.t(), Board.open(), map) :: t
+  def settle(knowledge, constants, board, doors, characters) do
+    groups = groups(characters)
+
+    Map.new(knowledge, fn {observer, known} ->
+      members = Map.get(groups, observer, [])
+
+      seen =
+        Enum.filter(known.seen, fn id ->
+          enemy = characters[id]
+
+          enemy.health > 0 and
+            Enum.any?(members, &Board.sees?(board, doors, &1.tile, enemy.tile, constants.sight_range))
+        end)
+
+      {observer, %{known | seen: seen}}
+    end)
+  end
+
+  @doc "All that a character may plan from: what its observer knows, and nothing else."
+  @spec percept(state :: map, id) :: Percept.t()
+  def percept(state, id) do
+    character = Map.fetch!(state.characters, id)
+    observer = observer(character)
+    known = Map.fetch!(state.knowledge, observer)
+
+    friends =
+      for {_, friend} <- state.characters,
+          friend.health > 0 and friend.side == character.side and friend.id != id,
+          # A hostile is not told where the others are. It has to see them.
+          character.side != :hostile or
+            Board.sees?(state.board, state.doors, character.tile, friend.tile, state.constants.sight_range),
+          do: friend.tile
+
+    enemies = for enemy <- known.seen, do: %{id: enemy, tile: state.characters[enemy].tile}
+
+    %Percept{
+      constants: state.constants,
+      board: state.board,
+      turn: state.turn,
+      self: character,
+      doors: known.doors,
+      enemies: enemies,
+      sightings: known.sightings,
+      occupied: MapSet.new(friends ++ Enum.map(enemies, & &1.tile))
+    }
+  end
+
+  defp groups(characters) do
+    characters |> Map.values() |> Enum.filter(&(&1.health > 0)) |> Enum.group_by(&observer/1)
+  end
+
+  defp seen([], _groups, _sees?), do: []
+
+  defp seen([%{side: side} | _], groups, sees?) do
+    enemies = for {_, group} <- groups, enemy <- group, enemy.side != side, sees?.(enemy.tile), do: enemy
+    Enum.sort_by(enemies, & &1.id)
+  end
+
+  defp side(observer) when is_integer(observer), do: :hostile
+  defp side(observer), do: observer
+
+  defp put_sightings(sightings, seen, {turn, step}) do
+    Enum.reduce(seen, sightings, &Map.put(&2, &1.id, %{tile: &1.tile, turn: turn, step: step}))
+  end
+
+  # A sighting of this turn stays even if its tile is in view and empty: an enemy who steps
+  # out of sight nearly always leaves a tile that is still in sight.
+  defp drop_disproved(sightings, seen, sees?, {turn, _}) do
+    in_sight = Enum.map(seen, & &1.id)
+
+    Map.reject(sightings, fn {id, sighting} ->
+      sighting.turn < turn and id not in in_sight and sees?.(sighting.tile)
+    end)
+  end
+
+  defp put_trails(known, seen) do
+    Enum.reduce(seen, known.trails, fn %{id: id, tile: tile}, trails ->
+      case {id in known.seen, trails[id]} do
+        {true, [[^tile | _] | _]} -> trails
+        {true, [piece | pieces]} -> Map.put(trails, id, [[tile | piece] | pieces])
+        {_, pieces} -> Map.put(trails, id, [[tile] | pieces || []])
+      end
+    end)
+  end
+end

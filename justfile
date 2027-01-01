@@ -40,6 +40,10 @@ e2e *args:
 # Every test suite
 test-all: test e2e
 
+# Time a turn, a preview, a hostile, and a view
+bench:
+    {{ app }} mix run --no-start bench/sim.exs
+
 # Every static check
 check:
     {{ app }} mix format --check-formatted
