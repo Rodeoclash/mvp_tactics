@@ -110,6 +110,7 @@ Settings, environment variables, and rollback are in the "Deploy" section of `RE
 - **The image is named after the repository,** in lower case. `.github/workflows/cd.yml` and `scripts/deploy.sh` both derive it from `GITHUB_REPOSITORY`; do not write it out.
 - **What the workflows need:** the Actions secret `COOLIFY_TOKEN` and the variables `COOLIFY_APP_UUID` and `DEPLOY_HOST`.
 - **Where it runs:** https://mvp-isometric.richardson.co.nz, on the server `personal` of the Coolify team "Samuel Richardson", next to the FPS prototype. The team "Vodon" is unrelated; never touch it. The repository is `Rodeoclash/mvp_tactics`.
+- **The server is small:** 1 GB of memory, one CPU, no swap (measured 1 January 2027). A deploy runs the old and the new container side by side, and with everything else on the server that filled the memory: deploys took 4 to 15 minutes and the site did not answer for minutes. The FPS prototype (`fps-game-mvp`) was stopped in Coolify for that reason, on the owner's word. Do not start it again without asking.
 
 | File | What it is |
 | --- | --- |
