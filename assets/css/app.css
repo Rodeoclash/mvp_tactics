@@ -1,4 +1,31 @@
 body {
-  margin: 2rem;
+  margin: 0;
   font-family: system-ui, sans-serif;
+}
+
+main {
+  padding: 1rem 2rem;
+}
+
+#match {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 0;
+}
+
+#match-header {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  height: 2.5rem;
+  padding: 0 1rem;
+}
+
+/* The hook fills it, and needs a size that does not depend on what is in it. */
+#board {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 2.5rem);
+  overflow: hidden;
 }

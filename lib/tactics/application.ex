@@ -8,6 +8,7 @@ defmodule Tactics.Application do
     children = [
       Tactics.Repo,
       {Phoenix.PubSub, name: Tactics.PubSub},
+      Tactics.Rooms.Supervisor,
       TacticsWeb.Endpoint
     ]
 

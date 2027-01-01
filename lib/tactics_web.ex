@@ -3,6 +3,7 @@ defmodule TacticsWeb do
   The entrypoint for defining the web interface:
 
       use TacticsWeb, :live_view
+      use TacticsWeb, :controller
       use TacticsWeb, :html
   """
 
@@ -15,6 +16,16 @@ defmodule TacticsWeb do
       import Phoenix.Controller
       import Phoenix.LiveView.Router
       import Plug.Conn
+    end
+  end
+
+  def controller do
+    quote do
+      use Phoenix.Controller, formats: [:html]
+
+      import Plug.Conn
+
+      unquote(verified_routes())
     end
   end
 

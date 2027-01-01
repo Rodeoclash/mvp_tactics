@@ -1,9 +1,12 @@
 defmodule TacticsWeb.HomeLiveTest do
   use TacticsWeb.ConnCase, async: true
 
-  test "says that the harness is not built yet", %{conn: conn} do
-    {:ok, _view, html} = live(conn, ~p"/")
+  test "creates a room and goes there", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/")
 
-    assert html =~ "The harness is not built yet."
+    assert {:error, {:live_redirect, %{to: "/r/" <> _ = path}}} = view |> element("#create-room") |> render_click()
+
+    {:ok, room, _html} = live(conn, path)
+    assert has_element?(room, "#name-form")
   end
 end

@@ -37,17 +37,20 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 | Event | Payload | When |
 | --- | --- | --- |
 | `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, ready, connected}], hostiles: [%{id, kind}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
-| `:planning` | `%{turn, max_turns, you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
+| `:planning` | `%{turn, max_turns, max_health, you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
 | `:team_draft` | `%{id, preview}` | a teammate's draft changed |
 | `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
-| `:action` | `%{turn, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one |
+| `:action` | `%{turn, names, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one, after the `:planning` of that turn |
 | `:ended` | `%{outcome: :draw \| {:won, side}, view}` | after the last action phase. A `:lobby` follows |
+| `:replaced` | `%{}` | to the old connection, when a second one with the same token takes over. Nothing follows. The page handles it, not the hook |
 
 - `you` is nil for nobody; a player without a side cannot be in a match. `alive: false` means a dead player who watches.
 - `names` labels every character the squad may see: the names of players, and `H<id>` for hostiles.
 - `draft` and `preview` are the player's own, as the room holds them: an empty draft (`%{"hold" => <whether a cone is up and can be paid for>, "orders" => []}`) as a turn begins.
 - `team` has the previews of the living teammates, never of anybody else.
-- `seconds_left` is nil when `planning_seconds` is 0.
+- `seconds_left` is nil when `planning_seconds` is 0, and on a join during an action phase. The `:planning` sent then has the view that the turn began with.
+- `max_health` is the constant `health`.
+- `names` of an `:action` labels the characters in its steps. Merge it into the names of the `:planning`.
 - The room waits `length(steps) * step_ms` plus a short pause before the next `:planning`.
 - The view in `:planning` is the state after the turn before, so the client can lay the playback to rest there.
 
@@ -63,7 +66,7 @@ The hook is named `Board`, on an element with `id="board"` and `phx-update="igno
 | --- | --- |
 | `planning` | the `:planning` payload of section 2, as JSON (`names` keyed by the id as a string) |
 | `team_draft` | `{id, preview}` |
-| `action` | `{turn, steps, step_ms}` |
+| `action` | `{turn, names, steps, step_ms}`, where `names` adds to those of `planning` |
 | `ended` | `{outcome: "draw" \| "a" \| "b" \| "hostile", view}` |
 
 ### 3.2 From the hook to the server (`pushEvent`, each with a reply)

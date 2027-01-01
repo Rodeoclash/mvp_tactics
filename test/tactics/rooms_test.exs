@@ -1,0 +1,261 @@
+defmodule Tactics.RoomsTest do
+  # Not async: a room writes its match to the database from its own process.
+  use Tactics.DataCase, async: false
+
+  import Tactics.RoomHelpers
+  import Tactics.SimHelpers, only: [draft: 1]
+
+  alias Tactics.Matches
+  alias Tactics.Matches.Match
+  alias Tactics.Rooms
+  alias Tactics.Sim
+
+  @long 60_000
+
+  describe "the lobby" do
+    test "seats players up to the size of a squad and of the room" do
+      room = room(team_size: 1)
+      {_, [lobby: lobby]} = connect(room, "ann")
+      assert %{players: [%{id: you, name: "Ann", side: nil, ready: false, connected: true}], you: you} = lobby
+      connect(room, "bob")
+
+      assert :ok = Rooms.act(room, "ann", {:side, :a})
+      assert {:error, :full} = Rooms.act(room, "bob", {:side, :a})
+      assert :ok = Rooms.act(room, "bob", {:side, :b})
+      assert_receive {"ann", :lobby, %{players: [%{side: :a}, %{side: :b}], can_start: true}}
+
+      assert {:error, :full} = Rooms.join(room, "cat", "Cat", self())
+      assert :ok = Rooms.act(room, "bob", :leave)
+      assert {:ok, _} = Rooms.join(room, "cat", "Cat", self())
+    end
+
+    test "takes hostiles up to the limit, and gives them back" do
+      room = room(max_hostiles: 1)
+      connect(room, "ann")
+
+      assert :ok = Rooms.act(room, "ann", {:add_hostile, :hunter})
+      assert {:error, :full} = Rooms.act(room, "ann", {:add_hostile, :sentry})
+      assert_receive {"ann", :lobby, %{hostiles: [%{id: id, kind: :hunter}]}}
+      assert :ok = Rooms.act(room, "ann", {:remove_hostile, id})
+      assert_receive {"ann", :lobby, %{hostiles: []}}
+    end
+
+    test "starts when everybody is ready and two sides have somebody" do
+      room = room()
+      connect(room, "ann")
+      connect(room, "bob")
+
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:ready, true})
+      for token <- ["ann", "bob"], do: :ok = Rooms.act(room, token, {:side, :a})
+      for token <- ["ann", "bob"], do: :ok = Rooms.act(room, token, {:ready, true})
+      refute_received {_, :planning, _}
+
+      # Another setup takes back Ready, so nobody is rushed into it.
+      assert :ok = Rooms.act(room, "ann", {:add_hostile, :sentry})
+      assert :ok = Rooms.act(room, "ann", {:ready, true})
+      refute_received {_, :planning, _}
+      assert :ok = Rooms.act(room, "bob", {:ready, true})
+
+      assert_receive {"ann", :planning, %{turn: 1, you: 1, team: [%{id: 2}], names: %{1 => "Ann", 2 => "Bob"}}}
+      assert_receive {"bob", :planning, %{turn: 1, you: 2, seconds_left: nil}}
+    end
+
+    test "knows only its own players, and closes when nobody has been there for a while" do
+      assert {:error, :not_found} = Rooms.join("nowhere", "ann", "Ann", self())
+
+      room = room(empty_room_ttl_seconds: 1)
+      assert {:error, :not_found} = Rooms.act(room, "ann", :leave)
+      {ann, _} = connect(room, "ann")
+      monitor = Process.monitor(room_pid(room))
+
+      refute_receive {:DOWN, ^monitor, _, _, _}, 1200
+      disconnect(room, ann)
+      assert_receive {:DOWN, ^monitor, _, _, :normal}, 2000
+      assert {:error, :not_found} = Rooms.join(room, "ann", "Ann", self())
+    end
+  end
+
+  describe "a match" do
+    test "of one player against hostiles runs to its end, and is recorded" do
+      room = room()
+      start_match(room, [{"ann", :a}], [:hunter, :sentry, :patrol, :hunter, :patrol, :sentry])
+
+      {turns, outcome} = play_to_the_end(room, "ann", [["go", [17, 14]]])
+
+      assert_receive {"ann", :lobby, %{last_outcome: ^outcome, players: [%{ready: false}]}}
+      assert %Match{id: id} = Repo.one!(Match)
+      assert {:ok, %{outcome: ^outcome, turns: recorded}} = Matches.fetch(id)
+      assert length(recorded) == turns
+      assert :ok = Matches.verify(id)
+
+      # The room can be played again.
+      assert :ok = Rooms.act(room, "ann", {:ready, true})
+      assert_receive {"ann", :planning, %{turn: 1}}
+    end
+
+    test "is a draw after the last turn" do
+      room = room(max_turns: 2)
+      start_match(room, [{"ann", :a}, {"bob", :b}], [])
+      for _ <- 1..2, token <- ["ann", "bob"], do: wait_and_ready(room, token)
+
+      assert_receive {"ann", :ended, %{outcome: :draw, view: %{side: :a, turn: 3}}}
+      assert_receive {"bob", :ended, %{outcome: :draw, view: %{side: :b}}}
+    end
+
+    test "takes drafts only while planning, and keeps the last one that the rules allow" do
+      room = room(playback_step_ms: @long)
+      connect(room, "ann")
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:draft, draft([["wait"]])})
+      start_match(room, [{"ann", :a}, {"bea", :a}, {"bob", :b}], [])
+
+      walk = draft([["go", [3, 11]]])
+      assert {:ok, %{end: %{tile: [3, 11]}} = preview} = Rooms.act(room, "ann", {:draft, walk})
+      assert_receive {"bea", :team_draft, %{id: 1, preview: ^preview}}
+      refute_received {"ann", :team_draft, _}
+      refute_received {"bob", :team_draft, _}
+
+      assert {:error, :not_walkable} = Rooms.act(room, "ann", {:draft, draft([["go", [0, 0]]])})
+      assert {:error, :invalid_draft} = Rooms.act(room, "ann", {:draft, %{}})
+      assert {:ok, %{end: %{tile: [4, 11]}}} = Rooms.act(room, "ann", {:probe, draft([["go", [4, 11]]])})
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:side, :b})
+      refute_received {"bea", :team_draft, _}
+
+      assert :ok = Rooms.act(room, "ann", {:ready, true})
+      assert_receive {"bea", :ready, %{ready: [1]}}
+      refute_received {"bob", :ready, _}
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:draft, draft([])})
+      assert :ok = Rooms.act(room, "ann", {:ready, false})
+      assert {:ok, _} = Rooms.act(room, "ann", {:draft, walk})
+
+      # It ends as soon as the last of them is ready.
+      for token <- ["ann", "bea"], do: :ok = Rooms.act(room, token, {:ready, true})
+      refute_received {_, :action, _}
+      assert :ok = Rooms.act(room, "bob", {:ready, true})
+      assert_receive {"ann", :action, %{turn: 1, step_ms: @long, steps: steps}}
+      assert %{own: [%{id: 1, tile: [3, 11]}, _]} = List.last(steps)
+
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:draft, walk})
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:probe, walk})
+      assert {:error, :not_now} = Rooms.act(room, "ann", {:ready, true})
+    end
+
+    test "goes on with the latest drafts when the time is up" do
+      room = room(planning_seconds: 1, playback_step_ms: @long)
+      start_match(room, [{"ann", :a}], [:sentry])
+      assert_receive {"ann", :planning, %{seconds_left: 1}}
+
+      assert {:ok, _} = Rooms.act(room, "ann", {:draft, draft([["go", [4, 11]]])})
+      assert {:ok, _} = Rooms.act(room, "ann", {:draft, draft([["go", [3, 11]]])})
+      assert_receive {"ann", :action, %{steps: steps}}, 2000
+      assert %{own: [%{tile: [3, 11]}]} = List.last(steps)
+    end
+  end
+
+  describe "connections" do
+    test "a player who comes back gets the place and the draft again, and strangers stay out" do
+      room = room(playback_step_ms: @long)
+      %{"ann" => ann} = start_match(room, [{"ann", :a}], [:sentry])
+      walk = draft([["go", [3, 11]]])
+      {:ok, preview} = Rooms.act(room, "ann", {:draft, walk})
+
+      disconnect(room, ann)
+      assert {:error, :match_running} = Rooms.join(room, "bob", "Bob", self())
+      {_, snapshot} = connect(room, "ann")
+      assert [planning: %{turn: 1, you: 1, draft: ^walk, preview: ^preview}] = snapshot
+
+      :ok = Rooms.act(room, "ann", {:ready, true})
+      assert_receive {"ann", :action, action}
+
+      # The second connection takes over from the first.
+      {_, snapshot} = connect(room, "ann")
+      assert [planning: %{turn: 1, seconds_left: nil, view: %{turn: 1}}, action: ^action] = snapshot
+      assert_receive {"ann", :replaced, %{}}
+    end
+
+    test "a player who is away waits, and holds up nobody" do
+      room = room(playback_step_ms: @long)
+      %{"bea" => bea} = start_match(room, [{"ann", :a}, {"bea", :a}], [:sentry])
+      {:ok, _} = Rooms.act(room, "bea", {:draft, draft([["go", [3, 12]]])})
+      :ok = Rooms.act(room, "ann", {:ready, true})
+      refute_received {_, :action, _}
+
+      disconnect(room, bea)
+      assert_receive {"ann", :action, %{steps: steps}}
+      assert %{own: [_, %{id: 2, tile: [2, 12]}]} = List.last(steps)
+    end
+  end
+
+  test "a player is told nothing but what the rules show to the squad" do
+    room = room(max_turns: 3)
+    start_match(room, [{"ann", :a}, {"abe", :a}, {"bob", :b}], [:hunter, :patrol])
+
+    for turn <- 1..3 do
+      assert_receive {"ann", :planning, %{turn: ^turn} = planning}
+      send(self(), {:seen, planning})
+      {:ok, _} = Rooms.act(room, "bob", {:draft, draft([["go", [30, 11]]])})
+      {:ok, _} = Rooms.act(room, "abe", {:draft, draft([["go", [3, 12]]])})
+      for token <- ["bob", "ann", "abe"], do: :ok = Rooms.act(room, token, {:ready, true})
+      assert_receive {"ann", :action, action}
+      send(self(), {:seen, action})
+    end
+
+    assert_receive {"ann", :ended, ended}
+
+    {:ok, record} = Matches.fetch(Repo.one!(Match).id)
+    {:ok, state} = Sim.new(record.constants, Matches.load_map!(record.map), record.seed, record.roster)
+
+    last =
+      Enum.reduce(record.turns, state, fn %{plans: plans}, state ->
+        %{state: next, trace: trace} = Sim.resolve(state, plans)
+        view = Sim.view(state, :a)
+        assert %{enemies: [], ghosts: []} = view
+
+        assert_received {:seen, %{view: ^view} = planning}
+        assert Map.keys(planning.names) == [1, 2]
+        assert [%{id: 2}] = planning.team
+        assert planning.ready == []
+
+        steps = Sim.trace_view(state, trace, :a)
+        assert_received {:seen, %{steps: ^steps} = action}
+        assert Map.keys(action.names) == [1, 2]
+        next
+      end)
+
+    assert ended == %{outcome: :draw, view: Sim.view(last, :a)}
+    assert ids_told("ann") == [1, 2]
+  end
+
+  # Of whoever the smaller messages to a player name.
+  defp ids_told(token) do
+    self()
+    |> Process.info(:messages)
+    |> elem(1)
+    |> Enum.flat_map(fn
+      {^token, :team_draft, %{id: id}} -> [id]
+      {^token, :ready, %{ready: ready}} -> ready
+      _ -> []
+    end)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp wait_and_ready(room, token) do
+    assert_receive {^token, :planning, _}
+    :ok = Rooms.act(room, token, {:ready, true})
+  end
+
+  defp play_to_the_end(room, token, orders, turns \\ 0) do
+    receive do
+      {^token, :planning, %{turn: turn, alive: true}} ->
+        assert turn == turns + 1
+        {:ok, _} = Rooms.act(room, token, {:draft, draft(orders)})
+        :ok = Rooms.act(room, token, {:ready, true})
+        play_to_the_end(room, token, orders, turn)
+
+      {^token, :ended, %{outcome: outcome}} ->
+        {turns, outcome}
+    after
+      1000 -> flunk("The match stands still in turn #{turns}")
+    end
+  end
+end

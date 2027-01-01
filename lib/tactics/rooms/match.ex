@@ -1,0 +1,175 @@
+defmodule Tactics.Rooms.Match do
+  @moduledoc false
+  # A running match: the state of the rules, and what its players have planned for the turn.
+  # It calls the rules in order, and makes the payloads for a player or a squad.
+
+  alias Tactics.Matches
+  alias Tactics.Sim
+
+  @enforce_keys [:constants, :map, :seed, :roster, :max_turns, :labels]
+  defstruct @enforce_keys ++
+              [
+                # The one that the turn begins with, also while it is played back
+                state: nil,
+                turn: 1,
+                # By squad, of `state`
+                views: %{},
+                # By living player: `%{draft, plan, preview}`
+                drafts: %{},
+                # The players whose plans are locked in
+                ready: MapSet.new(),
+                # By hostile
+                memories: %{},
+                # `%{state, trace}` once the turn is resolved
+                result: nil,
+                # By squad, of `result`
+                playback: %{},
+                # Latest first
+                turns: []
+              ]
+
+  @type person :: %{id: Sim.char_id(), side: Sim.squad(), name: String.t()}
+
+  @doc "`people` are numbered from 1. The hostiles get the numbers after them."
+  def start(people, kinds, opts) do
+    hostiles = for {kind, id} <- Enum.with_index(kinds, length(people) + 1), do: %{id: id, side: :hostile, kind: kind}
+    roster = Enum.map(people, &%{id: &1.id, side: &1.side, kind: :player}) ++ hostiles
+    labels = Map.merge(Map.new(people, &{&1.id, &1.name}), Map.new(hostiles, &{&1.id, "H#{&1.id}"}))
+
+    match = struct!(__MODULE__, [roster: roster, labels: labels] ++ opts)
+    {:ok, state} = Sim.new(match.constants, Matches.load_map!(match.map), match.seed, roster)
+    begin_turn(%{match | views: Map.new(people, &{&1.side, nil})}, state)
+  end
+
+  defp begin_turn(match, state) do
+    match = %{
+      match
+      | state: state,
+        views: Map.new(match.views, fn {side, _} -> {side, Sim.view(state, side)} end),
+        ready: MapSet.new(),
+        result: nil,
+        playback: %{}
+    }
+
+    drafts =
+      Map.new(living(match), fn id ->
+        draft = %{"hold" => Sim.empty_plan(state, id)["hold"], "orders" => []}
+        {:ok, planned} = Sim.plan(state, id, draft)
+        {id, Map.put(planned, :draft, draft)}
+      end)
+
+    %{match | drafts: drafts}
+  end
+
+  @doc "The players who are alive as the turn begins."
+  def living(match), do: for({_, view} <- match.views, %{id: id, alive: true} <- view.own, do: id)
+
+  def phase(%{result: nil}), do: :planning
+  def phase(_match), do: :action
+
+  @doc "Keeps a draft if the rules allow it."
+  def draft(match, id, draft) do
+    with {:ok, planned} <- Sim.plan(match.state, id, draft) do
+      {:ok, planned.preview, put_in(match.drafts[id], Map.put(planned, :draft, draft))}
+    end
+  end
+
+  def probe(match, id, draft) do
+    with {:ok, %{preview: preview}} <- Sim.plan(match.state, id, draft), do: {:ok, preview}
+  end
+
+  def put_ready(match, id, true), do: %{match | ready: MapSet.put(match.ready, id)}
+  def put_ready(match, id, false), do: %{match | ready: MapSet.delete(match.ready, id)}
+
+  def ready?(match, id), do: id in match.ready
+
+  @doc "Plays the turn. Players who are not `connected` wait, whatever they had planned."
+  def resolve(match, connected) do
+    %{state: state, drafts: drafts, memories: memories, turns: turns} = match
+
+    plans =
+      Map.new(drafts, fn {id, %{plan: plan}} ->
+        {id, if(id in connected, do: plan, else: Sim.empty_plan(state, id))}
+      end)
+
+    hostile = for %{id: id, side: :hostile} <- match.roster, do: {id, Sim.hostile_plan(state, id, memories[id])}
+    plans = Map.merge(plans, Map.new(hostile, fn {id, {plan, _}} -> {id, plan} end))
+    result = Sim.resolve(state, plans)
+
+    %{
+      match
+      | result: result,
+        memories: Map.new(hostile, fn {id, {_, memory}} -> {id, memory} end),
+        playback: Map.new(match.views, fn {side, _} -> {side, Sim.trace_view(state, result.trace, side)} end),
+        turns: [%{plans: plans, hash: Sim.hash(result.state)} | turns]
+    }
+  end
+
+  @doc "Goes on once the turn has been played back. A match that has ended is left as it is."
+  def advance(match) do
+    %{result: %{state: state}, turn: turn, max_turns: max_turns} = match
+
+    case Sim.outcome(state) do
+      :running when turn < max_turns -> {:running, begin_turn(%{match | turn: turn + 1}, state)}
+      :running -> {:ended, :draw}
+      outcome -> {:ended, outcome}
+    end
+  end
+
+  def record(match, outcome) do
+    match
+    |> Map.take([:constants, :map, :seed, :roster])
+    |> Map.merge(%{turns: Enum.reverse(match.turns), outcome: outcome})
+  end
+
+  def planning_payload(match, id, side, seconds_left) do
+    %{views: %{^side => view}, drafts: drafts} = match
+    own = drafts[id]
+
+    %{
+      turn: match.turn,
+      max_turns: match.max_turns,
+      max_health: match.constants[:health],
+      you: id,
+      alive: own != nil,
+      names: names(match, [view]),
+      view: view,
+      draft: own && own.draft,
+      preview: own && own.preview,
+      team: team(view, id, drafts),
+      ready: ready(match, side),
+      seconds_left: seconds_left
+    }
+  end
+
+  # The living ones only: the dead have no draft.
+  defp team(view, id, drafts) do
+    for %{id: mate} <- view.own, mate != id, %{preview: preview} <- [drafts[mate]] do
+      %{id: mate, preview: preview}
+    end
+  end
+
+  def action_payload(match, side, step_ms) do
+    steps = match.playback[side]
+    %{turn: match.turn, names: names(match, steps), steps: steps, step_ms: step_ms}
+  end
+
+  def ended_payload(match, side, outcome), do: %{outcome: outcome, view: Sim.view(match.result.state, side)}
+
+  @doc "Those of the squad who are ready."
+  def ready(match, side) do
+    for %{id: id} <- match.views[side].own, id in match.ready, do: id
+  end
+
+  # Of those in `seen`, which has views or step views, and of nobody else: that there is
+  # somebody is a secret.
+  defp names(match, seen) do
+    ids =
+      for part <- seen,
+          key <- [:own, :enemies, :ghosts, :trails, :bodies, :deaths],
+          %{id: id} <- Map.get(part, key, []),
+          do: id
+
+    Map.take(match.labels, ids)
+  end
+end
