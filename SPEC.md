@@ -8,7 +8,7 @@ The predecessor is the first-person prototype in `/Users/samuel/Sites/fps_game_m
 
 ## 1. Concept
 
-A tactics game on a square grid, drawn in an isometric view, played in simultaneous turns. Every player controls one character. All players plan a turn of 8 steps at the same time, then all plans resolve together, step by step. Characters shoot in two ways: an overwatch cone that fires by itself at enemies who enter it, and manual shots at a tile.
+A tactics game on a square grid, drawn in an isometric view, played in simultaneous turns. Every player controls one character. All players plan a turn at the same time: one move, and then one aim. Then all plans resolve together, step by step. A character shoots by itself at enemies who are in the cone that it aims, as in the FPS: whoever stops sooner is armed sooner.
 
 The first playable is a combat harness: one map, rooms that people join by link, and computer-controlled enemies of three kinds.
 
@@ -19,66 +19,56 @@ A match is a sequence of turns. Each turn has two phases.
 1. **Planning.** The board is frozen. Every player builds a plan for the next turn. It ends when every connected player has pressed Ready, or when `PLANNING_SECONDS` runs out.
 2. **Action.** The server resolves all plans together and sends each team what it could see. Each client plays that back, one step every `PLAYBACK_STEP_MS`.
 
-### 2.1 Steps and points
+### 2.1 A plan: one move, then one aim
 
-- A turn has `STEPS_PER_TURN` steps (8). In each step a character does one thing.
-- A character gets `POINTS_PER_TURN` points (8) each turn. Every step spent on an action costs one point. Waiting is free.
-- Everyone's step 1 resolves together, then everyone's step 2, and so on. So "I cross the doorway on step 2, before your cone is up on step 3" is a real plan.
+Since build 4. Before it a plan was a list of orders paid for with action points (section 13.1).
 
-### 2.2 Actions
+- A turn has `STEPS_PER_TURN` steps (8). Everyone's step 1 resolves together, then everyone's step 2, and so on.
+- A plan has at most one **move** and at most one **aim**, in that order. Either can be left out.
+- **Move:** to a tile at most `MOVE_MAX` tiles (6) away along the way. The character walks one tile in each step, from step 1, in any of 8 directions, not diagonally between two blocked tiles. Walking into a closed door opens it, which takes that step.
+- **Aim:** at a tile within the range of the gun. It begins in the step after the move ends, or in step 1 without a move. The character turns to the tile as it begins. The gun then takes its `arm` steps to come up, and the cone is armed from the step after those.
+- So the shorter the move, the sooner the cone is armed, and the more often it can fire in the turn. Whoever does not move at all is armed first.
+- There are no action points, nothing is banked, and there is no order to wait or to turn.
 
-| Action | Steps | Points | What it does |
-| --- | --- | --- | --- |
-| Move | 1 | 1 | One tile, in any of 8 directions. Not diagonally between two blocked tiles. Moving into a closed door opens it instead, and the character stays where it is. |
-| Wait | 1 | 0 | Nothing. The point stays unspent. |
-| Face | 1 | 1 | Turns on the spot to any of the 8 directions (section 5). |
-| Overwatch | 1 to 3, by width | the same | Sets up a cone towards a tile (section 3). It is armed from the step after the last one of these. |
-| Shot | 1 | 1 | Fires once at a tile (section 4.2). |
+### 2.2 Over the end of a turn
 
-### 2.3 Banked points
+- A cone stays up, or goes on arming, over the end of a turn.
+- A plan with no move and no aim keeps it. Nothing has to be pressed, and it costs nothing.
+- A move takes it down in step 1. A new aim without a move takes it down too, and arms from the beginning.
 
-- Points that are unspent when a turn ends carry over to the next turn, up to `BANK_MAX` (4, half a turn). What is banked replaces what was banked before.
-- Banked points are spent by themselves, and there is no order for it. Each of them is added to a move step, which then covers two tiles (a sprint). The first move steps of a turn that have two more tiles of their way ahead take them, one each, until the bank is empty. So whoever waited gets away faster and farther the turn after, never longer, as in the FPS.
-- A step that covers one tile, and one that opens a door, takes no banked point.
-- Points paid as upkeep for a cone (section 3.3) are spent, and do not bank.
-
-### 2.4 What a player sees while planning
+### 2.3 What a player sees while planning
 
 - The whole layout of the map. Only characters and the state of doors are hidden.
 - Every tile that anyone on the team has a line of sight to, and the enemies on them.
 - For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined. A ghost lasts through the turn in which its enemy was last seen. From the next turn on it goes as soon as the team sees its tile empty, or sees that enemy again.
-- Their own plan, as the server previews it (section 6): where they are on each step, the points left, the tiles their cone will cover, and the chance to hit a tile from where they will stand.
-- The drafts of teammates, as ghosts. Nothing of any other team's plan.
+- Their own plan, as the server previews it (section 6). The character walks the planned way as a ghost and stays where it ends, with the cone drawn from there, and it says in which step the cone is armed and how often it could fire. When the turn is played, everyone is back where they started.
+- The plans of teammates in the same way. Nothing of any other team's plan.
 - The last action phase again, on request.
 
-## 3. Overwatch
+## 3. The cone
 
-### 3.1 The cone
+### 3.1 Its shape
 
-- A cone starts at the character and points at a tile that the player picks. It reaches `WEAPON_RANGE` tiles.
-- The tile has to be in the arc that the character faces (section 5) when the setup begins. Setting up a cone does not turn anybody: to watch what is behind, one turns first.
-- It has one of three widths. A tile is in the cone if it is as far to the side of the cone's axis, at most, as the width allows for its distance along the axis:
-
-| Width | Sideways for each tile along the axis | About | Steps and points to set up | Upkeep per turn |
-| --- | --- | --- | --- | --- |
-| Narrow | 1/4 | 14° either side | 1 | 5 |
-| Medium | 1/2 | 27° either side | 2 | 6 |
-| Wide | 1 | 45° either side | 3 | 7 |
-
-- A narrow cone is quick and a wide one is slow. That is the trade from the FPS.
+- A cone starts at the character and points at the tile that was aimed at. It reaches as far as the gun does.
+- Its width is that of the gun. A tile is in the cone if it is as far to the side of the cone's axis, at most, as the width allows for its distance along the axis: a quarter of a tile for each tile along for a narrow cone (about 14 degrees either side), half a tile for a medium one (27 degrees), a whole tile for a wide one (45 degrees).
 - A cone covers only tiles that its owner has a line of sight to at that moment.
 
 ### 3.2 Firing
 
-- An armed cone fires one shot in every step at the nearest enemy that is in it, after everyone has moved in that step. Nearest by distance, and by the lowest character number among equals.
+- An armed cone fires at the nearest enemy that is in it, after everyone has moved in that step. Nearest by distance, and by the lowest character number among equals.
+- After a shot the gun needs its `cycle` steps before the next: with a cycle of 1 it fires in every step, with 2 in every second one.
 - Each shot rolls to hit (section 4.1).
+- There is no shot at a tile by hand any more.
 
-### 3.3 Holding
+### 3.3 Guns
 
-- A cone stays up until its owner does anything but wait. Moving, sprinting, a shot, or setting up another cone takes it down.
-- It also stays up over the end of a turn. A plan says whether it holds the cone. If it does, and its first step is a wait, the owner pays the upkeep of its width out of that turn's points as the turn begins, and the cone is up from step 1. If the owner cannot pay, if the plan does not hold it, or if the plan acts in step 1, it is down from step 1 and costs nothing.
-- What is left of the points can be spent later in the turn, which takes the cone down, or banked.
-- Every turn therefore starts with some cones up, but never for nothing.
+A player picks a gun in the lobby. The guns are data in the config file, and a gun is the first thing that a character carries.
+
+| Gun | Cone | Range | `arm` | `cycle` | Damage | Chance up close, up to, at full range |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shotgun | wide | 6 | 1 | 2 | 60 | 95, 3 tiles, 50 |
+| SMG | medium | 10 | 1 | 1 | 25 | 80, 4 tiles, 35 |
+| Rifle | narrow | 16 | 2 | 2 | 50 | 90, 6 tiles, 55 |
 
 ## 4. Shots and damage
 
@@ -86,35 +76,29 @@ A match is a sequence of turns. Each turn has two phases.
 
 Every shot rolls against a chance to hit, in whole percent:
 
-- `HIT_NEAR_PCT` (90) up to `HIT_NEAR_RANGE` (4 tiles), falling evenly to `HIT_FAR_PCT` (40) at `WEAPON_RANGE` (14 tiles). Nothing is hit beyond that.
+- The gun's chance up close, up to its near range, falling evenly to its chance at full range. Nothing is hit beyond that.
 - Less `COVER_PENALTY_PCT` (30) if the target is in cover: the tile next to the target, on the line towards the shooter, is low cover.
-- Less `MOVING_PENALTY_PCT` (20) if the target moved in this step, or `SPRINT_PENALTY_PCT` (35) if it sprinted.
+- Less `MOVING_PENALTY_PCT` (20) if the target moved in this step.
 - Never below `HIT_MIN_PCT` (5) or above `HIT_MAX_PCT` (95).
 
-A hit takes `SHOT_DAMAGE` (40) from `HEALTH` (100): three hits kill. A character that stands in view of an armed cone or of somebody who shoots at it can be dead within three steps. Death is meant to be fast to start with, and these numbers are the ones most likely to be tuned.
+A hit takes the gun's damage from `HEALTH` (100): two hits of a shotgun or a rifle kill, four of an SMG. Death is meant to be fast to start with, and these numbers are the ones most likely to be tuned.
 
 All rolls come from one generator that is seeded per match and is part of the match state, so a recorded match replays exactly.
 
-### 4.2 Manual shots
-
-- A shot is aimed at a tile within `WEAPON_RANGE`, not at a character. It is fired after everyone has moved in that step, from where the shooter is then.
-- It hits, with the roll above, an enemy who is on that tile then, if the shooter has a line of sight to the tile. Otherwise it hits nothing.
-- So shooting at somebody in view who stands still is quick and sure, and shooting at somebody who moves is a guess at the tile.
-- The tile has to be in the arc that the shooter faces then. A shot at a tile outside it hits nothing.
-
-### 4.3 What shots do not do yet
+### 4.2 What shots do not do yet
 
 - Nothing can be hurt but characters: walls and doors take no damage yet, though that is intended (section 12).
-- There are no weapons with a splash yet.
+- There are no grenades and no weapons with a splash yet. Grenades are the likely answer to an angle that is held (section 13).
 - Characters never hide each other and never stop a shot. Shots never hit one's own team.
 
 ## 5. Sight
 
 - A character faces one of 8 directions. It sees the tiles within `SIGHT_ARC_DEG` (180, so the half of the board in front of it and the tiles level with it) up to `SIGHT_RANGE`, along lines of sight. Walls and closed doors end a line. Low cover does not. Its own tile it always sees.
-- Moving turns a character the way it goes, for nothing. Turning on the spot is the Face action. Nothing else turns anybody: not a cone, not a shot, not being shot at.
-- A line of sight is the same in both directions, but sight is not any more: whoever is behind somebody sees without being seen.
-- Which way a character faces is shown to whoever sees it.
+- Moving turns a character the way it goes. Aiming turns it to the tile that it aims at. Nothing else turns anybody, and being shot at does not.
+- A line of sight is the same in both directions, but sight is not: whoever is behind somebody sees without being seen.
+- Which way a character faces, and which gun it carries, is shown to whoever sees it.
 - Hostiles see by the same rule. So one can get behind a sentry, or follow a patrol.
+- **A hostile knows no more than a player in its place would, and less:** what it sees in its own arc, what it saw before, and its own health. It shares nothing with other hostiles. A test hands a hostile's planner everything it is given and fails if any of it lies outside that.
 - A team sees what any of its living members sees.
 - **Hidden information stays on the server.** A client is sent only what its team could see:
   - In the action phase, an enemy is in the playback only for the steps in which somebody of the team had it in sight, after the moves of that step.
@@ -127,7 +111,7 @@ All rolls come from one generator that is seeded per match and is part of the ma
 
 The server computes every preview, and the client only draws and animates. The rules exist once, in Elixir.
 
-- Whenever a player changes the draft of the plan, the client sends it. The server checks it, keeps it as that player's draft, and answers with the preview of section 2.4. A draft that breaks a rule is refused with the reason, and the draft before it stands.
+- Whenever a player changes the draft of the plan, the client sends it. The server checks it, keeps it as that player's draft, and answers with the preview of section 2.3. A draft that breaks a rule is refused with the reason, and the draft before it stands.
 - A preview is worked out from what the team knows. It takes no account of enemies out of sight, so a way that a hidden enemy blocks previews as free. What really happens is decided when the turn resolves.
 - When the planning time runs out, the latest draft counts as it stands.
 
@@ -135,19 +119,19 @@ The server computes every preview, and the client only draws and animates. The r
 
 Within one step, in this order:
 
-1. Cones that are taken down, and those that a plan does not hold, go down. Upkeep is paid in step 1.
-2. Everyone moves at once. Doors that somebody walks into open.
+1. The cones of those who begin a move or a new aim go down.
+2. Everyone who is on a way moves at once. Doors that somebody walks into open.
 3. Sight is worked out for every team.
-4. Every armed cone and every manual shot fires, at the same time. Damage is added up, and then taken. So two characters can kill each other in the same step.
+4. Every armed cone whose gun is ready fires, at the same time. Damage is added up, and then taken. So two characters can kill each other in the same step.
 5. Whoever has no health left is dead, and stays on the board as a body that blocks nothing.
-6. Cones whose setup ended in this step are armed from the next one.
+6. Whoever aims and did not move in this step has armed for one step more. A cone whose arming ended in this step is armed from the next one.
 
 Moving at once:
 
 - Two characters who want the same tile in the same step both stay where they are.
 - So do two who want to swap tiles.
 - A character can move onto a tile that another one leaves in the same step, if that one gets away.
-- A character who is stopped loses the point all the same, and carries on with the rest of the plan from where it stands. A later move that is no longer possible is lost in the same way.
+- A character who is stopped ends its move there, and begins to aim in the next step if the plan has an aim.
 - Nothing here depends on the number of a character.
 
 ## 8. The harness
@@ -199,6 +183,7 @@ Since build 2 every hostile faces a direction and sees only its arc, like anyone
 - A sentry never turns by itself. Its cone goes back to the way its post faces, and everything it aims at was seen in its arc.
 - A patrol sees ahead as it walks, and can be followed until its route turns back. If what it saw is behind it by the time it stops, it spends a step on turning before it sets its cone.
 - A hunter takes notice only of what comes into its arc. Back at its post, it turns the way the post faces.
+- Since build 4 they plan like anybody: one move, then one aim, with the gun of their kind. A sentry stands and aims the way its post faces. A patrol walks a piece of its route and aims ahead. A hunter runs and aims at where it last saw somebody. What each does exactly is in section 14.
 - **Being hurt turns a hostile round.** A hostile that has lost health, and sees nobody and has seen nobody since, spends the first step of its next turn on turning right round, and waits. Hurt again without seeing anybody, it turns a quarter turn on. After `HOSTILE_FORGET_TURNS` without seeing anybody or being hurt, it faces the way of its post again. So the first shots into a back are free, and the next ones are not.
 
 ### 8.4 The view
@@ -214,7 +199,10 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
 - A character is a free model that shows which way it faces, tinted by its side. The game is meant to be cyberpunk, and the model should fit that.
 - Characters move smoothly from tile to tile in the playback, with no stop between two steps of the same walk. A shot is a short tracer with a flash at the muzzle and a mark where it hits, not a line that stands.
 - A door is a thin leaf in a frame, and is seen to open.
-- The lower part of the screen is a panel in HTML, driven by the mouse as in XCOM or Fallout: who the character is and its health, the points of the turn as dots (spent, paid as upkeep, left, banked), a button for each action, and Ready with the clock. A click on a tile without an action chosen is a move. Every button has a key.
+- The lower part of the screen is a panel in HTML, driven by the mouse as in XCOM or Fallout: who the character is, its health and its gun, the plan in words, the steps of the turn as a thin bar (moving, arming, armed), and Move, Aim, Clear, and Ready. A click on a tile is the move; the click after it is the aim. Every button has a key.
+- The clock of the planning phase is at the top of the screen, in the middle.
+- A wall that would hide something turns see-through. It is not cut down.
+- A cone that is planned, and one that is up, stays drawn.
 - `W`, `A`, `S`, `D` scroll the view, like the arrow keys.
 - While planning, each teammate's plan is drawn as its way.
 
@@ -235,22 +223,16 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | Constant | Start value | Meaning |
 | --- | --- | --- |
 | `STEPS_PER_TURN` | 8 | Steps in a turn |
-| `POINTS_PER_TURN` | 8 | Points a character gets each turn |
-| `BANK_MAX` | 4 | Most unspent points that carry over to the next turn |
+| `MOVE_MAX` | 6 | Tiles that a move covers at most |
 | `HEALTH` | 100 | Health of a character |
-| `SHOT_DAMAGE` | 40 | Damage of a hit |
-| `WEAPON_RANGE` | 14 | Tiles that a cone and a shot reach |
+| `GUNS` | section 3.3 | For each gun: cone, range, `arm`, `cycle`, damage, and the three numbers of its chance to hit |
+| `DEFAULT_GUN` | SMG | What a player carries who did not pick |
+| `SENTRY_GUN`, `PATROL_GUN`, `HUNTER_GUN` | rifle, SMG, shotgun | What the hostiles carry |
 | `SIGHT_RANGE` | 18 | Tiles that a character sees |
 | `SIGHT_ARC_DEG` | 180 | Width of the arc that a character sees, around the direction it faces. 360 sees all round |
-| `FACE_POINTS` | 1 | Points that turning on the spot costs |
-| `HIT_NEAR_PCT`, `HIT_NEAR_RANGE` | 90, 4 | Chance to hit up to that many tiles |
-| `HIT_FAR_PCT` | 40 | Chance to hit at `WEAPON_RANGE` |
 | `COVER_PENALTY_PCT` | 30 | Taken off for a target in cover |
 | `MOVING_PENALTY_PCT` | 20 | Taken off for a target that moved in the step |
-| `SPRINT_PENALTY_PCT` | 35 | Taken off for a target that sprinted in the step |
 | `HIT_MIN_PCT`, `HIT_MAX_PCT` | 5, 95 | Bounds of the chance to hit |
-| `CONE_NARROW_SETUP`, `CONE_MEDIUM_SETUP`, `CONE_WIDE_SETUP` | 1, 2, 3 | Steps and points to set up a cone |
-| `CONE_NARROW_UPKEEP`, `CONE_MEDIUM_UPKEEP`, `CONE_WIDE_UPKEEP` | 5, 6, 7 | Points to hold a cone for a turn |
 | `HOSTILE_FORGET_TURNS` | 2 | Turns without seeing anybody after which a hostile goes back to what it did |
 
 | Constant | Start value | Meaning |
@@ -343,6 +325,11 @@ What has been kept open for these so far:
 |A strip of big tiles for the steps of a plan|Samuel did not like them. Dots for the points, in a panel in HTML|
 |The robot as the model of a character|Samuel hated it. Something cyberpunk instead|
 |Shots as lines that stand for a step, and figures that hop from tile to tile|Felt clunky, like a PC game of the late 90s|
+|A plan of up to 8 orders paid for with action points, with waiting, turning on the spot, and shots at a tile|Samuel: one move and one aim feels better and is simpler. The timing stays, in how soon one stops|
+|Banked points, and sprinting with them|Went with the action points. To come back if it makes sense|
+|Three widths of cone to choose from, each with its price|The gun decides the cone|
+|Upkeep for a cone, and a switch to hold it|Confusing. A cone stays up until its owner moves or aims anew|
+|Walls that are cut down to a rim in front of what they hide|Samuel did not like them moving. They turn see-through|
 
 ### 13.2 Measured
 
@@ -395,6 +382,16 @@ Rules:
 - Bodies are remembered once seen. Whoever dies in a step still sees in that step.
 - Among several enemies a hostile picks one in sight, then the one seen latest, the nearest, and the lowest number. A hunter that has arrived, or cannot get closer, goes home after `HOSTILE_FORGET_TURNS`, at 6 tiles a turn. The 5 and 6 tiles a turn of patrols and hunters are in the code, not in the config.
 - A squad is never told the archetype of a hostile.
+
+Build 4, one move and one aim:
+
+- The three guns and all their numbers are a first guess.
+- `MOVE_MAX` is 6 of 8 steps, so that even the longest move leaves time to begin to aim.
+- Arming goes on over the end of a turn, so a long move with a slow gun is armed early in the next turn, if its owner stays.
+- A new aim without a move arms from the beginning. There is no quick re-aim.
+- A character that is stopped on its way ends its move there.
+- An objective (extraction) and grenades are agreed and come later. Until then standing still is strong: whoever stays is armed first, and for nothing.
+- The version of the demo format is 2. Older demos do not play on these rules.
 
 Facing, in build 2:
 

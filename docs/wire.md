@@ -84,6 +84,53 @@ The hook works out nothing. It keeps the orders that the player has given, sends
 
 The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for the panel is in `docs/hud.md`.
 
+### 3.25 Changes for build 4 (FIXED before the work is split; it replaces what section 3.3 says of drafts, previews, `own`, and step views)
+
+A plan is one move and one aim (SPEC.md 2.1 to 3.3). Whoever changes the rules folds this into sections 1 to 3.3 and deletes it.
+
+Lobby:
+
+- A new action of a room, `{:gun, gun_id}`, in the lobby: `:ok`, or `{:error, :no_such_gun}`. Each entry of `players` in `:lobby` gains `gun: gun_id`, and the payload gains `guns: [gun]`. Each entry of `hostiles` gains `gun`.
+- A `gun` is `{id: "shotgun"|"smg"|"rifle", name, cone: "narrow"|"medium"|"wide", range, arm, cycle, damage}`.
+
+Draft, in `draft` and `probe`:
+
+```
+{move: [x, y] | null, aim: [x, y] | null}
+```
+
+Both null keeps a cone that is up. A move that is too long or cannot be walked to its end is cut short, never refused. An aim beyond the range of the gun is refused.
+
+Preview:
+
+```
+{start: {tile, facing},
+ gun: gun,
+ move: null | {path: [tile],           // the tiles entered, in order
+               steps: int,             // steps that it takes, with doors
+               complete: boolean},     // false = cut short
+ steps: [{step: 1..steps_per_turn,
+          action: "move"|"open"|"arm"|"armed"|"idle",
+          tile, facing}],              // after the step; one entry for every step of the turn
+ cone: null | {target, tiles: [tile],  // from where the plan leaves the character
+               from_step: int,         // first step in which it is armed; more than steps_per_turn = only in a later turn
+               kept: boolean},         // true = the one that was up before, untouched
+ shots: int,                           // how often the cone could fire in this turn at most
+ end: {tile, facing,
+       sees: [tile],
+       chances: [[x, y, pct]]}}        // of this gun from there at a target that stands; only tiles in the cone
+```
+
+Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `outside_map`, `not_walkable`, `no_path`, `own_tile` (an aim at one's own tile), `out_of_range`, `not_now`.
+
+View: each entry of `own` is `{id, tile, facing, health, alive, gun: gun_id, cone: null | {target, tiles, armed: boolean}}`. Each entry of `enemies` and `ghosts` gains `gun: gun_id`. `points`, `bank`, and `width` are gone everywhere.
+
+Step view: each entry of `own` is `{id, tile, facing, health, alive, gun, cone, did: "move"|"open"|"arm"|"armed"|"idle", path: [tile] (0 or 1 tile), stopped: boolean}`. `enemies` gain `gun`. Each entry of `shots` gains `gun: gun_id | null` (null if the shooter was not seen). There is no action `sprint`, `wait`, `face`, `overwatch`, or `shot` any more.
+
+`constants` of `:planning` is `{steps_per_turn, move_max, sight_arc_deg, sight_range}`, and `:planning` gains `guns: [gun]`.
+
+Demos have `format` 2, and hold the gun of every character in the setup.
+
 ### 3.3 Shapes
 
 Tiles are `[x, y]`, from the top left, from 0, until a map has a second level. A `facing` is a direction `[dx, dy]`, each of -1, 0, and 1, and never both 0.
