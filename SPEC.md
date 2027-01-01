@@ -194,6 +194,13 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 | Patrol | Walks its route, 5 tiles a turn. Once it has seen an enemy, it stops, and sets a medium cone at where it saw that one last in the next turn. After `HOSTILE_FORGET_TURNS` without seeing anybody, it walks on. | Reading a route, and being where it does not look |
 | Hunter | Stands at its post until it has seen an enemy. Then it runs to where it saw that one last, up to 6 tiles a turn, sprinting when it has banked points. With an enemy in sight within 6 tiles when the turn begins, it sets a narrow cone at it instead and holds. Having got there and seen nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait |
 
+Since build 2 every hostile faces a direction and sees only its arc, like anyone:
+
+- A sentry never turns by itself. Its cone goes back to the way its post faces, and everything it aims at was seen in its arc.
+- A patrol sees ahead as it walks, and can be followed until its route turns back. If what it saw is behind it by the time it stops, it spends a step on turning before it sets its cone.
+- A hunter takes notice only of what comes into its arc. Back at its post, it turns the way the post faces.
+- **Being hurt turns a hostile round.** A hostile that has lost health, and sees nobody and has seen nobody since, spends the first step of its next turn on turning right round, and waits. Hurt again without seeing anybody, it turns a quarter turn on. After `HOSTILE_FORGET_TURNS` without seeing anybody or being hurt, it faces the way of its post again. So the first shots into a back are free, and the next ones are not.
+
 ### 8.4 The view
 
 From build 2 on. Still flat colours and plain boxes: the view is there to read the board.
@@ -301,7 +308,9 @@ What has been kept open for these so far:
 
 - **Out-guessing rule-followers may not be fun.** The FPS was about out-predicting a mind, and its bots were never a measure of fun. Here most opponents are hostiles with fixed rules. If a single one is solved at once, depth has to come from mixes, fog, and what is at stake. If it is flat, the first things to try are hostiles that show what they intend, and text cues.
 - **A right guess can miss.** The FPS took out random spread because a guess that comes true has to pay. Here rolls are in on purpose. If overwatch feels unrewarding, the `HIT_` constants are the lever.
-- **Fast death.** A character can die within a turn. Sight reaches farther than the weapon and works both ways, so whoever is shot at sees who shoots, at least in the playback; but that can be the first time. Once death costs something, that may be too harsh. Revives are the intended answer, later.
+- **Fast death, now also from behind.** A character can die within a turn. Since facing, whoever is shot from outside the arc sees the hit but not where it came from. Once death costs something, that may be too harsh. Revives are the intended answer, later.
+- **A character alone is blind behind.** Facing was asked for after the first play. Whether turning on the spot for a step and a point is the right price, and whether 180 degrees is the right arc, is for play to show. `SIGHT_ARC_DEG` and `FACE_POINTS` are the levers, and 360 is the old rule.
+- **A cone along the edge of the arc** loses the half that lies behind the character, as a cone covers only what its owner sees.
 - **Holding a cone may still be cheap.** Upkeep leaves 1 to 3 points, which bank. A cone set up anew each turn costs less than holding one, and only leaves step 1 open. Whether that gap is worth the upkeep is for play to show. The `CONE_` constants are the levers.
 - **Eight steps may be too coarse or too much.** Too few steps leave no room for timing; too many make a plan a chore. `STEPS_PER_TURN` and `POINTS_PER_TURN` are the levers.
 - **Nothing to go for.** Without an objective, the best play against hostiles may be to wait. An exit or an objective is the first addition to consider.
@@ -377,7 +386,14 @@ Facing, in build 2:
 - A character who is stopped on its way keeps the direction of its last step that worked.
 - Being shot at does not turn anybody, and tells nothing but what the playback shows.
 - The order to face is given by a tile, and the server picks the nearest of the 8 directions.
-- Hostiles are dealt to their posts in an order that follows from the seed, so that the list in the lobby does not tell which is which.
+- The seed of a match shuffles which archetype stands at which post, so that the list in the lobby does not tell which `H` is which.
+- Opening a door turns the character to it.
+- A cone whose target is out of the arc when its setup begins, because a move before it was stopped, costs its steps and points and never comes up.
+- The edges of the arc count as inside. The arc can be 90, 180, 270, or 360 degrees.
+- A hostile that is hurt and sees nobody turns round (section 8.3). The FPS had the same rule for its bots. Players are not turned by anything.
+- A character that is stopped by somebody it does not see is told only that it was stopped.
+- In the view, a block that would hide a character, a ghost, a body, the end of a plan, or the tile under the mouse is cut down to a low rim. The camera does not follow the playback.
+- The model of a character is "RobotExpressive" by Tomás Laulhé (Quaternius), with changes by Don McCurdy, under CC0, taken from the examples of Three.js.
 
 Technical:
 
