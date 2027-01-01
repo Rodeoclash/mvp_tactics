@@ -30,7 +30,6 @@ A match is a sequence of turns. Each turn has two phases.
 | Action | Steps | Points | What it does |
 | --- | --- | --- | --- |
 | Move | 1 | 1 | One tile, in any of 8 directions. Not diagonally between two blocked tiles. Moving into a closed door opens it instead, and the character stays where it is. |
-| Sprint | 1 | 1 and 1 banked | Two tiles in one step. Only with banked points (section 2.3). |
 | Wait | 1 | 0 | Nothing. The point stays unspent. |
 | Face | 1 | 1 | Turns on the spot to any of the 8 directions (section 5). |
 | Overwatch | 1 to 3, by width | the same | Sets up a cone towards a tile (section 3). It is armed from the step after the last one of these. |
@@ -39,7 +38,8 @@ A match is a sequence of turns. Each turn has two phases.
 ### 2.3 Banked points
 
 - Points that are unspent when a turn ends carry over to the next turn, up to `BANK_MAX` (4, half a turn). What is banked replaces what was banked before.
-- A banked point is spent by sprinting: it is added to a move step, which then covers two tiles. So a bank gets a character farther, never longer, as in the FPS.
+- Banked points are spent by themselves, and there is no order for it. Each of them is added to a move step, which then covers two tiles (a sprint). The first move steps of a turn that have two more tiles of their way ahead take them, one each, until the bank is empty. So whoever waited gets away faster and farther the turn after, never longer, as in the FPS.
+- A step that covers one tile, and one that opens a door, takes no banked point.
 - Points paid as upkeep for a cone (section 3.3) are spent, and do not bank.
 
 ### 2.4 What a player sees while planning
@@ -209,11 +209,22 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
 - The wheel zooms. Dragging or the arrow keys scroll. The view centres on the player's character as a planning phase begins, and a key brings it back there.
 - The view turns in quarter turns.
 - Zoomed in, a small map in the top right shows the whole board as the squad knows it, with a frame for what is in view. A click on it moves the view.
-- A character is a simple free model that shows which way it faces, tinted by its side.
+- A character is a free model that shows which way it faces, tinted by its side. The game is meant to be cyberpunk, and the model should fit that.
+- Characters move smoothly from tile to tile in the playback, with no stop between two steps of the same walk. A shot is a short tracer with a flash at the muzzle and a mark where it hits, not a line that stands.
+- A door is a thin leaf in a frame, and is seen to open.
+- The lower part of the screen is a panel in HTML, driven by the mouse as in XCOM or Fallout: who the character is and its health, the points of the turn as dots (spent, paid as upkeep, left, banked), a button for each action, and Ready with the clock. A click on a tile without an action chosen is a move. Every button has a key.
+- `W`, `A`, `S`, `D` scroll the view, like the arrow keys.
+- While planning, each teammate's plan is drawn as a way with a faint figure where it ends.
 
 ### 8.5 Recorded matches
 
 Every match is recorded: the constants, the map, the seed, everyone's plan for every turn, and a hash of the state after each turn. That is enough to play it again exactly, and a test does so. Records are rows in Postgres, which is the only thing the harness stores. There is no viewer.
+
+As in the FPS, the records are demos that anyone can fetch:
+
+- `/demos` lists the recorded matches, newest first, and each can be downloaded as a JSON file. There is no password.
+- A demo names the version of its format, and the build (the git commit) that recorded it. It plays again exactly only on that build, or on one with the same rules.
+- Names of players are not in a demo.
 
 ## 9. Tunable constants
 
@@ -326,6 +337,10 @@ What has been kept open for these so far:
 |Sight all round|After the first play a character got a direction to face and sees an arc in front, so that one can get behind somebody|
 |A flat canvas drawn back to front|Could not be zoomed and scrolled, and drawing in the right order gets hard with levels and tall things. A 3D scene with a fixed camera orders itself|
 |Upkeep for a held cone also when the plan acts in step 1|A player who held a cone and then walked got one step and did not see why|
+|An order to sprint|Samuel: banked points should be used by themselves|
+|A strip of big tiles for the steps of a plan|Samuel did not like them. Dots for the points, in a panel in HTML|
+|The robot as the model of a character|Samuel hated it. Something cyberpunk instead|
+|Shots as lines that stand for a step, and figures that hop from tile to tile|Felt clunky, like a PC game of the late 90s|
 
 ### 13.2 Measured
 
@@ -347,6 +362,7 @@ These were not asked in the interview. Each is a starting position and can be ch
 Rules:
 
 - A turn always has 8 steps. Banked points do not make it longer: they are spent only on sprinting, one with each move step that covers two tiles.
+- Since the sprint order went, the bank empties into the first move steps of a turn that can use it. A player cannot keep it for a later move of the same turn, or for the turn after, except by not walking two tiles on.
 - Any action but waiting takes a cone down. A character does not walk with a cone up. (The interview said that one could "hold and still shuffle a tile or two". As written, the points left after upkeep can be spent on that, but the cone goes down with the first of them.)
 - Upkeep is paid whole as the turn begins, not step by step. A plan that acts in its first step pays none, whatever it says about holding: the cone would go down in that step anyway. What counts is the first step, so an order that takes no step, like walking to one's own tile, does not.
 - There is no quick re-aim of a cone that is up. Another cone costs its whole setup.

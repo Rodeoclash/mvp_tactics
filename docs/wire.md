@@ -82,6 +82,12 @@ Ready is a button of the page, not of the hook. The hook must stop sending draft
 
 The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
 
+### 3.25 Changes for build 3 (fixed before the work is split)
+
+- The order `["sprint", [x, y]]` is gone; a draft with it is `invalid_draft`. `["go", [x, y]]` spends banked points by itself (SPEC.md 2.3). In a preview, a trace, and a step view, a step that covered two tiles still has the action `"sprint"`, so that it can be drawn and counted.
+- The panel at the bottom is HTML of the page (`RoomLive`), not of the hook. The page sees every draft and its preview go by, and draws the points and the orders from the preview. What the page and the hook tell each other for it is written in `docs/hud.md` by whoever builds the panel.
+- Demos: `GET /demos` (a page) and `GET /demos/:id` (the JSON file, as an attachment). The file holds `format` (an integer, 1 to begin with), `build` (the full git commit, or `"dev"`), and what a record holds now. No names of players.
+
 ### 3.3 Shapes
 
 Tiles are `[x, y]`, from the top left, from 0, until a map has a second level. A `facing` is a direction `[dx, dy]`, each of -1, 0, and 1, and never both 0.
