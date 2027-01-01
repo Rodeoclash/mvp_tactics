@@ -6,23 +6,27 @@ import {
   InstancedMesh,
   Matrix4,
   MeshLambertMaterial,
+  type Object3D,
   Vector3,
   WebGLRenderer,
   Scene as World,
 } from "three";
+import { Doors } from "./doors";
+import { Effects } from "./effects";
 import type { Eye } from "./eye";
 import { Figures } from "./figures";
 import { BACKGROUND, LEVEL_HEIGHT, type Scene, tileSet } from "./scene";
-import type { GameMap, Tile } from "./wire";
+import { clamp } from "./tracks";
+import type { Door, GameMap, Tile } from "./wire";
 
 /** How much of its colour something keeps that nobody of the squad sees. */
 const DIM = 0.3;
 /** Of a floor. What is left of the tile is the grid. */
 const FLOOR_WIDTH = 0.96;
 const FLOOR_DEPTH = 0.1;
-/** Of a block that would hide somebody, and of an open door. */
+/** Of a block that would hide somebody, and the milliseconds in which it gets there. */
 const CUT_HEIGHT = 0.15;
-const OPEN_HEIGHT = 0.04;
+const CUTTING = 180;
 
 interface Box {
   x: number;
@@ -40,23 +44,31 @@ interface Box {
  * The board and the characters in 3D.
  *
  * Of what would hide a character, a ghost, a body, or the tile under the mouse from the
- * camera, blocks are cut down to a low rim, and floors of higher levels are left out.
+ * camera, blocks are cut down to a low rim, doors let it through, and floors of higher
+ * levels are left out.
  */
 export class Stage {
   private readonly renderer: WebGLRenderer;
   private readonly world = new World();
   private readonly light = new DirectionalLight("#ffffff", 0.56 * Math.PI);
   private readonly figures: Figures;
+  private readonly effects = new Effects();
   private layout: Layout | null = null;
+  private drawnAt: number | null = null;
 
-  constructor(canvas: HTMLCanvasElement, onLoaded: () => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    /** Asks for another picture: when the models are there, and while something moves. */
+    private readonly again: () => void,
+  ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
     this.world.background = new Color(BACKGROUND);
-    this.figures = new Figures(onLoaded);
+    this.figures = new Figures(again);
     this.world.add(
       new AmbientLight("#ffffff", 0.5 * Math.PI),
       this.light,
       this.figures.group,
+      this.effects.group,
     );
   }
 
@@ -66,18 +78,25 @@ export class Stage {
   }
 
   draw(scene: Scene, eye: Eye): void {
-    if (this.layout?.map !== scene.map) {
+    if (!this.layout?.isOf(scene.map)) {
       this.layout?.remove();
-      this.layout = new Layout(scene.map);
-      this.world.add(this.layout.floors, this.layout.blocks);
+      this.layout = new Layout(scene.map, scene.doors);
+      this.world.add(...this.layout.parts());
     }
-    this.layout.show(scene, eye.towards);
+    const now = performance.now();
+    const elapsed = this.drawnAt === null ? 0 : now - this.drawnAt;
+    const cutting = this.layout.show(scene, eye.towards, elapsed);
     this.figures.show(scene);
+    this.effects.show(scene, eye.camera, (id) => this.figures.muzzleOf(id));
 
     // Turns with the view, so that the two sides of a block that are seen always differ.
     const { x, y, z } = eye.towards;
     this.light.position.set(x - 0.9 * z, 2.4 * y, z + 0.9 * x);
     this.renderer.render(this.world, eye.camera);
+
+    const moving = cutting || scene.playing === true;
+    this.drawnAt = moving ? now : null;
+    if (moving) this.again();
   }
 
   destroy(): void {
@@ -86,14 +105,23 @@ export class Stage {
   }
 }
 
-/** Floors and blocks, one box for each. */
+/** Floors and blocks, one box for each, and doors. */
 class Layout {
   readonly floors: InstancedMesh;
   readonly blocks: InstancedMesh;
   private readonly floorBoxes: Box[] = [];
   private readonly blockBoxes: Box[] = [];
+  private readonly doors: Doors;
+  /** By level and tile, how far the cut of what stands there is, from 0 to 1. */
+  private readonly cuts: Float32Array;
+  private isNew = true;
 
-  constructor(readonly map: GameMap) {
+  constructor(
+    private map: GameMap,
+    doors: Door[],
+  ) {
+    this.doors = new Doors(map, doors);
+    this.cuts = new Float32Array(map.levels.length * map.width * map.height);
     map.levels.forEach((rows, level) => {
       rows.forEach((row, y) => {
         [...row].forEach((char, x) => {
@@ -105,20 +133,37 @@ class Layout {
     this.blocks = boxes(this.blockBoxes.length);
   }
 
+  /** The same map comes anew with each planning phase, and is compared once. */
+  isOf(map: GameMap): boolean {
+    if (map === this.map) return true;
+    if (JSON.stringify(map) !== JSON.stringify(this.map)) return false;
+    this.map = map;
+    return true;
+  }
+
+  parts(): Object3D[] {
+    return [this.floors, this.blocks, this.doors.group];
+  }
+
   remove(): void {
     for (const mesh of [this.floors, this.blocks]) {
       mesh.removeFromParent();
       mesh.dispose();
     }
+    this.doors.remove();
   }
 
-  show(scene: Scene, towards: Vector3): void {
+  /** Answers whether blocks are still on their way up or down. */
+  show(scene: Scene, towards: Vector3, elapsed: number): boolean {
     const { map } = this;
     const lit = tileSet(map, scene.visible);
-    const open = tileSet(
-      map,
-      scene.doors.filter((door) => door.open).map(({ tile }) => tile),
-    );
+    const { tiles: before, part } = scene.fading ?? { tiles: [], part: 1 };
+    const wasLit = tileSet(map, before);
+    const lightOf = (index: number) => {
+      const now = lit.has(index) ? part : 0;
+      const light = wasLit.has(index) ? now + 1 - part : now;
+      return DIM + (1 - DIM) * light;
+    };
     const tints = new Map<number, { color: Color; alpha: number }[]>();
     for (const { tiles, color, alpha } of scene.tints) {
       const tint = { color: new Color(color), alpha };
@@ -129,6 +174,10 @@ class Layout {
       }
     }
     const hiding = this.hiding(targetsOf(scene), towards);
+    const cutting = this.cut(hiding, this.isNew ? CUTTING : elapsed);
+    this.isNew = false;
+    const cutOf = ({ level, index }: Pick<Box, "level" | "index">) =>
+      this.cuts[level * map.width * map.height + index];
 
     const matrix = new Matrix4();
     const color = new Color();
@@ -144,8 +193,7 @@ class Layout {
       matrix.setPosition(x + 0.5, base + size.height / 2, y + 0.5);
       mesh.setMatrixAt(at, matrix);
 
-      color.copy(box.color);
-      if (!lit.has(index)) color.multiplyScalar(DIM);
+      color.copy(box.color).multiplyScalar(lightOf(index));
       if (tinted) {
         for (const tint of tints.get(index) ?? []) {
           color.lerp(tint.color, tint.alpha);
@@ -156,21 +204,39 @@ class Layout {
 
     // What the squad is told of tiles is about the lowest level, until maps have a second.
     this.floorBoxes.forEach((box, at) => {
-      const gone = box.level > 0 && hiding[box.level].has(box.index);
-      const size = { width: gone ? 0 : FLOOR_WIDTH, height: box.height };
+      const width =
+        box.level > 0 ? FLOOR_WIDTH * (1 - cutOf(box)) : FLOOR_WIDTH;
+      const size = { width, height: box.height };
       put(this.floors, at, box, size, box.level === 0);
     });
     this.blockBoxes.forEach((box, at) => {
-      const flat = box.level === 0 && open.has(box.index);
-      const cut = hiding[box.level].has(box.index);
-      const most = flat ? OPEN_HEIGHT : cut ? CUT_HEIGHT : box.height;
-      const size = { width: 1, height: Math.min(most, box.height) };
-      put(this.blocks, at, box, size, flat);
+      const cut = cutOf(box) * Math.max(0, box.height - CUT_HEIGHT);
+      const size = { width: 1, height: box.height - cut };
+      put(this.blocks, at, box, size, false);
     });
+    this.doors.show(scene.doors, map.width, lightOf, (index) =>
+      cutOf({ level: 0, index }),
+    );
     for (const mesh of [this.floors, this.blocks]) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
+    return cutting;
+  }
+
+  /** Moves every cut on. Answers whether one of them is not there yet. */
+  private cut(hiding: Set<number>[], elapsed: number): boolean {
+    const { cuts, map } = this;
+    const change = elapsed / CUTTING;
+    const size = map.width * map.height;
+    let cutting = false;
+    for (let at = 0; at < cuts.length; at++) {
+      const goal = hiding[Math.floor(at / size)].has(at % size) ? 1 : 0;
+      if (cuts[at] === goal) continue;
+      cuts[at] = clamp(cuts[at] + (goal === 1 ? change : -change));
+      if (cuts[at] !== goal) cutting = true;
+    }
+    return cutting;
   }
 
   private addTile(char: string, x: number, y: number, level: number): void {
@@ -188,6 +254,7 @@ class Layout {
       color: new Color(types[kind.terrain].colour),
     });
 
+    if (level === 0 && this.doors.has(place.index)) return;
     let base = ground;
     for (const id of [kind.terrain, kind.object]) {
       if (id === null || types[id].height === 0) continue;

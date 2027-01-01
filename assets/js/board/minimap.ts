@@ -4,7 +4,7 @@ import type { GameMap, Tile } from "./wire";
 
 /** In CSS pixels, as in css/app.css. */
 const WIDTH = 240;
-export const MAP_HEIGHT = 170;
+const MAP_HEIGHT = 170;
 
 /** The whole board from the side that the view looks from, so that its frame is upright. */
 export class Minimap {
@@ -18,7 +18,7 @@ export class Minimap {
     this.context = context;
     this.canvas.className = "board-map";
     board.append(this.canvas);
-    this.eye.setArea({ width: WIDTH, height: MAP_HEIGHT, top: 0 });
+    this.eye.setArea({ width: WIDTH, height: MAP_HEIGHT });
 
     const point = (event: PointerEvent) => {
       if ((event.buttons & 1) === 0) return;
@@ -28,8 +28,7 @@ export class Minimap {
     this.canvas.addEventListener("pointermove", point);
   }
 
-  layOut(top: number): void {
-    this.canvas.style.top = `${top}px`;
+  layOut(): void {
     this.canvas.width = WIDTH * window.devicePixelRatio;
     this.canvas.height = MAP_HEIGHT * window.devicePixelRatio;
   }
@@ -41,7 +40,7 @@ export class Minimap {
     const { context, eye } = this;
     const { map } = scene;
     eye.setMap(map.width, map.height, map.levels.length);
-    eye.setSide(view.side);
+    eye.turnLike(view);
     eye.fit();
 
     const ratio = window.devicePixelRatio;

@@ -1,15 +1,21 @@
-robot.glb
+trooper.glb
 
-"RobotExpressive", by Tomas Laulhe (Quaternius, https://quaternius.com), with changes by
-Don McCurdy (https://donmccurdy.com): facial expressions added, converted to glTF, materials
-merged.
+"SWAT", by Quaternius (https://quaternius.com), a character with a skeleton and 24 clips.
 
 Source:
-https://raw.githubusercontent.com/mrdoob/three.js/r188/examples/models/gltf/RobotExpressive/RobotExpressive.glb
-The author and the licence are named in the README.md next to it:
-https://github.com/mrdoob/three.js/blob/r188/examples/models/gltf/RobotExpressive/README.md
+https://poly.pizza/m/Btfn3G5Xv4
+https://static.poly.pizza/713f6535-f4f3-4367-a4c6-ced126ae0936.glb
 
-Licence: CC0 1.0 Universal (public domain dedication),
+gun.glb
+
+"Scifi Smg", by Quaternius (https://quaternius.com).
+
+Source:
+https://poly.pizza/m/NHYaHnTNIM
+https://static.poly.pizza/cc2ce213-28b2-4aed-a6f7-4b9cf8f80568.glb
+
+Licence of both, as their pages say: CC0 1.0 Universal (public domain dedication),
 https://creativecommons.org/publicdomain/zero/1.0/
 
-The file is unchanged. The game tints it when it is drawn.
+The files are unchanged. The game colours them when it draws them: the clothes, the visor,
+and a part of the gun take the colour of the side.

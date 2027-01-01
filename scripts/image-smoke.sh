@@ -40,8 +40,8 @@ for kind in js css; do
     { echo "FAILED: the page links no digested $kind"; exit 1; }
   expect "$asset" 200 "$(status "$asset" "${public[@]}")"
 done
-# As MODEL_URL in assets/js/board/figures.ts
-expect "/models/robot.glb" 200 "$(status /models/robot.glb "${public[@]}")"
+# As BODY_URL in assets/js/board/figures.ts
+expect "/models/trooper.glb" 200 "$(status /models/trooper.glb "${public[@]}")"
 
 expect "websocket from the public host" 101 "$(websocket "https://$PHX_HOST")"
 expect "websocket from another host" 403 "$(websocket https://elsewhere.example)"

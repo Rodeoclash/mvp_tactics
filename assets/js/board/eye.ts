@@ -1,5 +1,6 @@
 import { OrthographicCamera, Plane, Raycaster, Vector2, Vector3 } from "three";
 import { LEVEL_HEIGHT } from "./scene";
+import { clamp, smooth } from "./tracks";
 import type { Tile } from "./wire";
 
 /** In CSS pixels, from the top left of the canvas. */
@@ -8,11 +9,9 @@ export interface Point {
   y: number;
 }
 
-/** A canvas, and how much of its top is covered by something else. */
 export interface Area {
   width: number;
   height: number;
-  top: number;
 }
 
 const ELEVATION = (40 * Math.PI) / 180;
@@ -21,6 +20,16 @@ const DISTANCE = 500;
 /** Pixels for the side of a tile. */
 const CLOSE = 64;
 const CLOSEST = 160;
+/** Milliseconds for a quarter turn. */
+const TURNING = 330;
+/** Pixels in a millisecond, while a key is held. */
+const SPEED = 0.9;
+/** Milliseconds in which most of a change is done: of the speed, and of the place. */
+const GATHER = 70;
+const GLIDE = 110;
+const FOLLOW = 400;
+/** Part of the canvas at each edge that counts as out of view for whom it follows. */
+const EDGE = 0.12;
 
 /**
  * The camera: where it looks, how close, and from which side. Tile [x, y] spans from
@@ -33,9 +42,20 @@ export class Eye {
   private readonly target = new Vector3();
   private readonly raycaster = new Raycaster();
   private readonly ground = new Plane(new Vector3(0, 1, 0), 0);
-  private area: Area = { width: 1, height: 1, top: 0 };
+  private area: Area = { width: 1, height: 1 };
   private map = { width: 1, height: 1, levels: 1 };
   private quarter = 0;
+  /** The quarter turns that are shown, while it turns to others. */
+  private turned = 0;
+  private turning: { from: number; since: number | null } | null = null;
+  /** Which way the keys push, and how fast that moves the view now. */
+  private push: Point = { x: 0, y: 0 };
+  private speed: Point = { x: 0, y: 0 };
+  /** Where it glides to. */
+  private goal: Point | null = null;
+  private following: "not yet" | "since then" | "never" = "not yet";
+  private followedSince = 0;
+  private advancedAt: number | null = null;
   private scale = CLOSE;
 
   setArea(area: Area): void {
@@ -48,24 +68,62 @@ export class Eye {
     this.update();
   }
 
-  /** From which side it looks, in quarter turns. */
+  /** From which side it looks, or is about to, in quarter turns. */
   get side(): number {
     return this.quarter;
   }
 
+  /** Swings round the middle of the view. */
   setSide(quarter: number): void {
     this.quarter = quarter;
+    this.turning = { from: this.turned, since: null };
+  }
+
+  /** From the side that another one looks from at this moment. */
+  turnLike(other: Eye): void {
+    this.turned = other.turned;
     this.update();
   }
 
+  /** Which way keys push the view, on the screen: to the right and down are 1. */
+  steer(x: number, y: number): void {
+    this.push = { x, y };
+    if (x !== 0 || y !== 0) this.letGo();
+  }
+
+  /** Goes there softly, while `advance` is called. */
+  moveTo(x: number, y: number): void {
+    this.goal = { x, y };
+  }
+
+  /**
+   * Moves on to this time. The view goes after `follow` from when it is out of view, until
+   * there is nobody to follow or somebody moves the view. Answers whether anything moved
+   * or still has to.
+   */
+  advance(now: number, follow: Tile | null): boolean {
+    const elapsed = Math.min(100, now - (this.advancedAt ?? now));
+    const moves = [
+      this.turnOn(now),
+      this.scrollOn(elapsed),
+      this.glideOn(now, elapsed, follow),
+    ];
+    const moving = moves.includes(true);
+    this.advancedAt = moving ? now : null;
+    return moving;
+  }
+
+  /** At once. */
   centre(x: number, y: number): void {
+    this.letGo();
     this.target.set(x, 0, y);
     this.update();
   }
 
   /** Moves the board by so many pixels. */
   drag(dx: number, dy: number): void {
-    this.keep({ x: 0, y: 0 }, () => ({ x: dx, y: dy }));
+    this.letGo();
+    this.shift(dx, dy);
   }
 
   /** What is under the point stays there. */
@@ -80,6 +138,11 @@ export class Eye {
   fit(): void {
     this.scale = 0;
     this.update();
+  }
+
+  /** Pixels for the side of a tile. */
+  get tileSize(): number {
+    return this.scale;
   }
 
   showsAll(): boolean {
@@ -113,15 +176,87 @@ export class Eye {
     return inside ? [x, y] : null;
   }
 
-  /** The corners of what is in view, leaving out what is covered. */
+  /** The corners of what is in view. */
   frame(): Point[] {
-    const { width, height, top } = this.area;
+    const { width, height } = this.area;
     return [
-      { x: 0, y: top },
-      { x: width, y: top },
+      { x: 0, y: 0 },
+      { x: width, y: 0 },
       { x: width, y: height },
       { x: 0, y: height },
     ].map((corner) => this.groundAt(corner));
+  }
+
+  private turnOn(now: number): boolean {
+    if (!this.turning) return false;
+    const { from, since } = this.turning;
+    const start = since ?? now;
+    const part = (now - start) / TURNING;
+    this.turning = part < 1 ? { from, since: start } : null;
+    this.turned = from + (this.quarter - from) * smooth(part);
+    this.update();
+    return true;
+  }
+
+  private scrollOn(elapsed: number): boolean {
+    const { push, speed } = this;
+    const part = 1 - Math.exp(-elapsed / GATHER);
+    speed.x += (push.x * SPEED - speed.x) * part;
+    speed.y += (push.y * SPEED - speed.y) * part;
+    const pushed = push.x !== 0 || push.y !== 0;
+    if (!pushed && Math.hypot(speed.x, speed.y) < 0.01) {
+      this.speed = { x: 0, y: 0 };
+      return false;
+    }
+    this.shift(-speed.x * elapsed, -speed.y * elapsed);
+    return true;
+  }
+
+  private glideOn(now: number, elapsed: number, follow: Tile | null): boolean {
+    if (!follow) this.following = "not yet";
+    else if (this.following === "not yet" && !this.isInView(follow)) {
+      this.following = "since then";
+      this.followedSince = now;
+    }
+
+    if (follow && this.following === "since then") {
+      // It gathers speed too, so that the view does not set off with a jerk.
+      const gathered = clamp((now - this.followedSince) / FOLLOW);
+      const part = (1 - Math.exp(-elapsed / FOLLOW)) * gathered;
+      this.approach({ x: follow[0] + 0.5, y: follow[1] + 0.5 }, part);
+      return true;
+    }
+    if (!this.goal) return false;
+    const before = this.target.clone();
+    this.approach(this.goal, 1 - Math.exp(-elapsed / GLIDE));
+    // It may never get there, because the view stays on the map.
+    const stands = elapsed > 0 && before.distanceTo(this.target) < 0.002;
+    if (stands) this.goal = null;
+    return true;
+  }
+
+  private approach({ x, y }: Point, part: number): void {
+    this.target.x += (x - this.target.x) * part;
+    this.target.z += (y - this.target.z) * part;
+    this.update();
+  }
+
+  private isInView([x, y]: Tile): boolean {
+    const { width, height } = this.area;
+    const at = this.project(x + 0.5, y + 0.5);
+    const across = at.x / width;
+    const down = at.y / height;
+    return Math.min(across, 1 - across, down, 1 - down) > EDGE;
+  }
+
+  /** Somebody moves the view by hand. */
+  private letGo(): void {
+    this.goal = null;
+    this.following = "never";
+  }
+
+  private shift(dx: number, dy: number): void {
+    this.keep({ x: 0, y: 0 }, () => ({ x: dx, y: dy }));
   }
 
   /** Brings what is on the ground at `from` to the point that `change` answers. */
@@ -135,11 +270,11 @@ export class Eye {
 
   /** The scale at which the whole map is in view. */
   private fitting(): number {
-    const { width, height, top } = this.area;
+    const { width, height } = this.area;
     const across = (this.map.width + this.map.height) * Math.SQRT1_2;
     const rise = this.map.levels * LEVEL_HEIGHT * Math.cos(ELEVATION);
     const down = across * Math.sin(ELEVATION) + 2 * rise;
-    return Math.min(CLOSE, width / across, (height - top) / down);
+    return Math.min(CLOSE, width / across, height / down);
   }
 
   private update(): void {
@@ -150,15 +285,14 @@ export class Eye {
     target.x = Math.min(map.width, Math.max(0, target.x));
     target.z = Math.min(map.height, Math.max(0, target.z));
 
-    const { width, height, top } = this.area;
-    const middle = (top + height) / 2;
+    const { width, height } = this.area;
     camera.left = -width / 2 / this.scale;
     camera.right = width / 2 / this.scale;
-    camera.top = middle / this.scale;
-    camera.bottom = (middle - height) / this.scale;
+    camera.top = height / 2 / this.scale;
+    camera.bottom = -height / 2 / this.scale;
     camera.updateProjectionMatrix();
 
-    const angle = ((1 + 2 * this.quarter) * Math.PI) / 4;
+    const angle = ((1 + 2 * this.turned) * Math.PI) / 4;
     const flat = Math.cos(ELEVATION);
     towards.set(
       Math.sin(angle) * flat,
