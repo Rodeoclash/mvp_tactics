@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** Only the skeleton exists: the Docker setup, a Phoenix app with a placeholder page at `/`, the constants in `config/config.exs`, the static checks, and one browser smoke test. Not built yet: `Tactics.Sim`, `Tactics.Rooms`, `Tactics.Matches`, any map, any table, the canvas hook, and `just bench`. The rest of this file is the agreed target, taken from `SPEC.md`. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** These exist: the Docker setup, a Phoenix app with a placeholder page at `/`, the constants in `config/config.exs`, the static checks, one browser smoke test, the rules (`Tactics.Sim`) with their tests, the map `yard01`, and `just bench`. Not built yet: `Tactics.Rooms`, `Tactics.Matches`, any table, the room page, and the canvas hook. Text about those is the agreed target, taken from `SPEC.md` and `docs/wire.md`. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
@@ -34,18 +34,20 @@ sequenceDiagram
   participant S as Tactics.Sim (pure)
   Note over C: Planning
   C->>R: draft plan, on every change
-  R->>S: preview(state, team's knowledge, draft)
+  R->>S: plan(state, character, draft)
   S-->>R: preview, or the reason it is refused
   R-->>C: preview
   Note over R: all Ready, or PLANNING_SECONDS elapsed
   R->>S: hostile_plan(state, hostile, memory) for each hostile
   R->>S: resolve(state, all plans)
   S-->>R: new state, trace per step, state hash
-  R->>S: view_for(team, trace)
+  R->>S: trace_view(state before, trace, squad), view(state, squad)
   R-->>C: only what this team saw
   Note over C: Action: play the steps back
   R->>R: append the turn (plans + hash) to the record
 ```
+
+`docs/wire.md` fixes what crosses the boundaries between the rooms, the pages, the canvas hook, and the records. Change it together with the code on both sides.
 
 Architectural rules that must hold:
 
@@ -79,7 +81,7 @@ just test-all       # test and e2e
 just shell          # a shell in the dev container
 ```
 
-Still to come: `just bench`, which times a turn and a preview (`SPEC.md` section 10, step 1).
+`just bench` times a turn, a preview, a hostile's plan, and a squad's view (`SPEC.md` section 13.2 has the last numbers).
 
 `just check` runs `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix xref graph --format cycles --label compile-connected --fail-above 0`, `mix credo --strict`, `mix dialyzer`, and for the client and `e2e/` `biome check` and `tsc --noEmit`. The first run takes longer, because Dialyzer builds its cache.
 

@@ -45,7 +45,7 @@ A match is a sequence of turns. Each turn has two phases.
 
 - The whole layout of the map. Only characters and the state of doors are hidden.
 - Every tile that anyone on the team has a line of sight to, and the enemies on them.
-- For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined.
+- For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined. A ghost lasts through the turn in which its enemy was last seen. From the next turn on it goes as soon as the team sees its tile empty, or sees that enemy again.
 - Their own plan, as the server previews it (section 6): where they are on each step, the points left, the tiles their cone will cover, and the chance to hit a tile from where they will stand.
 - The drafts of teammates, as ghosts. Nothing of any other team's plan.
 - The last action phase again, on request.
@@ -272,7 +272,7 @@ What has been kept open for these so far:
 
 - **Out-guessing rule-followers may not be fun.** The FPS was about out-predicting a mind, and its bots were never a measure of fun. Here most opponents are hostiles with fixed rules. If a single one is solved at once, depth has to come from mixes, fog, and what is at stake. If it is flat, the first things to try are hostiles that show what they intend, and text cues.
 - **A right guess can miss.** The FPS took out random spread because a guess that comes true has to pay. Here rolls are in on purpose. If overwatch feels unrewarding, the `HIT_` constants are the lever.
-- **Fast death with hidden enemies.** A character can die within a turn to somebody it never saw. Once death costs something, that may be too harsh. Revives are the intended answer, later.
+- **Fast death.** A character can die within a turn. Sight reaches farther than the weapon and works both ways, so whoever is shot at sees who shoots, at least in the playback; but that can be the first time. Once death costs something, that may be too harsh. Revives are the intended answer, later.
 - **Holding a cone may still be cheap.** Upkeep leaves 1 to 3 points, which bank. A cone set up anew each turn costs less than holding one, and only leaves step 1 open. Whether that gap is worth the upkeep is for play to show. The `CONE_` constants are the levers.
 - **Eight steps may be too coarse or too much.** Too few steps leave no room for timing; too many make a plan a chore. `STEPS_PER_TURN` and `POINTS_PER_TURN` are the levers.
 - **Nothing to go for.** Without an objective, the best play against hostiles may be to wait. An exit or an objective is the first addition to consider.
@@ -287,7 +287,16 @@ Nothing yet.
 
 ### 13.2 Measured
 
-Nothing yet. The benchmark of section 10, step 1, goes here, whatever it says.
+**Elixir is fast enough for these rules.** `just bench`, on `yard01` with 16 characters (two squads of four and eight hostiles), 40 turns from the middle of a match with about 21 shots each, in Docker on this Mac:
+
+| What | Median | 99th percentile | Memory |
+| --- | --- | --- | --- |
+| Resolving a turn | 0.40 ms | 0.94 ms | 1.0 MB |
+| A preview (a walk and a cone) | 0.16 ms | 0.35 ms | 266 kB |
+| A hostile's plan | 2.3 µs | 113 µs | 6 kB |
+| A squad's view of a turn, with its playback | 2.3 ms | 5.5 ms | 5.5 MB |
+
+A preview on every change of a plan is therefore no load to speak of: one core answers about 6,000 a second. Not measured: the round trip over a real network, and larger maps, whose cost grows with the number of tiles in sight.
 
 ## 14. Decisions made while writing this spec
 
@@ -316,11 +325,22 @@ Rules:
 - Hostiles are one side of their own, do not share sight, and know only what they see themselves.
 - Two squads and the hostiles, chosen in the lobby, so that one harness covers play alone, together, and against each other.
 - An empty plan holds a cone that is up if it can be paid for.
-- All rule arithmetic is in whole numbers.
+- All rule arithmetic is in whole numbers. Ranges are straight-line distances between tile centres, and the fall of the chance to hit counts in tenths of a tile, rounded down.
+- A sprint is two moves, one in each half of a step; whoever walks moves in the first half. The rules for moving at once hold for each half, and for two who would end the step on the same tile. A tile counts as wanted by two even if one of them could not have got there.
+- A sprint that covers only one tile counts as walking for the chance to hit.
+- Opening a door is a step of the plan. If somebody else opened it first, the character stays and pays all the same, so that the rest of its way keeps in step.
+- A way is the shortest that the squad knows of. A closed door counts as two steps, and characters in sight are walked round where that is possible.
+- A line of sight that runs exactly between two tiles passes if either is open, and is blocked between two blocking tiles that touch at a corner. For cover, such a line counts if either tile is low cover.
+- A shot without a line of sight, or out of range, can be planned, and hits nothing. Every shot rolls, also one at an empty tile.
+- Bodies are remembered once seen. Whoever dies in a step still sees in that step.
+- Among several enemies a hostile picks one in sight, then the one seen latest, the nearest, and the lowest number. A hunter that has arrived, or cannot get closer, goes home after `HOSTILE_FORGET_TURNS`, at 6 tiles a turn. The 5 and 6 tiles a turn of patrols and hunters are in the code, not in the config.
+- A squad is never told the archetype of a hostile.
 
 Technical:
 
 - One Mix project at the root, named `tactics`. No Rust and no WASM.
+- The server is at `http://localhost:4010`, because another project on this Mac holds 4000 and 4100.
+- A player's orders are high-level (walk to this tile, watch that one), and the server finds the way, so that the client works out nothing.
 - The rules are a pure Elixir context without processes, clocks, or host randomness. The generator is `:rand` with an explicit state that is kept in the match state.
 - One process per room, as in the FPS.
 - The pages are Phoenix LiveView. The board is one canvas, drawn by a TypeScript hook, in flat colours.

@@ -1,0 +1,155 @@
+# Interfaces between the rooms, the pages, and the canvas
+
+This file fixes what crosses each boundary. Build to it. If something does not fit, say so in your report instead of changing it quietly; when it does change, change it here in the same commit.
+
+The shapes of a draft, a preview, a view, and a step view are those of `Tactics.Sim` (`@type`s in `lib/tactics/sim.ex`). They are repeated in section 3 for whoever writes the client.
+
+## 1. `Tactics.Rooms`, called by the pages
+
+A player is known by a `token`: a random string kept in the browser's session, so that a reload gives the place back. One token is one player in a room; a second connection with the same token takes over from the first.
+
+```elixir
+create() :: {:ok, room_id}
+join(room_id, token, name, pid) :: {:ok, snapshot} | {:error, :not_found | :full | :match_running}
+act(room_id, token, action) :: :ok | {:ok, reply} | {:error, reason}
+```
+
+`join/4` makes `pid` the connection of that player. The room monitors it, and sends it every message of section 2. `{:error, :match_running}` is for somebody new while a match runs; a player of the match always gets back in. `snapshot` is the `lobby` or the messages needed to catch up (the room may also just send them to `pid` right after `{:ok, ...}`; say which in the moduledoc).
+
+Actions:
+
+| Action | When | Reply |
+| --- | --- | --- |
+| `{:side, :a \| :b}` | lobby | `:ok`, or `{:error, :full}` |
+| `{:ready, boolean}` | lobby: ready to start. Planning: the plan is locked in | `:ok` |
+| `{:add_hostile, :sentry \| :patrol \| :hunter}` | lobby | `:ok`, or `{:error, :full}` |
+| `{:remove_hostile, char_id}` | lobby | `:ok` |
+| `{:draft, draft}` | planning, not ready, alive | `{:ok, preview}`, or `{:error, reason}` with the reason of `Tactics.Sim.plan/3`. The draft before it stands |
+| `{:probe, draft}` | planning, alive | the same, but nothing is kept and nobody else is told |
+| `:leave` | always | `:ok` |
+
+Anything at the wrong time is `{:error, :not_now}`.
+
+## 2. Messages from a room to a player's `pid`
+
+All are `{:room, event, payload}`. A room sends to each player separately, and a payload holds only what that player's squad may know. Never use PubSub for these.
+
+| Event | Payload | When |
+| --- | --- | --- |
+| `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, ready, connected}], hostiles: [%{id, kind}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
+| `:planning` | `%{turn, max_turns, you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
+| `:team_draft` | `%{id, preview}` | a teammate's draft changed |
+| `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
+| `:action` | `%{turn, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one |
+| `:ended` | `%{outcome: :draw \| {:won, side}, view}` | after the last action phase. A `:lobby` follows |
+
+- `you` is nil for nobody; a player without a side cannot be in a match. `alive: false` means a dead player who watches.
+- `names` labels every character the squad may see: the names of players, and `H<id>` for hostiles.
+- `draft` and `preview` are the player's own, as the room holds them: an empty draft (`%{"hold" => <whether a cone is up and can be paid for>, "orders" => []}`) as a turn begins.
+- `team` has the previews of the living teammates, never of anybody else.
+- `seconds_left` is nil when `planning_seconds` is 0.
+- The room waits `length(steps) * step_ms` plus a short pause before the next `:planning`.
+- The view in `:planning` is the state after the turn before, so the client can lay the playback to rest there.
+
+## 3. The canvas hook
+
+The room page is a LiveView. It renders the lobby, and in a match a header (turn, time left, who is ready, the Ready button, the outcome) as HTML. Everything on the board is the hook's: the board, the step strip, the tools, hit chances, and playback.
+
+The hook is named `Board`, on an element with `id="board"` and `phx-update="ignore"`.
+
+### 3.1 From the server to the hook (`push_event`)
+
+| Event | Payload |
+| --- | --- |
+| `planning` | the `:planning` payload of section 2, as JSON (`names` keyed by the id as a string) |
+| `team_draft` | `{id, preview}` |
+| `action` | `{turn, steps, step_ms}` |
+| `ended` | `{outcome: "draw" \| "a" \| "b" \| "hostile", view}` |
+
+### 3.2 From the hook to the server (`pushEvent`, each with a reply)
+
+| Event | Payload | Reply |
+| --- | --- | --- |
+| `draft` | `{hold, orders}` | `{ok: true, preview}` or `{ok: false, reason}` |
+| `probe` | `{hold, orders}` | the same |
+
+Ready is a button of the page, not of the hook. The hook must stop sending drafts once the page says the plan is locked; the page tells it with `push_event("locked", {locked: boolean})`.
+
+The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
+
+### 3.3 Shapes
+
+Tiles are `[x, y]`, from the top left, from 0.
+
+Draft:
+
+```
+{hold: boolean, orders: [
+  ["go", [x,y]] | ["sprint", [x,y]] | ["wait"] |
+  ["overwatch", [x,y], "narrow"|"medium"|"wide"] | ["shot", [x,y]]]}
+```
+
+`["wait"]` is one step. `go` and `sprint` are cut short, never refused, when steps or points run out. `sprint` without banked points walks.
+
+Preview:
+
+```
+{start: {tile, points, bank},          // points after the upkeep
+ upkeep: int,
+ steps: [{step: 1.., action: "move"|"open"|"sprint"|"wait"|"overwatch"|"shot",
+          target: tile|null, width: w|null,
+          order: index from 0 | null,  // null = a wait that fills the turn
+          tile, points, bank,          // after the step
+          path: [tile],                // 0 to 2 tiles entered
+          hit_pct: int|null}],         // shots only
+ orders: [{steps: int, complete: boolean}],   // false = the walk was cut short
+ banks: int,                           // what the turn would bank
+ cones: [{target, width, from_step, to_step, tiles: [tile]}],
+ end: {tile, chances: [[x, y, pct]]}}  // from where the orders end, at a target that stands
+```
+
+`from_step` is one more than the steps of a turn when a cone is armed only for the next turn. `to_step` is null when the cone is still up as the turn ends.
+
+Reasons for a refusal: `no_such_character`, `dead`, `invalid_draft`, `no_cone`, `not_enough_points`, `no_steps_left`, `outside_map`, `not_walkable`, `no_path`, `own_tile`, `out_of_range`, `not_now`.
+
+View:
+
+```
+{turn, side,
+ map: {width, height, rows: [string]},   // "#" wall, "." floor, "o" low cover, "+" door
+ own: [{id, tile, health, alive, bank, cone: null | {target, width, tiles}}],
+ enemies: [{id, side, tile, health}],
+ ghosts: [{id, side, tile, turn}],       // turn in which it was last seen
+ trails: [{id, side, pieces: [[tile]]}], // never join two pieces
+ bodies: [{id, side, tile}],
+ doors: [{tile, open}],                  // as last known
+ visible: [tile]}
+```
+
+Step view, one for each step of an action phase:
+
+```
+{step,
+ own: [{id, tile, health, alive, points, bank, cone,
+        did: {action, target, width}, path: [tile], stopped: boolean}],
+ enemies: [{id, side, tile, health, from: tile|null}],
+ shots: [{from, shooter, to, target, hit, pct}],
+ deaths: [{id, side, tile}],
+ ghosts, bodies, doors, visible}         // as in a view
+```
+
+- `enemies.from` is the tile of the step before, or null if the enemy was not seen then: do not animate from it.
+- In `shots`, `from` and `shooter` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only. A shot with a `to` and no `target` hit nobody.
+- An enemy who dies in a step is still listed in it, with health 0.
+
+## 4. `Tactics.Matches`, called by a room
+
+```elixir
+record(%{constants: keyword, map: String.t(), seed: integer, roster: Tactics.Sim.roster(),
+         turns: [%{plans: %{char_id => plan}, hash: String.t()}], outcome: :draw | {:won, side}})
+  :: {:ok, match_id}
+fetch(match_id) :: {:ok, record} | {:error, :not_found}
+verify(match_id) :: :ok | {:error, {:turn, pos_integer}} | {:error, :not_found}
+```
+
+A room records a match once, when it ends. `verify/1` plays the record again through `Tactics.Sim` and compares the hash of every turn. What `fetch/1` returns has the same shape as what `record/1` took, with integer character ids again.
