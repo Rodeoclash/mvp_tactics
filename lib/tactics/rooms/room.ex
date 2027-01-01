@@ -230,13 +230,17 @@ defmodule Tactics.Rooms.Room do
   defp act({:draft, draft}, player, %{match: %Match{} = match} = state) do
     %{char_id: char_id, side: side, token: token} = player
 
-    with true <- can_plan?(player, state) and not Match.ready?(match, char_id),
-         {:ok, preview, match} <- Match.draft(match, char_id, draft) do
-      send_to_squad(state, side, :team_draft, %{id: char_id, preview: preview}, token)
-      {{:ok, preview}, %{state | match: match}}
+    if can_plan?(player, state) and not Match.ready?(match, char_id) do
+      case Match.draft(match, char_id, draft) do
+        {:ok, preview, match} ->
+          send_to_squad(state, side, :team_draft, %{id: char_id, preview: preview}, token)
+          {{:ok, preview}, %{state | match: match}}
+
+        {:error, reason} ->
+          {{:error, reason}, state}
+      end
     else
-      false -> {{:error, :not_now}, state}
-      {:error, reason} -> {{:error, reason}, state}
+      {{:error, :not_now}, state}
     end
   end
 

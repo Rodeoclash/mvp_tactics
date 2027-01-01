@@ -107,40 +107,7 @@ export interface PanelState {
   strip: Strip | null;
 }
 
-const STYLE = `
-#board { position: relative; overflow: hidden; min-height: 480px; user-select: none;
-  background: #14171c; color: #e6e6e6; font: 12px/1.3 system-ui, sans-serif; }
-#board canvas { position: absolute; inset: 0; display: block; }
-#board .board-top { position: absolute; top: 0; left: 0; right: 0; padding: 6px;
-  display: flex; flex-wrap: wrap; gap: 4px; }
-#board button { font: inherit; color: inherit; background: #2b2f37; cursor: pointer;
-  border: 1px solid #59606c; border-radius: 3px; padding: 4px 8px; }
-#board button.active { background: #ffe14d; color: #000; }
-#board button:disabled { opacity: .4; cursor: default; }
-#board [hidden] { display: none; }
-#board .board-message { position: absolute; left: 6px; max-width: 30%; padding: 4px 8px;
-  background: #000a; pointer-events: none; }
-#board .board-message:empty { display: none; }
-#board .board-message.refused { background: #a3262a; }
-#board .board-message.outcome { font-size: 22px; background: #2f6b3a; }
-#board .board-help { position: absolute; right: 6px; margin: 0; padding: 6px 10px;
-  background: #000c; pointer-events: none; list-style: none; }
-#board .board-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 112px;
-  box-sizing: border-box; padding: 4px 6px; display: flex; gap: 3px; background: #1c2027; }
-#board .board-strip > div { flex: 1 1 0; min-width: 0; padding: 3px 5px; overflow: hidden;
-  border: 2px solid #3a404a; border-radius: 3px; white-space: nowrap; }
-#board .board-strip > .cell { background: #2b2f37; }
-#board .board-strip > .cell:hover { border-color: #ffe14d; }
-#board .board-strip > .filler { color: #8a92a0; }
-#board .board-strip > .tentative { border-style: dashed; border-color: #b9c0cc; }
-#board .board-strip > .playing { border-color: #fff; background: #4a5262; }
-#board .board-strip .action { font-weight: bold; }
-#board .board-strip .cone { height: 14px; margin-top: 2px; padding: 0 3px; font-size: 11px; }
-#board .board-strip .cone.dark { background: #4d4420; color: #a89a5c; }
-#board .board-strip .cone.armed { background: #ffe14d; color: #000; }
-`;
-
-/** Height of the strip, as in the style above. */
+/** Height of the strip, as in css/app.css. */
 const STRIP_HEIGHT = 112;
 
 export class Panel {
@@ -155,9 +122,6 @@ export class Panel {
     onCommand: (command: Command) => void,
     onPointAtStep: (step: number | null) => void,
   ) {
-    const style = document.createElement("style");
-    style.textContent = STYLE;
-
     for (const { command, keys, label, help } of COMMANDS) {
       const button = document.createElement("button");
       button.type = "button";
@@ -180,7 +144,7 @@ export class Panel {
     });
     this.strip.addEventListener("mouseleave", () => onPointAtStep(null));
 
-    board.append(style, this.top, this.message, this.help, this.strip);
+    board.append(this.top, this.message, this.help, this.strip);
   }
 
   /** The heights that the map has to stay clear of. */

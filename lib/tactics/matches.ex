@@ -4,6 +4,8 @@ defmodule Tactics.Matches do
   after every turn to check that it does.
   """
 
+  use Boundary, deps: [Tactics.Repo, Tactics.Sim]
+
   alias Tactics.Matches.Match
   alias Tactics.Repo
   alias Tactics.Sim
@@ -57,10 +59,12 @@ defmodule Tactics.Matches do
   defp replay(_state, [], _number), do: :ok
 
   defp replay(state, [%{plans: plans, hash: hash} | rest], number) do
-    with {:ok, state} <- resolve(state, plans), ^hash <- Sim.hash(state) do
-      replay(state, rest, number + 1)
-    else
-      _ -> {:error, {:turn, number}}
+    case resolve(state, plans) do
+      {:ok, state} ->
+        if Sim.hash(state) == hash, do: replay(state, rest, number + 1), else: {:error, {:turn, number}}
+
+      :error ->
+        {:error, {:turn, number}}
     end
   end
 
@@ -73,6 +77,8 @@ defmodule Tactics.Matches do
 
   @doc "The map that a record names. Raises if there is none or if it is not valid."
   @spec load_map!(name :: String.t()) :: Sim.game_map()
+  # The name comes from the config or from a row that only this context writes, never from a client.
+  # sobelow_skip ["Traversal.FileModule"]
   def load_map!(name) when is_binary(name) do
     {:ok, map} = :tactics |> Application.app_dir("priv/maps/#{name}.json") |> File.read!() |> Sim.load_map()
     map

@@ -1,0 +1,15 @@
+[
+  exit: :low,
+  format: "txt",
+  ignore: [],
+  ignore_files: [],
+  out: nil,
+  private: false,
+  router: "lib/tactics_web/router.ex",
+  skip: true,
+  threshold: :low,
+  verbose: false,
+  compact: false,
+  flycheck: false,
+  version: false
+]

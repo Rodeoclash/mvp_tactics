@@ -33,6 +33,7 @@ defmodule Tactics.Matches.Match do
   # The atoms come from rows that only this module writes. A constant may have been removed
   # from the rules since, so its atom need not exist.
   @spec to_record(t) :: map
+  # sobelow_skip ["DOS.StringToAtom"]
   def to_record(%__MODULE__{} = match) do
     %{map: map, seed: seed, outcome: outcome, constants: constants, roster: roster, turns: turns} = match
 

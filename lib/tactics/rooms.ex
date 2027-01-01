@@ -24,6 +24,9 @@ defmodule Tactics.Rooms do
   action phase the `:planning` that the turn began with and then the `:action`.
   """
 
+  # The supervisor is there for `Tactics.Application` alone.
+  use Boundary, deps: [Tactics.Matches, Tactics.Sim], exports: [Supervisor]
+
   alias Tactics.Rooms.Room
   alias Tactics.Sim
 

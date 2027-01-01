@@ -43,16 +43,17 @@ defmodule Tactics.Sim.Plan do
 
   @doc "Whether a plan keeps the rules of section 2, for a character at the start of a turn."
   @spec check(Rules.constants(), Board.t(), map, t) :: :ok | {:error, atom}
-  def check(constants, board, character, plan) do
-    with %{"hold" => hold, "steps" => steps} when is_boolean(hold) and is_list(steps) <- plan,
-         true <- length(steps) == constants.steps_per_turn,
-         {:ok, points} <- points(constants, character, hold) do
-      check_steps(steps, {constants, board}, points, character.bank, nil)
+  def check(constants, board, character, %{"hold" => hold, "steps" => steps}) when is_boolean(hold) and is_list(steps) do
+    if length(steps) == constants.steps_per_turn do
+      with {:ok, points} <- points(constants, character, hold) do
+        check_steps(steps, {constants, board}, points, character.bank, nil)
+      end
     else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :invalid_plan}
+      {:error, :invalid_plan}
     end
   end
+
+  def check(_constants, _board, _character, _plan), do: {:error, :invalid_plan}
 
   # `setup` is the next step of a cone that has been begun.
   defp check_steps([], _rules, _points, _bank, nil), do: :ok

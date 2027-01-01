@@ -7,6 +7,8 @@ defmodule TacticsWeb do
       use TacticsWeb, :html
   """
 
+  use Boundary, deps: [Tactics.Matches, Tactics.Rooms, Tactics.Sim], exports: [Endpoint]
+
   def static_paths, do: ~w(assets)
 
   def router do

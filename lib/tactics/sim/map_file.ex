@@ -56,10 +56,9 @@ defmodule Tactics.Sim.MapFile do
   defp parse_rows(_), do: {:error, :invalid_rows}
 
   defp parse_starts(board, %{"a" => a, "b" => b}) do
-    with {:ok, a} <- parse_floors(board, a), {:ok, b} <- parse_floors(board, b) do
+    with {:ok, a} <- parse_floors(board, a, :invalid_starts),
+         {:ok, b} <- parse_floors(board, b, :invalid_starts) do
       {:ok, %{a: a, b: b}}
-    else
-      :error -> {:error, :invalid_starts}
     end
   end
 
@@ -70,25 +69,28 @@ defmodule Tactics.Sim.MapFile do
 
   defp parse_posts(board, posts) do
     parsed = Enum.map(posts, &parse_post(board, &1))
-    if :error in parsed, do: {:error, :invalid_posts}, else: {:ok, parsed}
+
+    if {:error, :invalid_posts} in parsed,
+      do: {:error, :invalid_posts},
+      else: {:ok, Enum.map(parsed, fn {:ok, post} -> post end)}
   end
 
   defp parse_post(board, %{"tile" => tile, "facing" => [dx, dy], "route" => [_ | _] = route})
        when dx in -1..1 and dy in -1..1 and {dx, dy} != {0, 0} do
-    with {:ok, [tile]} <- parse_floors(board, [tile]),
-         {:ok, route} <- parse_floors(board, route),
-         {x, y} = tile,
-         true <- Board.inside?(board, {x + dx, y + dy}),
-         true <- Enum.all?(route, &reachable?(board, tile, &1)) do
-      %{tile: tile, facing: {dx, dy}, route: route}
-    else
-      _ -> :error
+    with {:ok, [tile]} <- parse_floors(board, [tile], :invalid_posts),
+         {:ok, route} <- parse_floors(board, route, :invalid_posts) do
+      {x, y} = tile
+
+      if Board.inside?(board, {x + dx, y + dy}) and Enum.all?(route, &reachable?(board, tile, &1)),
+        do: {:ok, %{tile: tile, facing: {dx, dy}, route: route}},
+        else: {:error, :invalid_posts}
     end
   end
 
-  defp parse_post(_board, _), do: :error
+  defp parse_post(_board, _), do: {:error, :invalid_posts}
 
-  defp parse_floors(board, tiles) when is_list(tiles) do
+  # `error` is the reason to give if any of them is not a floor of the map.
+  defp parse_floors(board, tiles, error) when is_list(tiles) do
     parsed =
       Enum.map(tiles, fn
         [x, y] when is_integer(x) and is_integer(y) -> {x, y}
@@ -97,10 +99,10 @@ defmodule Tactics.Sim.MapFile do
 
     if Enum.all?(parsed, &(&1 && Board.inside?(board, &1) && Board.at(board, &1) == :floor)),
       do: {:ok, parsed},
-      else: :error
+      else: {:error, error}
   end
 
-  defp parse_floors(_board, _), do: :error
+  defp parse_floors(_board, _, error), do: {:error, error}
 
   defp reachable?(board, from, to), do: Pathfinder.path(board, MapSet.new(), MapSet.new(), from, to) != :error
 

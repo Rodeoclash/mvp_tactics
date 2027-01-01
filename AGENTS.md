@@ -70,9 +70,9 @@ The recipes, to be kept true here:
 
 ```sh
 mise install        # install just
-just install        # build the dev image, fetch dependencies, create the database; again after a new migration
+just install        # build the dev image, fetch dependencies, create the database; again when a dependency changed
 just build          # rebuild the dev image
-just start          # run the server on http://localhost:4010
+just start          # run pending migrations, then the server on http://localhost:4010
 just stop           # stop and remove every container; the data stays
 just test           # Elixir tests; takes a path, or path:line
 just e2e            # the browser test, in Docker
@@ -83,9 +83,26 @@ just shell          # a shell in the dev container
 
 `just bench` times a turn, a preview, a hostile's plan, and a squad's view (`SPEC.md` section 13.2 has the last numbers).
 
-`just check` runs `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix xref graph --format cycles --label compile-connected --fail-above 0`, `mix credo --strict`, `mix dialyzer`, and for the client and `e2e/` `biome check` and `tsc --noEmit`. The first run takes longer, because Dialyzer builds its cache.
+`just check` runs the checks listed under "Code quality", the cheap ones first, and stops at the first that fails. The audits need the network, and can fail without a change here when an advisory is published. The first run takes longer, because Dialyzer builds its cache.
 
 The host port is 4010, because another project on this machine uses 4000. Inside the containers the server listens on 4000.
+
+## Code quality
+
+The tools are those of SuperAPI's website app (`~/Sites/code/super_api/website`), run by `just check` and not by git hooks. Every finding is fixed in the code. A suppression goes on the line, with its reason in a comment; no files are excluded and no findings are grandfathered.
+
+- **Punctuation.** No dashes, curly quotes, or ellipsis characters in any file (`git grep`).
+- **Dependencies.** `mix.lock` matches `mix.exs` and holds nothing unused. `mix hex.audit`, `mix deps.audit`, and `npm audit` look for retired packages and known vulnerabilities.
+- **Format.** `mix format` with Styler. Biome formats and lints the client and `e2e/`, with the rules of SuperAPI's `biome.json`.
+- **Types.** `tsc --noEmit` and `mix dialyzer`.
+- **Compile.** Warnings are errors, in dev and in test.
+- **Layers.** `boundary` runs in the dev compile. Each context, `Tactics.Repo`, `Tactics.Application`, and `TacticsWeb` say in `use Boundary` what they may call; only what is exported can be called from outside. Give a new context its own.
+- **Cycles.** `mix xref` allows no compile-time cycle, and no runtime cycle but the one that Phoenix makes through the router.
+- **Credo.** `.credo.exs` has the reasons for what is off. Our own checks are in `.credo/checks/`: no `alias ... as:`, no `with ... else`, no `_ ->` over our own tagged tuples, ASCII punctuation. The checks of `jump_credo_checks` and `oeditus_credo` run only if `.credo.exs` names them.
+- **Security.** `sobelow`, set up in `.sobelow-conf`.
+- **Migrations.** `mix excellent_migrations.check_safety`.
+
+There is no coverage threshold, on purpose.
 
 ## Working constraints on this machine
 

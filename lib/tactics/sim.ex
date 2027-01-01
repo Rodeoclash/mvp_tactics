@@ -14,6 +14,8 @@ defmodule Tactics.Sim do
   The same constants, map, seed, and plans always give the same states.
   """
 
+  use Boundary
+
   alias Tactics.Sim.Board
   alias Tactics.Sim.Hostile
   alias Tactics.Sim.Knowledge

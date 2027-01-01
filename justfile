@@ -1,5 +1,8 @@
 app := "docker compose run --rm app"
 
+# Dashes, curly quotes, and the ellipsis
+punctuation := "\u{2013}|\u{2014}|\u{2018}|\u{2019}|\u{201c}|\u{201d}|\u{2026}"
+
 # List every recipe
 [private]
 default:
@@ -45,16 +48,35 @@ test-all: test e2e
 bench:
     {{ app }} mix run --no-start bench/sim.exs
 
-# Every static check
-check:
+# The runtime cycles leave out the router: every page links through it, and it names every
+# page, which is a cycle that Phoenix makes. Any other cycle is ours.
+
+# Every static check, the cheap ones first. The audits need the network
+check: check-punctuation
+    {{ app }} mix deps.get --check-locked
+    {{ app }} mix deps.unlock --check-unused
     {{ app }} mix format --check-formatted
-    {{ app }} mix compile --warnings-as-errors
-    {{ app }} mix xref graph --format cycles --label compile-connected --fail-above 0
-    {{ app }} mix credo --strict
-    {{ app }} mix dialyzer
     {{ app }} assets/node_modules/.bin/biome check --error-on-warnings
     {{ app }} assets/node_modules/.bin/tsc --noEmit --project assets
     {{ app }} assets/node_modules/.bin/tsc --noEmit --project e2e
+    {{ app }} mix compile --warnings-as-errors --all-warnings
+    docker compose run --rm -e MIX_ENV=test app mix compile --warnings-as-errors --all-warnings
+    {{ app }} mix xref graph --format cycles --label compile-connected --fail-above 0
+    {{ app }} mix xref graph --format cycles --exclude lib/tactics_web/router.ex --fail-above 0
+    {{ app }} mix credo
+    {{ app }} mix sobelow
+    {{ app }} mix excellent_migrations.check_safety
+    {{ app }} mix hex.audit
+    {{ app }} mix deps.audit
+    {{ app }} npm audit --prefix assets --audit-level=high
+    {{ app }} npm audit --prefix e2e --audit-level=high
+    {{ app }} mix dialyzer
+
+# ASCII punctuation in every file, because Credo only reads .ex and .exs. The checks that
+# look for these characters have to name them. git grep exits with 1 if it finds nothing
+[private]
+check-punctuation:
+    git grep --untracked -nE "{{ punctuation }}" -- ':!.credo/checks'; [ $? -eq 1 ]
 
 # Open a shell in the dev container
 shell:

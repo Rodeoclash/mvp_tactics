@@ -12,7 +12,7 @@ just install     # build the image, fetch dependencies, create the database
 just start       # run the server on http://localhost:4010
 ```
 
-Run `just install` again if the page asks for a migration. `just stop` stops every container. `just check` and `just test-all` run the checks and the tests. `just` lists the rest.
+`just start` also runs new migrations. Run `just install` again only when a dependency changed. `just stop` stops every container. `just check` and `just test-all` run the checks and the tests. `just` lists the rest.
 
 ## Play
 
