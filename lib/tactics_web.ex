@@ -9,7 +9,7 @@ defmodule TacticsWeb do
 
   use Boundary, deps: [Tactics.Matches, Tactics.Rooms, Tactics.Sim], exports: [Endpoint]
 
-  def static_paths, do: ~w(assets)
+  def static_paths, do: ~w(assets models)
 
   def router do
     quote do
