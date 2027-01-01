@@ -74,7 +74,7 @@ A match is a sequence of turns. Each turn has two phases.
 ### 3.3 Holding
 
 - A cone stays up until its owner does anything but wait. Moving, sprinting, a shot, or setting up another cone takes it down.
-- It also stays up over the end of a turn. A plan says whether it holds the cone. If it does, the owner pays the upkeep of its width out of that turn's points as the turn begins, and the cone is up from step 1. If the owner cannot pay, or the plan does not hold it, it is down from step 1.
+- It also stays up over the end of a turn. A plan says whether it holds the cone. If it does, and its first step is a wait, the owner pays the upkeep of its width out of that turn's points as the turn begins, and the cone is up from step 1. If the owner cannot pay, if the plan does not hold it, or if the plan acts in step 1, it is down from step 1 and costs nothing.
 - What is left of the points can be spent later in the turn, which takes the cone down, or banked.
 - Every turn therefore starts with some cones up, but never for nothing.
 
@@ -306,7 +306,7 @@ Rules:
 
 - A turn always has 8 steps. Banked points do not make it longer: they are spent only on sprinting, one with each move step that covers two tiles.
 - Any action but waiting takes a cone down. A character does not walk with a cone up. (The interview said that one could "hold and still shuffle a tile or two". As written, the points left after upkeep can be spent on that, but the cone goes down with the first of them.)
-- Upkeep is paid whole as the turn begins, not step by step.
+- Upkeep is paid whole as the turn begins, not step by step. A plan that acts in its first step pays none, whatever it says about holding: the cone would go down in that step anyway. What counts is the first step, so an order that takes no step, like walking to one's own tile, does not.
 - There is no quick re-aim of a cone that is up. Another cone costs its whole setup.
 - A cone is armed from the step after its setup ends, and fires once in every step.
 - A cone has three widths and no free choice of angle. Its reach is that of the weapon.
