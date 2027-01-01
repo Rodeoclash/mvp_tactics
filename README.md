@@ -84,7 +84,7 @@ The server only pulls and runs the image; it builds nothing. The image runs the 
 | Domain | `https://` and the public domain |
 | Ports exposes | `4000` |
 | Port mappings | empty. With one, Coolify stops the old container before it knows that the new one works |
-| Health check | enabled, `GET` on path `/health/live`, port `4000`, return code `200` |
+| Health check | Coolify's own is off, as for the FPS prototype, so it goes by the `HEALTHCHECK` of the image. With Coolify's switched on, the first deploy worked and the next two failed after 5 and 9 minutes, with the old container left running. Why is not known: the API token cannot read deployment logs |
 
 The image is built for `linux/amd64`, so the server must be x86-64.
 
