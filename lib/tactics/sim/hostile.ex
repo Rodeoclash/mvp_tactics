@@ -3,9 +3,9 @@ defmodule Tactics.Sim.Hostile do
   # The three archetypes. They plan from a percept and their memory, with the same orders
   # that a player gives.
   #
-  # Two of them turn on the spot: a patrol whose way led on after it saw somebody, and a
-  # hunter who is back at its post. A sentry never has to, because it saw in its arc whatever
-  # it aims at, and a hunter aims only at somebody in sight.
+  # Any of them turns on the spot when it is hurt by somebody it has not seen. Apart from
+  # that, a patrol turns whose way led on after it saw somebody, and so do a sentry and a
+  # hunter who no longer face as their post does.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Percept
@@ -17,10 +17,17 @@ defmodule Tactics.Sim.Hostile do
   @hunter_tiles 6
   @hunter_stand_range 6
 
+  # As the map is drawn, from the top.
+  @clockwise [{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}]
+
   @type memory :: %{
+          # Its own health in the turn before
+          health: pos_integer,
+          # Whether it turned because it was hurt, and has neither seen anybody nor given up since
+          turned: boolean,
           # Where it saw an enemy last, until it forgets
           target: Board.tile() | nil,
-          # Turns since then
+          # Turns since then, or since it was hurt last if it turned
           quiet: non_neg_integer,
           # Hunters: where it set out for its target in the turn before, if it did
           ran_from: Board.tile() | nil,
@@ -32,10 +39,50 @@ defmodule Tactics.Sim.Hostile do
 
   @spec plan(Percept.t(), memory | nil) :: {Plan.t(), memory}
   def plan(percept, memory) do
-    memory = recall(percept, memory || %{target: nil, quiet: 0, ran_from: nil, next: 0, expected: nil})
+    %{self: self} = percept
+    memory = memory || first_memory(self)
+    hurt? = self.health < memory.health
+    memory = %{memory | health: self.health}
 
+    if hurt? and not saw_anybody?(percept),
+      do: turn(percept, memory),
+      else: act(percept, recall(percept, memory))
+  end
+
+  defp first_memory(self) do
+    %{health: self.health, turned: false, target: nil, quiet: 0, ran_from: nil, next: 0, expected: nil}
+  end
+
+  # Since the plan before. Whoever was in sight then, and left with the first step, does not
+  # count: that sighting is of step 0.
+  defp saw_anybody?(percept) do
+    %{turn: turn, sightings: sightings} = percept
+    Enum.any?(sightings, fn {_, sighting} -> sighting.turn == turn - 1 and sighting.step > 0 end)
+  end
+
+  # Right round at first, and then by quarters. Where it saw somebody before no longer
+  # matters.
+  defp turn(percept, memory) do
+    eighths = if memory.turned, do: 2, else: 4
+    {face(percept, beside(percept, eighths)), %{memory | turned: true, target: nil, quiet: 0, ran_from: nil}}
+  end
+
+  # The tile in front of it after a turn. At the edge of a map there may be none to turn to,
+  # and then it is the one nearest to that.
+  defp beside(percept, eighths) do
+    %{self: self, board: board} = percept
+    wanted = Enum.find_index(@clockwise, &(&1 == self.facing)) + eighths
+
+    [0, 1, -1, 2, -2, 3, -3]
+    |> Enum.map(&faced(%{self | facing: Enum.at(@clockwise, Integer.mod(wanted + &1, 8))}))
+    |> Enum.find(&Board.inside?(board, &1))
+  end
+
+  defp act(percept, %{turned: true} = memory), do: {wait(percept), memory}
+
+  defp act(percept, memory) do
     case percept.self.kind do
-      :sentry -> sentry(percept, memory)
+      :sentry -> {sentry(percept, memory), memory}
       :patrol -> patrol(percept, memory)
       :hunter -> hunter(percept, memory)
     end
@@ -43,24 +90,24 @@ defmodule Tactics.Sim.Hostile do
 
   defp recall(percept, memory) do
     case freshest(percept) do
-      nil when memory.target == nil ->
+      nil when memory.target == nil and not memory.turned ->
         memory
 
       nil ->
         memory = %{memory | quiet: memory.quiet + 1}
-        if forgets?(percept, memory), do: %{memory | target: nil, quiet: 0}, else: memory
+        if forgets?(percept, memory), do: %{memory | turned: false, target: nil, quiet: 0}, else: memory
 
       tile ->
-        %{memory | target: tile, quiet: 0}
+        %{memory | turned: false, target: tile, quiet: 0}
     end
   end
 
-  # A hunter first has to get to where it saw the enemy, or as near as it can.
+  # A hunter who saw an enemy first has to get to where that was, or as near as it can.
   defp forgets?(percept, memory) do
     %{self: self, constants: constants} = percept
 
     memory.quiet >= constants.hostile_forget_turns and
-      (self.kind != :hunter or self.tile in [memory.target, memory.ran_from])
+      (self.kind != :hunter or memory.turned or self.tile in [memory.target, memory.ran_from])
   end
 
   # Where an enemy was seen last in the turn just played. Among several, one in sight now,
@@ -84,13 +131,18 @@ defmodule Tactics.Sim.Hostile do
   end
 
   defp sentry(percept, memory) do
-    if memory.target,
-      do: {watch(percept, memory.target, "narrow"), memory},
-      else: {watch(percept, faced(percept.self.post), "medium"), memory}
+    %{self: self} = percept
+
+    cond do
+      memory.target -> watch(percept, memory.target, "narrow")
+      self.facing == self.post.facing -> watch(percept, faced(self.post), "medium")
+      true -> turn_and_watch(percept, faced(self.post), "medium")
+    end
   end
 
-  defp faced(post) do
-    %{tile: {x, y}, facing: {dx, dy}} = post
+  # The tile in front of a post or a character.
+  defp faced(eye) do
+    %{tile: {x, y}, facing: {dx, dy}} = eye
     {x + dx, y + dy}
   end
 
@@ -127,9 +179,12 @@ defmodule Tactics.Sim.Hostile do
       memory.target -> {run(percept, "sprint", memory.target), %{memory | ran_from: self.tile}}
       self.tile != self.post.tile -> {run(percept, "go", self.post.tile), %{memory | ran_from: nil}}
       self.facing != self.post.facing -> {face(percept, faced(self.post)), %{memory | ran_from: nil}}
-      true -> {compile(percept, [], :infinity).plan, %{memory | ran_from: nil}}
+      true -> {wait(percept), %{memory | ran_from: nil}}
     end
   end
+
+  # Holds no cone.
+  defp wait(percept), do: compile(percept, [], :infinity).plan
 
   defp face(percept, {x, y}), do: compile(percept, [["face", [x, y]]], :infinity).plan
 
@@ -147,12 +202,18 @@ defmodule Tactics.Sim.Hostile do
 
       # It walked onto the tile since. There is no way to point a cone at it.
       target == self.tile ->
-        compile(percept, [], :infinity).plan
+        wait(percept)
+
+      Rules.faces?(constants, self, target) ->
+        compile(percept, [["overwatch", [x, y], width]], :infinity).plan
 
       true ->
-        turn = if Rules.faces?(constants, self, target), do: [], else: [["face", [x, y]]]
-        compile(percept, turn ++ [["overwatch", [x, y], width]], :infinity).plan
+        turn_and_watch(percept, target, width)
     end
+  end
+
+  defp turn_and_watch(percept, {x, y}, width) do
+    compile(percept, [["face", [x, y]], ["overwatch", [x, y], width]], :infinity).plan
   end
 
   defp compile(percept, orders, tile_limit) do
