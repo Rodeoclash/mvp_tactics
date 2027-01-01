@@ -12,4 +12,30 @@ just install     # build the image, fetch dependencies, create the database
 just start       # run the server on http://localhost:4010
 ```
 
-`just stop` stops every container. `just check` and `just test-all` run the checks and the tests. `just` lists the rest.
+Run `just install` again if the page asks for a migration. `just stop` stops every container. `just check` and `just test-all` run the checks and the tests. `just` lists the rest.
+
+## Play
+
+1. Open <http://localhost:4010>, press **Create room**, and enter a name.
+2. Join a squad, and add hostiles to play against. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
+3. Press **Ready**. The match starts when everybody is ready.
+4. Each turn, plan 8 steps on the board and press **Ready**, or wait for the clock. Then all plans play out at once.
+
+A match ends when one side is left, or as a draw after 40 turns. Reloading the page gives your place back. The constants are in `config/config.exs`; restart the server after a change.
+
+## Controls
+
+| Key | What it does |
+| --- | --- |
+| `G`, `S` | Go, or sprint, to the tile that you click next |
+| `1`, `2`, `3` | Overwatch towards the tile that you click next: narrow, medium, wide |
+| `F` | Shoot at the tile that you click next |
+| `W` | Wait one step |
+| `K` | Hold the cone that is up, or not |
+| `Z` or `Backspace` | Take back the last order |
+| `C` | Take back all orders |
+| `Enter` | Ready, or not |
+| `V` | Show the last action phase again; once more to stop |
+| `H` | Show or hide the keys |
+
+Point at a tile to see what a click would do, and at a step of the strip to see where you are then.

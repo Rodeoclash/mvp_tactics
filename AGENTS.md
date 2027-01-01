@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** These exist: the Docker setup, a Phoenix app with a placeholder page at `/`, the constants in `config/config.exs`, the static checks, one browser smoke test, the rules (`Tactics.Sim`) with their tests, the map `yard01`, and `just bench`. Not built yet: `Tactics.Rooms`, `Tactics.Matches`, any table, the room page, and the canvas hook. Text about those is the agreed target, taken from `SPEC.md` and `docs/wire.md`. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** The first playable of `SPEC.md` section 10 exists: the rules (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table), the front page and the room page, the canvas hook (`assets/js/board/`), the map `yard01`, the static checks, a browser test, and `just bench`. Not built: everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
@@ -70,12 +70,12 @@ The recipes, to be kept true here:
 
 ```sh
 mise install        # install just
-just install        # build the dev image, fetch dependencies, create the database
+just install        # build the dev image, fetch dependencies, create the database; again after a new migration
 just build          # rebuild the dev image
 just start          # run the server on http://localhost:4010
 just stop           # stop and remove every container; the data stays
 just test           # Elixir tests; takes a path, or path:line
-just e2e            # the browser smoke test, in Docker
+just e2e            # the browser test, in Docker
 just check          # every static check; must pass before work is finished
 just test-all       # test and e2e
 just shell          # a shell in the dev container
