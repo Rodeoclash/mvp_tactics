@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-> **State of the repo.** The first playable of `SPEC.md` section 10 exists: the rules (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table), the front page and the room page, the canvas hook (`assets/js/board/`), the map `yard01`, the static checks, a browser test, and `just bench`. Not built: everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
+> **State of the repo.** The first playable and build 2 of `SPEC.md` section 10 exist: the rules with facing (`Tactics.Sim`), rooms with a lobby and the turn loop (`Tactics.Rooms`), recorded matches (`Tactics.Matches`, one table), the front page and the room page, the board as a 3D scene (the hook in `assets/js/board/`, the model in `priv/static/models/`), the map `yard01` with its types of terrain and objects (`priv/types.json`), the static checks, a browser test, and `just bench`. The map format has levels, but the loader takes maps of one level only. Not built: build 3, which is height, and everything in `SPEC.md` section 11, a viewer for recorded matches among it. Update this file when reality differs, and keep this note true: list what exists and what does not.
 
 ## Project Overview
 
