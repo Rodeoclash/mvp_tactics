@@ -80,6 +80,29 @@ Ready is a button of the page, not of the hook. The hook must stop sending draft
 
 The hook works out nothing. It keeps the orders that the player has given, sends them, and draws the preview that comes back. To show what a click would do, it sends a probe of the orders plus the one under the cursor.
 
+### 3.25 Changes for build 2 (facing, map format)
+
+These are fixed before the rules and the client are changed at the same time. Section 3.3 is to be brought in line by whoever changes the rules.
+
+- A direction is `[dx, dy]` with each of -1, 0, 1, never both 0.
+- `facing: [dx, dy]` is added to every entry of `own`, `enemies`, and `ghosts` (as last seen) in a view and a step view (there: after the step), to `start`, every entry of `steps`, and `end` of a preview.
+- A new order `["face", [x, y]]`: turn towards that tile. The server picks the direction. In a plan and a preview the action is `"face"`, with `target` the tile.
+- `end` of a preview gains `sees: [tile]`: what the character would see from where and how the orders leave it, by the layout and the doors that the squad knows. The hook draws it so that a player sees what a turn costs in sight.
+- New reason for a refusal: `out_of_arc`, for a cone or a shot at a tile outside the arc faced at that step of the plan.
+- `map` of a view becomes:
+
+```
+{width, height,
+ levels: [[string]],                 // rows of each level, lowest first; yard01 has one
+ palette: {char: {terrain: id, object: id | null}},
+ types: {id: {height: int,           // in quarters of a level: 0 flat, 2 low cover, 4 a wall
+              colour: "#rrggbb",
+              walk: boolean, see: boolean, cover: boolean}}}
+```
+
+  A door is an object type; `doors` of a view still says which are open, and an open one is drawn flat. Tiles stay `[x, y]` until a map has a second level.
+- `planning` gains `constants: {steps_per_turn, points_per_turn, sight_arc_deg, weapon_range, sight_range}` for labels only. The hook still works out nothing from them.
+
 ### 3.3 Shapes
 
 Tiles are `[x, y]`, from the top left, from 0.

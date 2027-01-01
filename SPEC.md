@@ -32,6 +32,7 @@ A match is a sequence of turns. Each turn has two phases.
 | Move | 1 | 1 | One tile, in any of 8 directions. Not diagonally between two blocked tiles. Moving into a closed door opens it instead, and the character stays where it is. |
 | Sprint | 1 | 1 and 1 banked | Two tiles in one step. Only with banked points (section 2.3). |
 | Wait | 1 | 0 | Nothing. The point stays unspent. |
+| Face | 1 | 1 | Turns on the spot to any of the 8 directions (section 5). |
 | Overwatch | 1 to 3, by width | the same | Sets up a cone towards a tile (section 3). It is armed from the step after the last one of these. |
 | Shot | 1 | 1 | Fires once at a tile (section 4.2). |
 
@@ -55,6 +56,7 @@ A match is a sequence of turns. Each turn has two phases.
 ### 3.1 The cone
 
 - A cone starts at the character and points at a tile that the player picks. It reaches `WEAPON_RANGE` tiles.
+- The tile has to be in the arc that the character faces (section 5) when the setup begins. Setting up a cone does not turn anybody: to watch what is behind, one turns first.
 - It has one of three widths. A tile is in the cone if it is as far to the side of the cone's axis, at most, as the width allows for its distance along the axis:
 
 | Width | Sideways for each tile along the axis | About | Steps and points to set up | Upkeep per turn |
@@ -98,6 +100,7 @@ All rolls come from one generator that is seeded per match and is part of the ma
 - A shot is aimed at a tile within `WEAPON_RANGE`, not at a character. It is fired after everyone has moved in that step, from where the shooter is then.
 - It hits, with the roll above, an enemy who is on that tile then, if the shooter has a line of sight to the tile. Otherwise it hits nothing.
 - So shooting at somebody in view who stands still is quick and sure, and shooting at somebody who moves is a guess at the tile.
+- The tile has to be in the arc that the shooter faces then. A shot at a tile outside it hits nothing.
 
 ### 4.3 What shots do not do yet
 
@@ -107,8 +110,11 @@ All rolls come from one generator that is seeded per match and is part of the ma
 
 ## 5. Sight
 
-- A character sees all round, up to `SIGHT_RANGE` tiles, along lines of sight. Walls and closed doors end a line. Low cover does not.
-- Line of sight is the same in both directions: if A sees B, B sees A.
+- A character faces one of 8 directions. It sees the tiles within `SIGHT_ARC_DEG` (180, so the half of the board in front of it and the tiles level with it) up to `SIGHT_RANGE`, along lines of sight. Walls and closed doors end a line. Low cover does not. Its own tile it always sees.
+- Moving turns a character the way it goes, for nothing. Turning on the spot is the Face action. Nothing else turns anybody: not a cone, not a shot, not being shot at.
+- A line of sight is the same in both directions, but sight is not any more: whoever is behind somebody sees without being seen.
+- Which way a character faces is shown to whoever sees it.
+- Hostiles see by the same rule. So one can get behind a sentry, or follow a patrol.
 - A team sees what any of its living members sees.
 - **Hidden information stays on the server.** A client is sent only what its team could see:
   - In the action phase, an enemy is in the playback only for the steps in which somebody of the team had it in sight, after the moves of that step.
@@ -170,7 +176,13 @@ A map is a data file of tiles, so that maps can later be generated or built by p
 | Door, closed | opens when walked into | no | hides everything |
 | Door, open | yes | yes | no |
 
-It also holds the start tiles of each squad, and `MAX_HOSTILES` posts for hostiles, each with a tile, a direction to face, and a route to patrol. Doors are closed when a match starts, and stay open once opened.
+It also holds the start tiles of each squad with the direction they face, and `MAX_HOSTILES` posts for hostiles, each with a tile, a direction to face, and a route to patrol. Doors are closed when a match starts, and stay open once opened.
+
+From build 2 on, the format is made for what is to come (sections 10 and 12), though `yard01` stays as it is:
+
+- A map is a list of levels, one above the other, each a grid of characters. `yard01` has one.
+- A palette in the map says what each character stands for: a terrain, and at most one object on it.
+- Terrains and objects are types in a data file of their own, each with what the rules need (can it be walked on, does it end a line of sight, does it give cover) and what the view needs (how high it stands, its colour). The rows of the table above are the first types. No rule names a type: rules read the properties.
 
 ### 8.3 Hostiles
 
@@ -182,7 +194,17 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 | Patrol | Walks its route, 5 tiles a turn. Once it has seen an enemy, it stops, and sets a medium cone at where it saw that one last in the next turn. After `HOSTILE_FORGET_TURNS` without seeing anybody, it walks on. | Reading a route, and being where it does not look |
 | Hunter | Stands at its post until it has seen an enemy. Then it runs to where it saw that one last, up to 6 tiles a turn, sprinting when it has banked points. With an enemy in sight within 6 tiles when the turn begins, it sets a narrow cone at it instead and holds. Having got there and seen nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait |
 
-### 8.4 Recorded matches
+### 8.4 The view
+
+From build 2 on. Still flat colours and plain boxes: the view is there to read the board.
+
+- The board is a 3D scene seen by a camera without perspective at a fixed angle from above, as in XCOM. Tiles, walls, and cover are boxes.
+- The wheel zooms. Dragging or the arrow keys scroll. The view centres on the player's character as a planning phase begins, and a key brings it back there.
+- The view turns in quarter turns.
+- Zoomed in, a small map in the top right shows the whole board as the squad knows it, with a frame for what is in view. A click on it moves the view.
+- A character is a simple free model that shows which way it faces, tinted by its side.
+
+### 8.5 Recorded matches
 
 Every match is recorded: the constants, the map, the seed, everyone's plan for every turn, and a hash of the state after each turn. That is enough to play it again exactly, and a test does so. Records are rows in Postgres, which is the only thing the harness stores. There is no viewer.
 
@@ -199,6 +221,8 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | `SHOT_DAMAGE` | 40 | Damage of a hit |
 | `WEAPON_RANGE` | 14 | Tiles that a cone and a shot reach |
 | `SIGHT_RANGE` | 18 | Tiles that a character sees |
+| `SIGHT_ARC_DEG` | 180 | Width of the arc that a character sees, around the direction it faces. 360 sees all round |
+| `FACE_POINTS` | 1 | Points that turning on the spot costs |
 | `HIT_NEAR_PCT`, `HIT_NEAR_RANGE` | 90, 4 | Chance to hit up to that many tiles |
 | `HIT_FAR_PCT` | 40 | Chance to hit at `WEAPON_RANGE` |
 | `COVER_PENALTY_PCT` | 30 | Taken off for a target in cover |
@@ -231,6 +255,11 @@ Build order, riskiest first:
 
 Step 2 is what can be played. If planning a turn on the step strip is not pleasant alone against hostiles, that is reworked before anything else is built.
 
+All three are built. What Samuel asked for after the first play comes in two builds, so that it can be told which of them changed how it plays:
+
+4. **Build 2: facing and the view.** Sight in an arc, the Face action, cones and shots only into the arc (sections 2.2, 3.1, 4.2, 5). The board as a 3D scene with zoom, scrolling, turning, a small map, and a model for characters (section 8.4). The map format with levels, a palette, and types (section 8.2), with `yard01` still on one level.
+5. **Build 3: height.** A second level with stairs, sight and shots between levels, looking down where a floor has a gap, and hiding the levels above the player's character. Not specified yet.
+
 ## 11. Out of scope for the first playable
 
 - Grenades, weapons with a splash, more than one weapon, ammunition, reloading.
@@ -240,7 +269,7 @@ Step 2 is what can be played. If planning a turn on the step strip is not pleasa
 - An objective, an exit, extraction.
 - Town, accounts, persistent characters, daily limits.
 - Text cues for what was not seen ("gunfire to the east").
-- A facing for sight.
+- More than one level on a map, until build 3.
 - Generated maps, a map editor, more than one map.
 - A viewer for recorded matches.
 - Companions, drones, programming in the game.
@@ -283,7 +312,11 @@ What has been kept open for these so far:
 
 ### 13.1 Tried and removed
 
-Nothing yet.
+|Tried|Why it went|
+|---|---|
+|Sight all round|After the first play a character got a direction to face and sees an arc in front, so that one can get behind somebody|
+|A flat canvas drawn back to front|Could not be zoomed and scrolled, and drawing in the right order gets hard with levels and tall things. A 3D scene with a fixed camera orders itself|
+|Upkeep for a held cone also when the plan acts in step 1|A player who held a cone and then walked got one step and did not see why|
 
 ### 13.2 Measured
 
@@ -336,8 +369,19 @@ Rules:
 - Among several enemies a hostile picks one in sight, then the one seen latest, the nearest, and the lowest number. A hunter that has arrived, or cannot get closer, goes home after `HOSTILE_FORGET_TURNS`, at 6 tiles a turn. The 5 and 6 tiles a turn of patrols and hunters are in the code, not in the config.
 - A squad is never told the archetype of a hostile.
 
+Facing, in build 2:
+
+- Turning on the spot costs a step and a point, and goes to any of the 8 directions in one step, however far that is.
+- The arc is 180 degrees to start with: everything that is not behind the character.
+- A cone and a shot do not turn anybody. The target of a cone has to be in the arc as its setup begins, and that of a shot as it is fired.
+- A character who is stopped on its way keeps the direction of its last step that worked.
+- Being shot at does not turn anybody, and tells nothing but what the playback shows.
+- The order to face is given by a tile, and the server picks the nearest of the 8 directions.
+- Hostiles are dealt to their posts in an order that follows from the seed, so that the list in the lobby does not tell which is which.
+
 Technical:
 
+- The board is drawn with Three.js from build 2 on.
 - One Mix project at the root, named `tactics`. No Rust and no WASM.
 - The server is at `http://localhost:4010`, because another project on this Mac holds 4000 and 4100.
 - A player's orders are high-level (walk to this tile, watch that one), and the server finds the way, so that the client works out nothing.
