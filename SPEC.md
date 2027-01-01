@@ -27,6 +27,7 @@ Since build 4. Before it a plan was a list of orders paid for with action points
 - A plan has at most one **move** and at most one **aim**, in that order. Either can be left out.
 - **Move:** to a tile at most `MOVE_MAX` tiles (6) away along the way. The character walks one tile in each step, from step 1, in any of 8 directions, not diagonally between two blocked tiles. Walking into a closed door opens it, which takes that step.
 - **Aim:** at a tile within the range of the gun. It begins in the step after the move ends, or in step 1 without a move. The character turns to the tile as it begins. The gun then takes its `arm` steps to come up, and the cone is armed from the step after those.
+- **A move without an aim aims ahead** (since build 5): at the tile as far as the gun reaches in the direction of the last tile walked, or the last tile of the map that way. It arms like any aim. So nobody has to aim by hand after every move, and nobody fires while walking.
 - So the shorter the move, the sooner the cone is armed, and the more often it can fire in the turn. Whoever does not move at all is armed first.
 - There are no action points, nothing is banked, and there is no order to wait or to turn.
 
@@ -41,7 +42,8 @@ Since build 4. Before it a plan was a list of orders paid for with action points
 - The whole layout of the map. Only characters and the state of doors are hidden.
 - Every tile that anyone on the team has a line of sight to, and the enemies on them.
 - For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined. A ghost lasts through the turn in which its enemy was last seen. From the next turn on it goes as soon as the team sees its tile empty, or sees that enemy again.
-- Their own plan, as the server previews it (section 6). The character walks the planned way as a ghost and stays where it ends, with the cone drawn from there, and it says in which step the cone is armed and how often it could fire. When the turn is played, everyone is back where they started.
+- Their own plan, as the server previews it (section 6). The character walks the planned way as a ghost, again and again, with the cone coming up in the step in which it is armed. When the turn is played, everyone is back where they started.
+- Where a shot was heard in the last turn whose shooter nobody of the team saw (section 5.1).
 - The plans of teammates in the same way. Nothing of any other team's plan.
 - The last action phase again, on request.
 
@@ -64,11 +66,13 @@ Since build 4. Before it a plan was a list of orders paid for with action points
 
 A player picks a gun in the lobby. The guns are data in the config file, and a gun is the first thing that a character carries.
 
-| Gun | Cone | Range | `arm` | `cycle` | Damage | Chance up close, up to, at full range |
-| --- | --- | --- | --- | --- | --- | --- |
-| Shotgun | wide | 6 | 1 | 2 | 60 | 95, 3 tiles, 50 |
-| SMG | medium | 10 | 1 | 1 | 25 | 80, 4 tiles, 35 |
-| Rifle | narrow | 16 | 2 | 2 | 50 | 90, 6 tiles, 55 |
+| Gun | Cone | Range | `arm` | `cycle` | Damage | Chance up close, up to, at full range | `loud` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Shotgun | wide | 6 | 1 | 2 | 60 | 95, 3 tiles, 50 | 16 |
+| SMG | medium | 10 | 1 | 1 | 25 | 80, 4 tiles, 35 | 12 |
+| Rifle | narrow | 16 | 2 | 2 | 50 | 90, 6 tiles, 55 | 20 |
+
+`loud` is how many tiles away a shot of the gun is heard (section 5.1).
 
 ## 4. Shots and damage
 
@@ -107,6 +111,16 @@ All rolls come from one generator that is seeded per match and is part of the ma
   - Health of enemies is shown while they are in sight.
 - A dead player goes on watching with the sight of the team.
 
+### 5.1 Hearing
+
+Since build 5. It is there so that firing is a decision, and so that a fight wakes up whoever is near.
+
+- Every shot is heard by every living character within the `loud` tiles of its gun, measured like the range of a gun. Walls, doors, and the way somebody faces make no difference.
+- Whoever hears a shot learns the tile from which it was fired, and nothing else: not who fired, not with what, not at whom.
+- A team hears what any of its living members hears. Hostiles hear each for itself, as they see each for itself.
+- A player is shown a heard shot only if nobody of the team saw the shooter in that step: a ring on the tile, in the playback as it is fired, and faintly while planning the turn after. Then it is gone.
+- Hostiles and bots get the same and no more (section 8.3).
+
 ## 6. Preview
 
 The server computes every preview, and the client only draws and animates. The rules exist once, in Elixir.
@@ -142,6 +156,7 @@ Moving at once:
 - In the lobby each player joins Squad A or Squad B, each of up to `TEAM_SIZE` (4). Anyone can add and remove hostiles, up to `MAX_HOSTILES` (8), each with an archetype.
 - Hostiles are a third side. They are enemies of both squads, and do not fight each other.
 - So a room can be one person against hostiles, a squad against hostiles, two squads against each other, or two squads and hostiles.
+- Anyone can add **bots** to a squad and remove them, as long as the squad has a place. A bot is a member of its squad like a player: it shares the sight and the hearing of the squad, and its plan is shown to the squad while planning. It carries `BOT_GUN`. What it does is in section 8.3. A match needs at least one player.
 - A match starts when everyone in the lobby is Ready, and at least two sides have somebody.
 - A match ends when at most one side has anybody alive, or after `MAX_TURNS` (40), which is a draw. Nobody respawns. Afterwards the room is back in the lobby.
 - A player who disconnects stays in the match and waits, holding a cone if one is up and can be paid for. Opening the link again in the same browser gives the place back.
@@ -174,11 +189,14 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 
 | Archetype | Rule | What it is there to teach |
 | --- | --- | --- |
-| Sentry (rifle) | Never moves. Aims the way its post faces. Once it has seen an enemy, it aims at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
-| Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. Once it has seen an enemy, it stops and aims there. After `HOSTILE_FORGET_TURNS` without seeing anybody, it walks on. | Reading a route, and being where it does not look |
-| Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. Otherwise it runs up to 6 tiles towards where it saw one last, stops a tile short, and aims there. Having got there and seen nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait |
+| Sentry (rifle) | A turret, and it looks like one. Never moves. Aims the way its post faces. Once it has seen an enemy, it aims at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing or hearing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
+| Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. **In a fight it falls back:** once it has seen an enemy, it walks to the nearest tile from which the place where it saw that enemy cannot be seen, and aims at the corner that it went round. There it holds. If there is no such tile within reach, it stands and aims at the enemy. After `HOSTILE_FORGET_TURNS` without seeing or hearing anybody, it walks on. | Reading a route, being where it does not look, and not walking round the corner that it watches |
+| Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. **Otherwise it comes round:** it runs up to 6 tiles towards where it saw one last, by a way that keeps out of sight of that place as long as there is one, stops a tile short, and aims there. Having got there and seen or heard nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait, and watching one's back |
+| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes towards where the squad saw it last, as a hunter does but straight, and aims there. Otherwise it keeps within 2 tiles of the nearest living player of its squad and aims the way that player faces. | Nothing: it is there so that a flank can be tried with somebody holding the front |
 
-All three keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
+All of them keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
+
+**A shot that is heard** (section 5.1) counts for a hostile as an enemy seen at the tile it came from, if it sees nobody and the shot was not fired by a hostile that it sees. So a sentry turns to it, a patrol stops and aims at it, and a hunter comes round to it. A bot takes what its squad hears in the same way.
 
 Since build 2 every hostile faces a direction and sees only its arc, like anyone:
 
@@ -201,8 +219,14 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
 - A character is a free model that shows which way it faces, tinted by its side. The game is meant to be cyberpunk, and the model should fit that.
 - Characters move smoothly from tile to tile in the playback, with no stop between two steps of the same walk. A shot is a short tracer with a flash at the muzzle and a mark where it hits, not a line that stands.
 - A door is a thin leaf in a frame, and is seen to open.
-- The lower part of the screen is a panel in HTML, driven by the mouse as in XCOM or Fallout: who the character is, its health and its gun, the plan in words, the steps of the turn as a thin bar (moving, arming, armed), and Move, Aim, Clear, and Ready. A click on a tile is the move; the click after it is the aim. Every button has a key.
-- The clock of the planning phase is at the top of the screen, in the middle.
+- Since build 5 the screen is laid out as in the first X-COM games, in HTML over the board:
+  - **Bottom centre, one box: the character.** What it holds in each hand (the gun in one, the other empty, as places for an inventory to come), its health and its stats, the steps of the turn as a thin bar (moving, arming, armed), and a grid of buttons for what it can do: Move, Aim, Clear, Ready, and places for actions to come, which are there and switched off. Every button has a key.
+  - **Top right: the squad.** Its members with their health, their guns, and who is ready, and the small map, which is always there.
+  - **Top left: the round.** The phase, the turn, and the time that is left.
+- **A state is never told in words.** It is shown by a shape, a colour, or the pointer of the mouse: a tile that cannot be walked to gives a pointer with a cross, not a line of text. Words are for labels and for the lobby.
+- A cone that is not armed yet is an outline that fills from the character outwards as it arms. An armed one is filled. A character holds its gun low until its cone is armed.
+- A sentry is drawn as a turret, not as a person. So what kind a character is, is shown to whoever sees it.
+- A click on a tile is the move; the click after it is the aim.
 - A wall that would hide something turns see-through. It is not cut down.
 - A cone that is planned, and one that is up, stays drawn.
 - `W`, `A`, `S`, `D` scroll the view, like the arrow keys.
@@ -227,7 +251,8 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | `STEPS_PER_TURN` | 8 | Steps in a turn |
 | `MOVE_MAX` | 6 | Tiles that a move covers at most |
 | `HEALTH` | 100 | Health of a character |
-| `GUNS` | section 3.3 | For each gun: cone, range, `arm`, `cycle`, damage, and the three numbers of its chance to hit |
+| `GUNS` | section 3.3 | For each gun: cone, range, `arm`, `cycle`, damage, the three numbers of its chance to hit, and `loud` |
+| `BOT_GUN` | SMG | What a bot on a squad carries |
 | `DEFAULT_GUN` | SMG | What a player carries who did not pick |
 | `SENTRY_GUN`, `PATROL_GUN`, `HUNTER_GUN` | rifle, SMG, shotgun | What the hostiles carry |
 | `SIGHT_RANGE` | 18 | Tiles that a character sees |
@@ -308,7 +333,10 @@ What has been kept open for these so far:
 - **Fast death, now also from behind.** A character can die within a turn. Since facing, whoever is shot from outside the arc sees the hit but not where it came from. Once death costs something, that may be too harsh. Revives are the intended answer, later.
 - **A character alone is blind behind.** It turns only by moving or aiming. Whether 180 degrees is the right arc is for play to show. `SIGHT_ARC_DEG` is the lever, and 360 sees all round.
 - **Standing still is strong.** Since build 4 whoever stays is armed first and for nothing, and nothing pulls anybody out. Extraction as an objective and grenades are agreed as the answers, and come later. Until then expect standoffs.
-- **The core is not nailed yet.** Samuel after build 3: it needs more iterating. One move and one aim is the second try at it.
+- **The core is not nailed yet.** Samuel after build 3: it needs more iterating. One move and one aim is the second try at it. After build 4: he planned by a rough idea of where the enemy was, not by a guess about what it would do, and a flank that he tried did not work.
+- **Hostiles were turrets.** In his first match on build 4 three of four never left their posts. Build 5 answers with hearing and with what a patrol and a hunter do in a fight. Whether they read as opponents now is for play to show.
+- **A hostile does not show what it believes,** and there is nothing to distract it with. Both were offered after build 4 and put off.
+- **Cover and a moving target already lower the chance to hit** (section 4.1). Samuel expects more of both later.
 - **Samuel's server is small** (1 GB, one CPU, no swap). A deploy stalls the site for minutes. To resize it or to add swap is his to decide.
 - **Diagonal moves cost the same as straight ones,** so going diagonally is faster. It is simple; whether it bothers is open.
 - **Previews over the internet.** Every change of a plan is a round trip. Locally that is instant. Over a real network it has not been measured.
@@ -387,6 +415,18 @@ Build 4, one move and one aim:
 - A plan without a move keeps the solid figure; only a planned move is walked as a ghost. A cone that the plan takes down is not drawn while planning.
 - The label of an enemy in sight names its gun.
 - The version of the demo format is 2. Older demos do not play on these rules.
+
+Build 5:
+
+- A move without an aim aims ahead. Samuel asked whether that fires while walking (it does not) and did not choose; it is built as the default, and is one rule to take out.
+- A heard shot gives the exact tile. Samuel asked for hearing for players and bots, by the gun, and left open how it is shown: a ring on the tile.
+- The `loud` of each gun is a first guess, a little more than it reaches.
+- A patrol falls back out of sight, and a hunter comes round out of sight. "Retreat" means to break the line of sight; no hostile looks for low cover yet.
+- Bots on a squad share its sight and hearing, unlike hostiles, as a player on it would. Their plan for a turn is made as planning begins, and shown to the squad.
+- Ready is in the box of the character, with the other buttons, though it belongs to the round: it is the button pressed most, and the mouse is there.
+- The clock moved from the top middle to the top left, with the rest of the round, as Samuel's layout says.
+- The kind of a character is sent to whoever sees it, so that a sentry can be drawn as a turret. Before, a hostile's kind was only to be guessed from its gun.
+- The version of the demo format is 3, for bots in the roster.
 
 Facing, in build 2:
 
