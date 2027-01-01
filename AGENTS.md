@@ -105,7 +105,7 @@ Settings, environment variables, and rollback are in the "Deploy" section of `RE
 - **One instance only,** because rooms live in memory.
 - **The image is named after the repository,** in lower case. `.github/workflows/cd.yml` and `scripts/deploy.sh` both derive it from `GITHUB_REPOSITORY`; do not write it out.
 - **What the workflows need:** the Actions secret `COOLIFY_TOKEN` and the variables `COOLIFY_APP_UUID` and `DEPLOY_HOST`.
-- **Where it runs:** **FILL IN**: the public domain, and the Coolify team and server.
+- **Where it runs:** https://mvp-tactics.richardson.co.nz, on the server `personal` of the Coolify team "Samuel Richardson", next to the FPS prototype. The team "Vodon" is unrelated; never touch it. The repository is `Rodeoclash/mvp_tactics`.
 
 | File | What it is |
 | --- | --- |

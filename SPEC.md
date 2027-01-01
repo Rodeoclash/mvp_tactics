@@ -282,7 +282,7 @@ All three are built. What Samuel asked for after the first play comes in two bui
 - Companions, drones, programming in the game.
 - Sound. Art beyond flat shapes, colours, and text labels.
 - Touch and gamepad controls.
-- Deployment. Everything runs locally.
+- A login. The deployed game is open to anyone with the address, as the FPS was.
 
 ## 12. Where this is meant to go
 

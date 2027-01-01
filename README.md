@@ -56,13 +56,11 @@ Every push to `main` goes live through GitHub Actions (`.github/workflows/cd.yml
 
 The server only pulls and runs the image; it builds nothing. The image runs the pending migrations each time it starts, before the server. No tests run in Actions, so run them before you push. To try the production image here first, run `just image-smoke`. To deploy `main` again, run the CD workflow by hand from the Actions tab.
 
-To be filled in, once they exist:
-
 | What | Value |
 | --- | --- |
-| Public domain | **FILL IN** |
-| Coolify team and server | **FILL IN** |
-| GitHub repository, `<owner>/<repo>` | **FILL IN** |
+| Public domain | `mvp-tactics.richardson.co.nz`, an A record in Route 53 |
+| Coolify team and server | team "Samuel Richardson", server `personal` |
+| GitHub repository, `<owner>/<repo>` | `Rodeoclash/mvp_tactics` |
 
 ### One-time setup
 
