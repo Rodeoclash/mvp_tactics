@@ -31,7 +31,8 @@ defmodule Tactics.Rooms.Match do
   @type person :: %{id: Sim.char_id(), side: Sim.squad(), name: String.t()}
 
   # Those that the client needs for labels.
-  @shown_constants [:steps_per_turn, :points_per_turn, :sight_arc_deg, :weapon_range, :sight_range]
+  @shown_constants [:steps_per_turn, :points_per_turn, :sight_arc_deg, :weapon_range, :sight_range] ++
+                     [:face_points, :cone_narrow_setup, :cone_medium_setup, :cone_wide_setup]
 
   @doc """
   `people` are numbered from 1. The hostiles get the numbers after them, and with those their

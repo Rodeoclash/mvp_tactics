@@ -50,7 +50,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 - `team` has the previews of the living teammates, never of anybody else.
 - `seconds_left` is nil when `planning_seconds` is 0, and on a join during an action phase. The `:planning` sent then has the view that the turn began with.
 - `max_health` is the constant `health`.
-- `constants` is `%{steps_per_turn, points_per_turn, sight_arc_deg, weapon_range, sight_range}`, for labels only. The hook works out nothing from them.
+- `constants` is `%{steps_per_turn, points_per_turn, sight_arc_deg, weapon_range, sight_range, face_points, cone_narrow_setup, cone_medium_setup, cone_wide_setup}`, for labels only. The hook works out nothing from them.
 - Hostiles get their numbers, and with them their posts, in an order that follows from the seed of the match, so an `H<id>` cannot be matched to the list in the lobby.
 - `names` of an `:action` labels the characters in its steps. Merge it into the names of the `:planning`.
 - The room waits `length(steps) * step_ms` plus a short pause before the next `:planning`.
