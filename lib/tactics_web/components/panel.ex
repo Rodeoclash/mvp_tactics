@@ -8,7 +8,6 @@ defmodule TacticsWeb.Panel do
 
   alias Phoenix.LiveView.JS
 
-  @sides %{a: "Squad A", b: "Squad B"}
   # What a character does in a step, for the legend of the bar.
   @actions [
     {"move", "Moving"},
@@ -40,7 +39,7 @@ defmodule TacticsWeb.Panel do
       </strong>
       <dl :if={@match.outcome} id="outcome">
         <dt>Winner</dt>
-        <dd>{winner_text(@match.outcome)}</dd>
+        <dd data-side={winning_squad(@match.outcome)}>{winner_text(@match.outcome)}</dd>
       </dl>
     </section>
     """
@@ -64,7 +63,7 @@ defmodule TacticsWeb.Panel do
   @doc "Top right: everybody of the squad, and the small map, which the hook draws."
   def squad_box(assigns) do
     ~H"""
-    <section id="squad" class={"box side-#{@match.side}"} data-hud>
+    <section id="squad" class="box" data-side={@match.side} data-hud>
       <h2>{side_text(@match.side)}</h2>
       <ul>
         <li
@@ -118,7 +117,8 @@ defmodule TacticsWeb.Panel do
     ~H"""
     <section
       id="panel"
-      class={"box side-#{@match.side}"}
+      class="box"
+      data-side={@match.side}
       data-hud
       data-alive={to_string(@me.alive)}
       data-move={tile_text(@draft["move"])}
@@ -377,13 +377,18 @@ defmodule TacticsWeb.Panel do
   def outcome_text({:won, :hostile}), do: "The hostiles won"
   def outcome_text({:won, squad}), do: "#{side_text(squad)} won"
 
+  # Whose colour an outcome has: that of the squad that won, if one did.
+  def winning_squad(:draw), do: nil
+  def winning_squad({:won, :hostile}), do: nil
+  def winning_squad({:won, squad}), do: squad
+
+  def side_text(squad), do: "Squad #{squad |> Atom.to_string() |> String.upcase()}"
+
   def find_gun(guns, id), do: Enum.find(guns, &(&1.id == id))
 
-  defp winner_text(:draw), do: "None"
+  defp winner_text(:draw), do: "None, a draw"
   defp winner_text({:won, :hostile}), do: "Hostiles"
   defp winner_text({:won, squad}), do: side_text(squad)
-
-  defp side_text(side), do: Map.fetch!(@sides, side)
 
   defp ready?(match), do: match.you in match.ready
 

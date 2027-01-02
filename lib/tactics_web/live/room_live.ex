@@ -7,8 +7,7 @@ defmodule TacticsWeb.RoomLive do
   alias Phoenix.LiveView.JS
   alias Tactics.Rooms
 
-  @kinds %{"sentry" => :sentry, "patrol" => :patrol, "hunter" => :hunter}
-  @sides %{"a" => :a, "b" => :b}
+  @kinds %{"patrol" => :patrol, "hunter" => :hunter}
 
   @impl true
   def mount(%{"id" => room_id}, session, socket) do
@@ -88,39 +87,37 @@ defmodule TacticsWeb.RoomLive do
         />
       </div>
       <p :if={@lobby.last_outcome} id="last-outcome">
-        Last match: {outcome_text(@lobby.last_outcome)}
+        Last match:
+        <strong data-side={winning_squad(@lobby.last_outcome)}>
+          {outcome_text(@lobby.last_outcome)}
+        </strong>
       </p>
       <p>
         <label for="share-link">Link to share</label>
         <input id="share-link" type="text" readonly value={@share_link} size="50" />
       </p>
 
-      <div class="columns">
-        <section
-          :for={{side, title} <- [a: "Squad A", b: "Squad B", nil: "No squad yet"]}
-          id={"side-#{side || "none"}"}
-        >
-          <h2>{title}</h2>
+      <div id="squads">
+        <section :for={side <- @lobby.squads} id={"side-#{side}"} data-side={side}>
+          <h2>{side_text(side)}</h2>
           <button
-            :if={side}
             id={"join-#{side}"}
             phx-click="side"
             phx-value-side={side}
             disabled={@me.side == side}
           >
-            Join {title}
+            Join {side_text(side)}
           </button>
-          <button :if={side} id={"add-bot-#{side}"} phx-click="add_bot" phx-value-side={side}>
+          <button id={"add-bot-#{side}"} phx-click="add_bot" phx-value-side={side}>
             Add bot
           </button>
           <ul>
-            <li :for={player <- @lobby.players} :if={player.side == side} id={"player-#{player.id}"}>
-              {player.name}
-              <span :if={player.id == @me.id}>(you)</span>
-              <span class="player-gun">{find_gun(@lobby.guns, player.gun).name}</span>
-              <span :if={player.ready}>ready</span>
-              <span :if={not player.connected}>disconnected</span>
-            </li>
+            <.player_item
+              :for={player <- @lobby.players}
+              :if={player.side == side}
+              player={player}
+              lobby={@lobby}
+            />
             <li :for={bot <- @lobby.bots} :if={bot.side == side} id={"bot-#{bot.id}"}>
               Bot <span class="player-gun">{find_gun(@lobby.guns, bot.gun).name}</span>
               <button id={"remove-bot-#{bot.id}"} phx-click="remove_bot" phx-value-id={bot.id}>
@@ -130,6 +127,18 @@ defmodule TacticsWeb.RoomLive do
           </ul>
         </section>
       </div>
+
+      <section id="side-none">
+        <h2>No squad yet</h2>
+        <ul>
+          <.player_item
+            :for={player <- @lobby.players}
+            :if={player.side == nil}
+            player={player}
+            lobby={@lobby}
+          />
+        </ul>
+      </section>
 
       <div class="columns">
         <section id="maps" class="choices">
@@ -163,7 +172,7 @@ defmodule TacticsWeb.RoomLive do
       <section id="side-hostile">
         <h2>Hostiles</h2>
         <button
-          :for={kind <- ["sentry", "patrol", "hunter"]}
+          :for={kind <- ["patrol", "hunter"]}
           id={"add-#{kind}"}
           phx-click="add_hostile"
           phx-value-kind={kind}
@@ -222,6 +231,21 @@ defmodule TacticsWeb.RoomLive do
     """
   end
 
+  attr :player, :map, required: true
+  attr :lobby, :map, required: true
+
+  defp player_item(assigns) do
+    ~H"""
+    <li id={"player-#{@player.id}"}>
+      {@player.name}
+      <span :if={@player.id == @lobby.you}>(you)</span>
+      <span class="player-gun">{find_gun(@lobby.guns, @player.gun).name}</span>
+      <span :if={@player.ready}>ready</span>
+      <span :if={not @player.connected}>disconnected</span>
+    </li>
+    """
+  end
+
   attr :room_id, :string, required: true
   attr :name, :string, required: true
   attr :label, :string, required: true
@@ -277,9 +301,7 @@ defmodule TacticsWeb.RoomLive do
     act(socket, {:ready, ready == "true"})
   end
 
-  def handle_event("side", %{"side" => side}, socket) when is_map_key(@sides, side) do
-    act(socket, {:side, @sides[side]})
-  end
+  def handle_event("side", %{"side" => side}, socket), do: act(socket, {:side, squad_named(socket, side)})
 
   def handle_event("gun", %{"gun" => gun}, socket), do: act(socket, {:gun, gun})
   def handle_event("map", %{"map" => map}, socket), do: act(socket, {:map, map})
@@ -302,9 +324,7 @@ defmodule TacticsWeb.RoomLive do
     act(socket, {:remove_hostile, String.to_integer(id)})
   end
 
-  def handle_event("add_bot", %{"side" => side}, socket) when is_map_key(@sides, side) do
-    act(socket, {:add_bot, @sides[side]})
-  end
+  def handle_event("add_bot", %{"side" => side}, socket), do: act(socket, {:add_bot, squad_named(socket, side)})
 
   def handle_event("remove_bot", %{"id" => id}, socket) do
     act(socket, {:remove_bot, String.to_integer(id)})
@@ -317,6 +337,12 @@ defmodule TacticsWeb.RoomLive do
 
   def handle_event("back_to_lobby", _params, socket) do
     {:noreply, assign(socket, page: :lobby, match: nil)}
+  end
+
+  # Raises for a side that no column of the lobby has.
+  defp squad_named(socket, name) do
+    [side] = Enum.filter(socket.assigns.lobby.squads, &(Atom.to_string(&1) == name))
+    side
   end
 
   # What a refused action would have changed is on the page already, or about to be.

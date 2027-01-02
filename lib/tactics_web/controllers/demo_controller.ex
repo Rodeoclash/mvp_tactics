@@ -11,7 +11,8 @@ defmodule TacticsWeb.DemoController do
   @max_id 0x7FFFFFFFFFFFFFFF
 
   def index(conn, _params) do
-    render(conn, :index, demos: Matches.list(@most_listed), most_listed: @most_listed)
+    squads = :tactics |> Application.fetch_env!(Tactics.Rooms) |> Keyword.fetch!(:squads)
+    render(conn, :index, demos: Matches.list(@most_listed), most_listed: @most_listed, squads: squads)
   end
 
   def show(conn, %{"id" => id}) do

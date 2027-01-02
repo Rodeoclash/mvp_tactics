@@ -6,14 +6,15 @@ The board is the canvas hook's, and fills the window. Three boxes of HTML float 
 
 | Where | Element | What it holds |
 | --- | --- | --- |
-| Top left | `#round` | The phase as a shape (`#phase`: two bars while planning, a triangle while a turn plays, a square after the match), the turn of the turns that there are, the seconds left to plan, and the winner at the end |
-| Top right | `#squad` | Everybody of the squad, bots and the player included: a ring while planning, a tick when ready, a cross when dead, and the health and the gun. Under them the small map, in `#minimap-slot` |
+| Top left | `#round` | The phase as a shape (`#phase`: two bars while planning, a triangle while a turn plays, a square after the match), the turn of the turns that there are, the seconds left to plan, and the winner at the end, in the colour of the squad that won |
+| Top right | `#squad` | The name of the squad in its colour, and everybody of it, bots and the player included: a ring while planning, a tick when ready, a cross when dead, and the health and the gun. Under them the small map, in `#minimap-slot` |
 | Bottom centre | `#panel` | The character: a hand with a picture of the gun, the other hand, empty, the health, the steps of the turn, and the buttons |
 
 - `#panel` is the box itself, so the hook can measure what it covers. It holds every button, and the steps.
 - Every box that floats over the board has `data-hud`, the list of keys too. The view does not scroll by the edge of the window while the pointer is over one.
 - The name and the numbers of the gun are in `#gun-tooltip`, which CSS shows while the pointer is on the hand. It stands out over the top of `#panel`, and takes no clicks from the board.
 - A state is a shape, a colour, or the pointer of the mouse. No text says it: not what the plan is, not why a click is refused, not whom the turn waits for. Text is for names, labels, and numbers. The colours of the steps are explained in the list of keys.
+- The colour of a squad is `--squad-a` to `--squad-d` in `app.css`, the table in section 6 of [wire.md](wire.md). An element with `data-side` has that of its squad as `--side`. It is not a `style` attribute, because the security policy of the pages refuses those.
 - Buttons for what is to come (Grenade, Reload, Crouch, Use, Inventory) are there and disabled. They have no key and no `data-command`.
 
 ## Who owns what
@@ -65,6 +66,8 @@ Ready, the list of keys, and the way back to the lobby are ordinary `phx-click`s
 When the connection is gone, LiveView puts `phx-error` on the page, and the boxes fade.
 
 ## For the browser tests
+
+The lobby has one column for each squad of the room, in `#squads`: `#side-<squad>` with its members and bots, and in it `#join-<squad>`, `#add-bot-<squad>`, and `#remove-bot-<id>`. Players without a squad are in `#side-none`, below the columns, and the hostiles in `#side-hostile`.
 
 `#board` has `data-phase`, `data-turn`, and `data-playing-step`. `window.__board.tileCenter(x, y)` says where a tile is on the page, and `window.__board.isStill()` whether the view has come to rest, so that the tile stays there; ghosts may still walk. `window.__board.mateEnds()` has the tile where the plan of each teammate ends, bots included. A step lasts half a second, and an `expect` of Playwright looks no more often than that, so never wait for a single step while the clock of the page runs.
 

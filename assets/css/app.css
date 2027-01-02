@@ -1,3 +1,23 @@
+/* The colours of the squads, the same as on the board: docs/wire.md, section 6 */
+:root {
+  --squad-a: #4a90e2;
+  --squad-b: #e0489a;
+  --squad-c: #3fbf7f;
+  --squad-d: #f08a24;
+}
+[data-side="a"] {
+  --side: var(--squad-a);
+}
+[data-side="b"] {
+  --side: var(--squad-b);
+}
+[data-side="c"] {
+  --side: var(--squad-c);
+}
+[data-side="d"] {
+  --side: var(--squad-d);
+}
+
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
@@ -36,10 +56,47 @@ main {
   /* Shown by the button */
   display: none;
 }
+#share-link {
+  box-sizing: border-box;
+  max-width: 100%;
+}
 .columns {
   display: flex;
-  gap: 48px;
+  flex-wrap: wrap;
+  gap: 0 48px;
 }
+
+/* One column for each squad, next to each other while there is room */
+#squads {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  max-width: 1280px;
+}
+#squads section {
+  padding: 0 12px 12px;
+  border: 2px solid var(--side);
+  border-top-width: 10px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+#squads h2 {
+  margin: 8px 0;
+}
+#squads ul {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#squads li {
+  margin-bottom: 4px;
+}
+#last-outcome [data-side] {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--side);
+}
+
 .choices button {
   width: 180px;
   margin-right: 8px;
@@ -112,12 +169,6 @@ main {
   border-radius: 4px;
   background: #1c2027;
 }
-.side-a {
-  --side: #4d9bf0;
-}
-.side-b {
-  --side: #f0a13c;
-}
 
 /* The connection is gone: nothing here answers. */
 .phx-error .box {
@@ -173,6 +224,7 @@ main {
 }
 #outcome dd {
   margin: 0;
+  color: var(--side, inherit);
   font-weight: bold;
 }
 

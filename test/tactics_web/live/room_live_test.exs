@@ -31,11 +31,11 @@ defmodule TacticsWeb.RoomLiveTest do
     ann |> element("#join-a") |> render_click()
     bob |> element("#join-b") |> render_click()
     bob |> element("#add-hunter") |> render_click()
-    ann |> element("#add-sentry") |> render_click()
+    ann |> element("#add-patrol") |> render_click()
     ann |> element("#side-hostile li", "hunter") |> has_element?() |> assert()
     ann |> element("#side-hostile li:first-child button") |> render_click()
     refute has_element?(bob, "#side-hostile li", "hunter")
-    assert has_element?(bob, "#side-hostile li", "sentry")
+    assert has_element?(bob, "#side-hostile li", "patrol")
 
     ann |> element("#lobby-ready") |> render_click()
     assert has_element?(bob, "#side-a li", "ready")
@@ -92,7 +92,7 @@ defmodule TacticsWeb.RoomLiveTest do
     {_, ann} = enter(path, "Ann")
     {_, bob} = enter(path, "Bob")
     for {view, squad} <- [{ann, "a"}, {bob, "a"}], do: view |> element("#join-#{squad}") |> render_click()
-    ann |> element("#add-sentry") |> render_click()
+    ann |> element("#add-hunter") |> render_click()
 
     ann |> element("#gun-shotgun") |> render_click()
     assert has_element?(ann, "#gun-shotgun[aria-pressed=true]")
@@ -127,13 +127,65 @@ defmodule TacticsWeb.RoomLiveTest do
     ann |> element("#side-a li[id^=bot-]:last-child button") |> render_click()
     ann |> element("#side-b li[id^=bot-] button") |> render_click()
     refute has_element?(ann, "#side-b li")
-    ann |> element("#add-sentry") |> render_click()
+    ann |> element("#add-hunter") |> render_click()
     ann |> element("#lobby-ready") |> render_click()
 
     # It has planned before anybody else has.
     assert has_element?(ann, "#squad li[data-state=ready]", "Bot")
     assert has_element?(ann, "#squad li[data-state=planning]", "Ann")
   end
+
+  test "the lobby has a column for each of the four squads" do
+    {_, ann} = enter(~p"/r/#{room()}", "Ann")
+    page = ann |> render() |> LazyHTML.from_document()
+    columns = LazyHTML.query(page, "#squads > section")
+    assert LazyHTML.attribute(columns, "id") == ["side-a", "side-b", "side-c", "side-d"]
+    assert LazyHTML.attribute(columns, "data-side") == ["a", "b", "c", "d"]
+    assert page |> LazyHTML.query("#squads h2") |> Enum.map(&LazyHTML.text/1) == for(x <- ~w(A B C D), do: "Squad #{x}")
+
+    for side <- ~w(a b c d), do: ann |> element("#add-bot-#{side}") |> render_click()
+    for side <- ~w(a b c d), do: assert(has_element?(ann, "#side-#{side} li", "Bot"))
+  end
+
+  test "a player joins squad D, and its match says so" do
+    room_id = room()
+    {_, ann} = enter(~p"/r/#{room_id}", "Ann")
+    ann |> element("#join-d") |> render_click()
+    assert has_element?(ann, "#side-d li", "Ann")
+    refute has_element?(ann, "#side-none li")
+    ann |> element("#add-bot-c") |> render_click()
+    ann |> element("#lobby-ready") |> render_click()
+    catch_up(room_id, [ann])
+
+    assert has_element?(ann, "#squad[data-side=d] h2", "Squad D")
+    assert has_element?(ann, "#squad li", "Ann")
+    refute has_element?(ann, "#squad li", "Bot")
+    assert_push_event(ann, "planning", %{view: %{side: :d}})
+  end
+
+  test "the end of a match says who won, in the match and in the lobby" do
+    for {outcome, side, in_match, in_lobby} <- [
+          {{:won, :c}, "[data-side=c]", "Squad C", "Squad C won"},
+          {{:won, :hostile}, ":not([data-side])", "Hostiles", "The hostiles won"},
+          {:draw, ":not([data-side])", "None, a draw", "Draw"}
+        ] do
+      room_id = room()
+      {_, ann} = enter(~p"/r/#{room_id}", "Ann")
+      ann |> element("#join-a") |> render_click()
+      send(ann.pid, {:room, :lobby, %{lobby(ann) | last_outcome: outcome}})
+      assert has_element?(ann, "#last-outcome strong#{side}", in_lobby)
+
+      ann |> element("#add-hunter") |> render_click()
+      ann |> element("#lobby-ready") |> render_click()
+      catch_up(room_id, [ann])
+      assert_push_event(ann, "planning", %{view: view})
+      send(ann.pid, {:room, :ended, %{outcome: outcome, view: view}})
+      assert has_element?(ann, "#outcome dd#{side}", in_match)
+    end
+  end
+
+  # What the room told the page last.
+  defp lobby(view), do: :sys.get_state(view.pid).socket.assigns.lobby
 
   test "a new name is shown to everybody, and outlives a reload" do
     path = ~p"/r/#{room()}"

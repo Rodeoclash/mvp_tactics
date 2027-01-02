@@ -2,6 +2,8 @@ defmodule TacticsWeb.DemoHTML do
   @moduledoc false
   use TacticsWeb, :html
 
+  alias TacticsWeb.Panel
+
   def index(assigns) do
     ~H"""
     <main>
@@ -18,8 +20,7 @@ defmodule TacticsWeb.DemoHTML do
             <th>Ended (UTC)</th>
             <th>Map</th>
             <th>Turns</th>
-            <th>Squad A</th>
-            <th>Squad B</th>
+            <th :for={squad <- @squads}>{Panel.side_text(squad)}</th>
             <th>Hostiles</th>
             <th>Won by</th>
             <th>Build</th>
@@ -32,8 +33,7 @@ defmodule TacticsWeb.DemoHTML do
             <td>{Calendar.strftime(demo.ended_at, "%Y-%m-%d %H:%M")}</td>
             <td>{demo.map}</td>
             <td>{demo.turns}</td>
-            <td>{demo.squads.a}</td>
-            <td>{demo.squads.b}</td>
+            <td :for={squad <- @squads}>{demo.squads[squad]}</td>
             <td>{demo.hostiles}</td>
             <td>{winner(demo.outcome)}</td>
             <td title={demo.build}>{String.slice(demo.build, 0, 7)}</td>
@@ -48,7 +48,6 @@ defmodule TacticsWeb.DemoHTML do
   end
 
   defp winner(:draw), do: "Nobody, a draw"
-  defp winner({:won, :a}), do: "Squad A"
-  defp winner({:won, :b}), do: "Squad B"
   defp winner({:won, :hostile}), do: "Hostiles"
+  defp winner({:won, squad}), do: Panel.side_text(squad)
 end
