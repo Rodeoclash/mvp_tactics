@@ -165,7 +165,7 @@ Moving at once:
 
 ### 8.2 The map
 
-Two hand-made maps. `yard01`, about 36 x 24 tiles: open ground with low cover, a building of a few rooms with doors, and two or three ways between the ends. And since build 6 `office01`: one floor of a corporate office, with a reception, an open plan of desks, meeting rooms behind glass, corridors, and a server room. Its lines of sight are shorter, which is meant: it is there to be compared with the yard.
+Two hand-made maps. `yard01`, 36 x 24 tiles: open ground with low cover, a building of a few rooms with doors, and two or three ways between the ends. And since build 6 `office01`: one floor of a corporate office, with a reception, an open plan of desks, meeting rooms behind glass, corridors, and a server room. It is there to be compared with the yard.
 
 Since build 9 the office is laid out for play first and as an office second. It only has to give the idea of one. It is larger than it was and holds less: wider ways, open floor between groups of furniture, and no room that is only clutter. Furniture stands as it would in an office (a desk faces into its room, not a partition). Desks carry computers, and there are plants, whiteboards, and printers. Every squad starts in a corner of its own, as far from the others as the map allows, and no start is better than another by more than the simulations of section 8.6 can tell.
 
@@ -183,7 +183,7 @@ A map is a data file of tiles, so that maps can later be generated or built by p
 
 **Glass** is the first thing on a map that can be destroyed. A shot whose line to its target crosses a whole pane breaks the first such pane instead and goes no further: it rolls nothing and hurts nobody. From the next step on the pane is open floor, for walking and for shots. A cone covers the tiles behind glass, since they are seen, so a gun fires at somebody behind a pane and breaks it. A squad knows a pane as it last saw it, like a door.
 
-The office is furnished with things that each have a rule, and with nothing else: desks (with or without a computer), counters, sofas, printers, plants, and the walls of cubicles are low cover; cabinets, pillars, whiteboards, and server racks are walls. Whatever is on the board means something.
+The office is furnished with things that each have a rule, and with nothing else: desks (with or without a computer), counters, sofas, tables, printers, and plants are low cover; cabinets, pillars, whiteboards, and server racks are walls. Whatever is on the board means something.
 
 It also holds the start tiles of each of the four squads with the direction they face, and `MAX_HOSTILES` posts for hostiles, each with a tile, a direction to face, and a route to patrol. Doors are closed when a match starts, and stay open once opened.
 
@@ -301,7 +301,7 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | `PLANNING_SECONDS` | 30 | Upper bound on the planning phase. 0 means no limit |
 | `PLAYBACK_STEP_MS` | 500 | Wall-clock time to show one step |
 | `TEAM_SIZE` | 4 | Players in a squad |
-| `SQUADS` | A, B, C, D | The squads of a room. A map has start tiles for each |
+| `SQUADS` | A, B, C, D | The squads of a room. A map has start tiles for each. It is kept with the constants of the rules in the config, because recorded matches need it too |
 | `MAX_HOSTILES` | 8 | Hostiles in a room |
 | `MAX_TURNS` | 40 | Turns after which a match is a draw |
 | `EMPTY_ROOM_TTL_SECONDS` | 300 | How long a room stays open with nobody connected |
@@ -411,6 +411,8 @@ What has been kept open for these so far:
 |An office laid out like an office: rows of cubicles, desks against partitions|Cluttered, and some of it made no sense. Laid out for play, with the idea of an office|
 
 ### 13.2 Measured
+
+Build 9, on `office01` with 16 squad members and 8 hostiles, medians: resolving a turn 1.04 ms, a preview 0.43 ms, the plans of a squad of four bots 0.55 ms, a squad's view with its playback 2.48 ms. Elixir is still fast enough by a wide margin.
 
 **Elixir is fast enough for these rules.** `just bench`, on `yard01` with 16 characters (two squads of four and eight hostiles), 40 turns from the middle of a match with about 21 shots each, in Docker on this Mac:
 
@@ -546,6 +548,23 @@ Build 9:
 - Demos get format 4. Those of builds 6 to 8 stay in `docs/playtests/` and can be downloaded, and no longer play.
 - A plant and a printer are low cover, a whiteboard is a wall. A computer changes nothing about its desk.
 - `yard01` gets starts for four squads and loses nothing else.
+- The office is 44 x 30. Its four corners have the same walls, distances, and ways out, and differ in furniture. With its doors open a tile of it sees more tiles than one of the yard does, so it is no longer the map of short sight.
+- Cubicle walls are gone as a type: the new office has none. A table is low cover.
+- No free whiteboard was found, so it is built from boxes, as are tables and keyboards.
+- In the yard squads C and D start at the middle of the long sides, between A and B.
+- A bot without a living player goes for the nearest start of another squad by a straight line, then the next, then the posts, and skips a squad that it knows to be dead to the last.
+- The hostile is "Robot Enemy" by Quaternius, dark, with a red eye. Patrol and hunter share it and differ by label and gun.
+- Wedges of squadmates stay yellow, not the colour of the squad: yellow is firing.
+- An enemy's tile inside a cone is fully red, not mixed with the yellow.
+- There is no glide in a replay. A sound behind the box at the bottom counts as outside the window.
+- The view is closer by a quarter: a tile is 80 pixels, not 64.
+- In the lobby, players without a squad are listed under the four columns.
+- Seven browser tests now: the six of build 8 and one with four squads, seen from squad C.
+- **What the first simulations say** (200 matches a run, bots only, section 8.6; the tables are in the report of build 9):
+  - The rifle beats the SMG and the SMG beats the shotgun, on both maps and from either end: rifles against SMGs won 100 of 100 in the yard and 90 of 100 in the office, and shotguns never beat rifles. Bots walk at each other in the open, which is the best case for range, so this is an upper bound on how far ahead the rifle is. No number was changed.
+  - The four corners of the office are within about 3.5 points of each other over 2000 matches.
+  - The yard is not fair with four squads: which start wins depends on the gun, and with rifles C and D win 1 in 100. It was made for two.
+  - Every match of a run begins the same, since bots only differ once a shot has rolled. A run is one opening played many times.
 
 Facing, in build 2:
 
