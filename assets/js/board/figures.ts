@@ -15,6 +15,7 @@ import {
   MeshLambertMaterial,
   Object3D,
   RingGeometry,
+  SkinnedMesh,
   Vector3,
 } from "three";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -316,12 +317,17 @@ class Trooper extends Figure {
   override remove(): void {
     super.remove();
     this.mixer.uncacheRoot(this.body);
+    // Each has a texture of its own on the graphics card.
+    this.body.traverse((part) => {
+      if (part instanceof SkinnedMesh) part.skeleton.dispose();
+    });
   }
 
   protected pose({ twist, gun, poses }: Look): void {
     this.body.rotation.y = twist;
     if (gun) {
       this.held.scale.set(...GUN_SHAPES[gun]).multiplyScalar(GUN_SCALE);
+      this.held.visible = true;
     }
     const pose = JSON.stringify(poses);
     if (pose === this.posed) return;
@@ -348,6 +354,9 @@ class Trooper extends Figure {
 
   private addGun(gun: GLTF, muzzle: Vector3): Object3D {
     const held = gun.scene.clone();
+    // Nobody knows what somebody carried who was dead when the squad came by. In the units of
+    // the hand, the model is as big as half the board until it has the size of a gun.
+    held.visible = false;
     held.position.y = GUN_GRIP;
     // The barrel goes along the hand.
     held.rotation.z = Math.PI / 2;
