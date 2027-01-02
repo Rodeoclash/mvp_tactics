@@ -192,7 +192,7 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 | Sentry (rifle) | A turret, and it looks like one. Never moves. Aims the way its post faces. Once it has seen an enemy, it aims at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing or hearing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
 | Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. **In a fight it falls back:** once it has seen an enemy, it walks to the nearest tile from which the place where it saw that enemy cannot be seen, and aims at the corner that it went round. There it holds. If there is no such tile within reach, it stands and aims at the enemy. After `HOSTILE_FORGET_TURNS` without seeing or hearing anybody, it walks on. | Reading a route, being where it does not look, and not walking round the corner that it watches |
 | Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. **Otherwise it comes round:** it runs up to 6 tiles towards where it saw one last, by a way that keeps out of sight of that place as long as there is one, stops a tile short, and aims there. Having got there and seen or heard nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait, and watching one's back |
-| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes towards where the squad saw it last, as a hunter does but straight, and aims there. Otherwise it keeps within 2 tiles of the nearest living player of its squad and aims the way that player faces. | Nothing: it is there so that a flank can be tried with somebody holding the front |
+| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes straight towards where the squad saw it last, stops at the first tile from which it has a line to that place within range, and aims there. Otherwise it keeps within 2 tiles of the nearest living player of its squad and aims the way that player faces. | Nothing: it is there so that a flank can be tried with somebody holding the front |
 
 All of them keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
 
@@ -204,7 +204,7 @@ Since build 2 every hostile faces a direction and sees only its arc, like anyone
 - A patrol sees ahead as it walks, and can be followed until its route turns back. If what it saw is behind it by the time it stops, it spends a step on turning before it sets its cone.
 - A hunter takes notice only of what comes into its arc. Back at its post, it turns the way the post faces.
 - Since build 4 they plan like anybody: one move, then one aim, with the gun of their kind. A sentry stands and aims the way its post faces. A patrol walks a piece of its route and aims ahead. A hunter runs and aims at where it last saw somebody. What each does exactly is in section 14.
-- **Being hurt turns a hostile round.** A hostile that has lost health, and sees nobody and has seen nobody since, spends the first step of its next turn on turning right round, and waits. Hurt again without seeing anybody, it turns a quarter turn on. After `HOSTILE_FORGET_TURNS` without seeing anybody or being hurt, it faces the way of its post again. So the first shots into a back are free, and the next ones are not.
+- **Being hurt turns a hostile round.** Since build 5 this hardly ever happens: every gun is heard further than it reaches, so whoever is hit also hears the shot and turns straight to it. The rule is left for a gun that is quieter than its range. A hostile that has lost health, and sees nobody and has seen nobody since, spends the first step of its next turn on turning right round, and waits. Hurt again without seeing anybody, it turns a quarter turn on. After `HOSTILE_FORGET_TURNS` without seeing anybody or being hurt, it faces the way of its post again. So the first shots into a back are free, and the next ones are not.
 
 ### 8.4 The view
 
@@ -253,6 +253,8 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | `HEALTH` | 100 | Health of a character |
 | `GUNS` | section 3.3 | For each gun: cone, range, `arm`, `cycle`, damage, the three numbers of its chance to hit, and `loud` |
 | `BOT_GUN` | SMG | What a bot on a squad carries |
+| `HUNTER_DETOUR_STEPS` | 3 | How many steps more a hunter counts for each tile of its way that is in sight of the place it goes to. 0 goes straight |
+| `PATROL_MOVE` | 5 | Tiles that a patrol walks in a turn at most |
 | `DEFAULT_GUN` | SMG | What a player carries who did not pick |
 | `SENTRY_GUN`, `PATROL_GUN`, `HUNTER_GUN` | rifle, SMG, shotgun | What the hostiles carry |
 | `SIGHT_RANGE` | 18 | Tiles that a character sees |
@@ -422,11 +424,25 @@ Build 5:
 - A heard shot gives the exact tile. Samuel asked for hearing for players and bots, by the gun, and left open how it is shown: a ring on the tile.
 - The `loud` of each gun is a first guess, a little more than it reaches.
 - A patrol falls back out of sight, and a hunter comes round out of sight. "Retreat" means to break the line of sight; no hostile looks for low cover yet.
+- A hunter does not keep out of sight at any price. Taken by the word, it walked up to 54 tiles on `yard01` to save a few in view, which looked like running away. Each tile in view counts as `HUNTER_DETOUR_STEPS` steps more: over 250 cases its way is 11 tiles with 6 in view, against 10 with 9 straight.
 - Bots on a squad share its sight and hearing, unlike hostiles, as a player on it would. Their plan for a turn is made as planning begins, and shown to the squad.
+- For a hostile, seeing beats hearing: a heard shot counts only if it saw no enemy in that turn. Of several shots the latest counts, then the nearest.
+- A patrol that has fallen back aims at the tile where somebody coming from the enemy's last place would appear, not back at the tile it walked from. It keeps its corner while the enemy is in its cone, or while the shot that it heard came from out of its view.
+- A bot drops a heard shot after `HOSTILE_FORGET_TURNS`, and takes no notice of enemies that its squad knows to be dead. With no player of its squad alive it still fights, and otherwise stays where it is. Bots of one squad keep off the tiles where earlier ones will end.
+- A bot first ran right up to an enemy, and at least one died of it in each of three matches that were printed. It stops as soon as it has a line within range.
+- Adding or removing a bot takes back everyone's Ready in the lobby.
+- Once every player is dead and bots fight on, the turns follow each other without a planning time.
+- A move that ends at the edge of a map without walls around it has no tile to aim ahead at, and gets no cone. `yard01` has walls all round.
+- **Shots carry over much of `yard01`.** In printed matches patrols often stopped and aimed through walls at far shots. `loud` is the first thing to lower if hostiles still stand about.
 - Ready is in the box of the character, with the other buttons, though it belongs to the round: it is the button pressed most, and the mouse is there.
 - The clock moved from the top middle to the top left, with the rest of the round, as Samuel's layout says.
 - The kind of a character is sent to whoever sees it, so that a sentry can be drawn as a turret. Before, a hostile's kind was only to be guessed from its gun.
 - The version of the demo format is 3, for bots in the roster.
+- On the page: the phase is a shape (two bars for planning, a triangle for action, a square for over). A squad member has a ring while planning, a tick when ready, and a cross when dead. Ready keeps its label and lights up when pressed. The outcome is a label, "Winner: Squad A".
+- Five places for actions to come are in the box and switched off: Grenade, Reload, Crouch, Use, Inventory.
+- On the board: the plans of the squad loop together over the length of a whole turn, so a short plan stands for a while before it starts again. Pointing at a step in the bar holds them at that step. A ghost of an enemy gets fainter with each turn since it was seen. A bot has a lime band round its helmet. A heard shot is a pink ring.
+- The squad's own shots still show their chance as a number. It is a number and not a state, and stays until Samuel says otherwise.
+- There are four browser tests: one turn, a match of two players over several turns with a reload, the race of Ready against an order, and two turns with a bot. After a reload in the middle of a turn the match test takes the page coming back in the next turn as right.
 
 Facing, in build 2:
 
