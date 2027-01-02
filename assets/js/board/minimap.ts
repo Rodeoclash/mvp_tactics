@@ -63,13 +63,13 @@ export class Minimap {
     for (const { tile, isOld } of scene.sounds) {
       this.trace(circle(tile));
       context.globalAlpha = isOld ? 0.5 : 1;
-      context.fillStyle = SOUND_COLOR;
+      context.fillStyle = scene.look?.known ?? SOUND_COLOR;
       context.fill();
     }
     context.globalAlpha = 1;
     for (const { tile, side } of scene.ghosts) {
       this.trace(circle(tile));
-      context.strokeStyle = SIDE_COLORS[side];
+      context.strokeStyle = scene.look?.known ?? SIDE_COLORS[side];
       context.lineWidth = 1.5;
       context.stroke();
     }

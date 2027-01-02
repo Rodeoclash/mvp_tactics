@@ -6,6 +6,7 @@ import { Plans } from "./plans";
 import { Playback, type Recording } from "./playback";
 import type { Scene } from "./scene";
 import { Stage } from "./stage";
+import { dress, type StyleName, styleOf } from "./styles";
 import type {
   ActionEvent,
   Draft,
@@ -60,6 +61,10 @@ declare global {
       isStill(): boolean;
       /** Where the plan of each teammate ends, by its id, as it is drawn. */
       mateEnds(): Record<string, Tile>;
+      /** Temporary, see styles.ts. A name that is not there is that of today. */
+      setStyle(name: string): void;
+      /** How many floor tiles the last picture filled with a colour. Temporary too. */
+      filledTiles(): number;
     };
   }
 }
@@ -108,6 +113,7 @@ export class BoardClient {
   private team = new Map<number, Preview>();
   private readonly plans = new Plans();
   private locked = false;
+  private style: StyleName = "now";
 
   private tool: Tool = "move";
   private hover: Tile | null = null;
@@ -211,6 +217,8 @@ export class BoardClient {
         Object.fromEntries(
           [...this.team].map(([id, { end }]) => [id, end.tile]),
         ),
+      setStyle: (name) => this.setStyle(name),
+      filledTiles: () => this.stage.filledTiles,
     };
 
     this.refresh();
@@ -233,6 +241,11 @@ export class BoardClient {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     clearTimeout(this.probeTimer);
     delete window.__board;
+  }
+
+  setStyle(name: string | null): void {
+    this.style = styleOf(name);
+    this.requestDraw();
   }
 
   // Events of the server
@@ -712,8 +725,14 @@ export class BoardClient {
       if (!over) this.requestDraw();
     }
 
-    const scene = this.scene(now);
-    if (!scene) return;
+    const plain = this.scene(now);
+    if (!plain) return;
+    const layer = this.canPlan() ? this.tool : null;
+    const scene = dress(plain, this.style, {
+      layer,
+      reach: layer === "move" ? (this.planning?.reach ?? []) : [],
+      refused: this.probe?.reply.ok === false,
+    });
     this.viewMoves = false;
     if (this.eye.advance(now, scene.follow ?? null)) this.viewMoved();
     this.stage.draw(scene, this.eye);

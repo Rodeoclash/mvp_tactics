@@ -25,6 +25,7 @@ import {
   type SceneCone,
   tileSet,
 } from "./scene";
+import type { Fill } from "./styles";
 import { clamp } from "./tracks";
 import type { Door, GameMap, Glass, Tile } from "./wire";
 
@@ -80,6 +81,8 @@ export class Stage {
   private readonly effects = new Effects();
   private layout: Layout | null = null;
   private drawnAt: number | null = null;
+  /** In the last picture. */
+  filledTiles = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -119,6 +122,7 @@ export class Stage {
     const now = performance.now();
     const elapsed = this.drawnAt === null ? 0 : now - this.drawnAt;
     const clearing = this.layout.show(scene, eye.towards, elapsed);
+    this.filledTiles = this.layout.filledTiles;
     this.figures.show(scene);
     this.effects.show(scene, eye.camera, (id) => this.figures.muzzleOf(id));
 
@@ -153,6 +157,9 @@ class Layout {
   private readonly clear: Float32Array;
   /** By level and tile, how high it reaches. */
   private readonly tops: Float32Array;
+  /** By the index of a floor box, whether it has no gap to those beside it. */
+  private readonly closed: Uint8Array;
+  filledTiles = 0;
   private isNew = true;
 
   constructor(
@@ -173,6 +180,7 @@ class Layout {
       });
     });
     this.floors = meshOf(PLAIN.shape, this.floorBoxes);
+    this.closed = new Uint8Array(this.floorBoxes.length);
     const byShape = new Map<Shape, Box[]>();
     for (const box of this.blockBoxes) {
       const others = byShape.get(box.shape);
@@ -228,26 +236,39 @@ class Layout {
       const light = wasLit.has(index) ? now + 1 - part : now;
       return DIM + (1 - DIM) * light;
     };
+    const { look } = scene;
+    const fills = look?.fills ?? scene.cones.flatMap(tintsOf);
+    const colors = new Map<string, Color>();
     const tints = new Map<number, { color: Color; alpha: number }[]>();
-    for (const cone of scene.cones) {
-      const color = new Color(cone.color);
-      for (const { tile, alpha } of tintsOf(cone)) {
-        const index = tile[1] * map.width + tile[0];
-        const others = tints.get(index);
-        if (others) others.push({ color, alpha });
-        else tints.set(index, [{ color, alpha }]);
-      }
+    for (const { tile, color: name, alpha } of fills) {
+      const color = colors.get(name) ?? new Color(name);
+      colors.set(name, color);
+      const index = tile[1] * map.width + tile[0];
+      const others = tints.get(index);
+      if (others) others.push({ color, alpha });
+      else tints.set(index, [{ color, alpha }]);
     }
+    this.filledTiles = tints.size;
     const hiding = this.hiding(targetsOf(scene), towards);
     const clearing = this.turnClear(hiding, this.isNew ? CLEARING : elapsed);
     this.isNew = false;
 
     // What the squad is told of tiles is about the lowest level, until maps have a second.
     const color = new Color();
+    const dark = look?.dark ?? DIM;
     this.floorBoxes.forEach((box, at) => {
-      color.copy(box.color).multiplyScalar(lightOf(box.index));
+      const light = (lightOf(box.index) - DIM) / (1 - DIM);
+      const shade = look ? dark + (1 - dark) * light : lightOf(box.index);
+      color.copy(box.color).multiplyScalar(shade);
       for (const tint of tints.get(box.index) ?? []) {
         color.lerp(tint.color, tint.alpha);
+      }
+      const closed = look?.gapsInFills && !tints.has(box.index) ? 1 : 0;
+      if (this.closed[at] !== closed) {
+        this.closed[at] = closed;
+        const width = closed ? 1 : box.width;
+        this.floors.setMatrixAt(at, matrixOf({ ...box, width }));
+        this.floors.instanceMatrix.needsUpdate = true;
       }
       this.floors.setColorAt(at, color);
     });
@@ -262,7 +283,7 @@ class Layout {
         }
         if (pane) {
           pane.group.visible = clear > 0;
-          pane.show(color, clear);
+          pane.show(color, clear, !look);
           // It stands in for the block.
           mesh.setMatrixAt(at, clear > 0 ? NOTHING : matrixOf(box));
           mesh.instanceMatrix.needsUpdate = true;
@@ -278,6 +299,7 @@ class Layout {
       map.width,
       lightOf,
       (index) => this.clear[index],
+      !look,
     );
     return clearing;
   }
@@ -402,15 +424,15 @@ function targetsOf(scene: Scene): Tile[] {
 }
 
 /** How much of its colour a cone puts on each tile, as it fills from whoever aims it outwards. */
-function tintsOf(cone: SceneCone): { tile: Tile; alpha: number }[] {
-  const { from, tiles, filled, armed, alpha, flash } = cone;
+function tintsOf(cone: SceneCone): Fill[] {
+  const { from, tiles, color, filled, armed, alpha, flash } = cone;
   const steady = ARMING + (ARMED - ARMING) * armed;
   const full = alpha * (steady + (FIRING - steady) * flash);
   const far = tiles.map(([x, y]) => Math.hypot(x - from[0], y - from[1]));
   const front = filled * Math.max(...far);
   return tiles.flatMap((tile, index) => {
     const part = clamp(front - far[index] + 1);
-    return part > 0 ? [{ tile, alpha: full * part }] : [];
+    return part > 0 ? [{ tile, color, alpha: full * part }] : [];
   });
 }
 

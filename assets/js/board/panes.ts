@@ -44,11 +44,12 @@ export class Pane {
   }
 
   /** `clear` is how far it is on its way to being clear, from 0 to 1. */
-  show(color: Color, clear: number): void {
+  show(color: Color, clear: number, hasLines: boolean): void {
     this.glass.color.copy(color);
     this.glass.opacity = opacityOf(clear);
     this.line.color.copy(lineColor(color));
     this.line.opacity = clear;
+    this.line.visible = hasLines;
   }
 
   /** Three.js takes up a geometry again that is still drawn somewhere else. */

@@ -35,7 +35,7 @@ const GHOSTLY = 0.6;
 const YOUR_COLOR = "#ffe14d";
 const TEAM_COLOR = "#4de1c8";
 /** How strongly the cones of the others in the squad are drawn. */
-const TEAM_STRENGTH = 0.55;
+export const TEAM_STRENGTH = 0.55;
 
 /** What the board shows while nothing is played. */
 export interface Planned {
@@ -120,7 +120,9 @@ export class Plans {
       if (!cone) continue;
       const { filled, armed } = act.coneAt(moment ?? aimed);
       const look = coneLook(you, filled);
-      scene.cones.push({ ...look, from: end.tile, tiles: cone.tiles, armed });
+      const armsInTurn = cone.from_step <= turn;
+      const { tiles } = cone;
+      scene.cones.push({ ...look, from: end.tile, tiles, armed, armsInTurn });
     }
 
     scene.reach = plans.reach;
@@ -250,8 +252,12 @@ function squadColor(you: boolean): string {
 export function coneLook(
   you: boolean,
   filled: number,
-): Pick<SceneCone, "color" | "alpha" | "flash" | "offered" | "filled"> {
+): Pick<
+  SceneCone,
+  "color" | "alpha" | "flash" | "offered" | "filled" | "yours"
+> {
   return {
+    yours: you,
     color: squadColor(you),
     alpha: you ? 1 : TEAM_STRENGTH,
     flash: 0,
@@ -287,6 +293,7 @@ function addProbe(scene: Scene, { plans }: Planned): void {
   scene.cones.push({
     from: end.tile,
     tiles: cone.tiles,
+    yours: true,
     color: YOUR_COLOR,
     filled: 0,
     armed: 0,

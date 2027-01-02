@@ -207,7 +207,7 @@ function looksOf(scene: Scene): Map<string, Look> {
     });
   }
   for (const { id, kind, side, tile, facing, gun, turn } of scene.ghosts) {
-    const color = SIDE_COLORS[side];
+    const color = scene.look?.known ?? SIDE_COLORS[side];
     const heading = headingOf(facing);
     const older = Math.max(0, scene.turn - turn - 1);
     const alpha = Math.max(FAINTEST, GHOST * FADING ** older);

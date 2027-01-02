@@ -44,17 +44,25 @@ export function drawOverlay(
   context.textAlign = "center";
   context.textBaseline = "middle";
 
-  drawReach(context, eye, scene.reach);
-  for (const trail of scene.trails) drawTrail(context, eye, trail);
-  for (const cone of scene.cones) drawCone(context, eye, cone);
-  for (const sound of scene.sounds) drawSound(context, eye, sound);
-  for (const way of scene.ways) drawWay(context, eye, way);
-  for (const { really, you, side } of scene.pawns) {
-    if (!really) continue;
-    drawPlace(context, eye, really, you ? "#ffffff" : SIDE_COLORS[side]);
+  const { look } = scene;
+  if (look) {
+    drawKnown(context, eye, scene, look.known);
+  } else {
+    drawReach(context, eye, scene.reach);
+    for (const trail of scene.trails) drawTrail(context, eye, trail);
+    for (const cone of scene.cones) drawCone(context, eye, cone);
+    for (const sound of scene.sounds) drawSound(context, eye, sound);
+    for (const way of scene.ways) drawWay(context, eye, way);
   }
-  if (scene.hover) outline(context, eye, scene.hover, "#ffffff", 2);
-  if (scene.spot) outline(context, eye, scene.spot, "#ffe14d", 4);
+  for (const { really, you, side } of scene.pawns) {
+    if (!really || (look && !you && !look.matePlaces)) continue;
+    const color = you ? "#ffffff" : SIDE_COLORS[side];
+    drawPlace(context, eye, really, color, !look);
+  }
+  if (!look) {
+    if (scene.hover) outline(context, eye, scene.hover, "#ffffff", 2);
+    if (scene.spot) outline(context, eye, scene.spot, "#ffe14d", 4);
+  }
 
   for (const { tile, label } of scene.bodies) {
     write(context, label, middle(eye, tile), "#999999");
@@ -87,6 +95,25 @@ export function drawOverlay(
 
 function middle(eye: Eye, [x, y]: Tile, height = 0): Point {
   return eye.project(x + 0.5, y + 0.5, height);
+}
+
+/** What is known of enemies, on tiles that the stage has filled: which way they went, and shots. */
+function drawKnown(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  { trails, sounds }: Scene,
+  color: string,
+): void {
+  context.fillStyle = color;
+  context.globalAlpha = 0.95;
+  for (const piece of trails.flatMap(({ pieces }) => pieces)) {
+    drawTrailArrows(context, eye, piece);
+  }
+  context.globalAlpha = 1;
+  for (const sound of sounds) {
+    if (sound.spread === null) fillSound(context, eye, sound, color);
+    else drawSound(context, eye, sound, color);
+  }
 }
 
 /** A band on the ground, with arrows on it that point the way somebody went. */
@@ -238,13 +265,30 @@ function circle(
   context.closePath();
 }
 
+/** Discs that lie on each other, where the other has rings. */
+function fillSound(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  { tile, isOld }: Sound,
+  color: string,
+): void {
+  context.fillStyle = color;
+  context.globalAlpha = 0.45 * (isOld ? OLDER : 1);
+  for (const radius of [...STAYING.rings, STAYING.disc]) {
+    circle(context, eye, tile, radius);
+    context.fill();
+  }
+  context.globalAlpha = 1;
+}
+
 function drawSound(
   context: CanvasRenderingContext2D,
   eye: Eye,
   { tile, spread, isOld }: Sound,
+  color = SOUND_COLOR,
 ): void {
-  context.strokeStyle = SOUND_COLOR;
-  context.fillStyle = SOUND_COLOR;
+  context.strokeStyle = color;
+  context.fillStyle = color;
   if (spread === null) {
     context.globalAlpha = SOUND_ALPHA * (isOld ? OLDER : 1);
     context.lineWidth = isOld ? 2 : 3.5;
@@ -274,15 +318,18 @@ function drawPlace(
   eye: Eye,
   tile: Tile,
   color: string,
+  hasEdge: boolean,
 ): void {
   circle(context, eye, tile, PLACE);
   context.fillStyle = color;
   context.strokeStyle = color;
   context.lineWidth = 2;
-  context.globalAlpha = 0.25;
+  context.globalAlpha = hasEdge ? 0.25 : 0.5;
   context.fill();
-  context.globalAlpha = 0.6;
-  context.stroke();
+  if (hasEdge) {
+    context.globalAlpha = 0.6;
+    context.stroke();
+  }
   context.globalAlpha = 1;
 }
 

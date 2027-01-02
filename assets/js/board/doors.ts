@@ -55,11 +55,14 @@ export class Doors {
     width: number,
     lightOf: (index: number) => number,
     clearOf: (index: number) => number,
+    hasLines: boolean,
   ): void {
     for (const { tile, open, swing } of doors) {
       const index = tile[1] * width + tile[0];
       const turned = open ? (swing ?? 1) : 0;
-      this.doors.get(index)?.show(turned, lightOf(index), clearOf(index));
+      this.doors
+        .get(index)
+        ?.show(turned, lightOf(index), clearOf(index), hasLines);
     }
   }
 
@@ -112,7 +115,7 @@ class Leaf {
     this.add(this.handle, [0.05, 0.2, THICK + 0.06], [grip, 0.5 * high, 0]);
   }
 
-  show(turned: number, light: number, clear: number): void {
+  show(turned: number, light: number, clear: number, hasLines: boolean): void {
     this.hinge.rotation.y = this.way * turned * WIDE_OPEN;
     this.frame.color.copy(FRAME).multiplyScalar(light);
     this.leaf.color.copy(this.color).multiplyScalar(light);
@@ -124,7 +127,7 @@ class Leaf {
       material.depthWrite = !isClear;
       material.opacity = opacityOf(clear);
     }
-    this.line.visible = clear > 0;
+    this.line.visible = hasLines && clear > 0;
     this.line.color.copy(lineColor(this.leaf.color));
     this.line.opacity = clear;
   }

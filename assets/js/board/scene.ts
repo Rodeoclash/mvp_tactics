@@ -1,4 +1,5 @@
 import type { Edge } from "./edges";
+import type { Look } from "./styles";
 import type {
   Body,
   Direction,
@@ -110,6 +111,10 @@ export interface SceneCone {
   flash: number;
   /** It is what a click would do. */
   offered: boolean;
+  /** Whether it is the player's own. */
+  yours: boolean;
+  /** Of a planned one, whether it is armed before the turn ends. */
+  armsInTurn?: boolean;
 }
 
 /** A shot that was heard and whose shooter was not seen. */
@@ -167,6 +172,8 @@ export interface Scene {
   follow?: Tile | null;
   /** More pictures have to follow, though nothing new comes from the server. */
   playing?: boolean;
+  /** Of a style without lines. Without it the board is drawn as it always was. */
+  look?: Look;
 }
 
 export const BACKGROUND = "#14171c";

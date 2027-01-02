@@ -14,6 +14,7 @@ export class Board extends ViewHook {
       this.pushEvent(event, draft),
     );
     this.client = client;
+    client.setStyle(new URLSearchParams(location.search).get("style"));
     this.handleEvent("planning", (event) => client.onPlanning(event));
     this.handleEvent("team_draft", (event) => client.onTeamDraft(event));
     this.handleEvent("locked", (event) => client.onLocked(event));
