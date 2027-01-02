@@ -1,3 +1,4 @@
+import type { Edge } from "./edges";
 import { AIM, aimAt, DOWN, stance } from "./poses";
 import type {
   Aim,
@@ -49,18 +50,34 @@ export interface Planned {
     team: Map<number, Preview>;
     /** The step that is pointed at in the panel. The plans stand still at it. */
     step: number | null;
+    /** Around what a move can reach, if the next click is one. */
+    reach: Edge[];
   } | null;
   hover: Tile | null;
 }
 
+/** When somebody began to walk a plan, and when its aim became the one that it has. */
+interface Played {
+  way: string;
+  since: number;
+  aim: string;
+  aimedSince: number;
+}
+
 /**
- * Draws the squad's plans. Each plays once when it is new or has changed, and then stands as
- * the turn will end. Whoever has a move walks it as a ghost of itself.
+ * Draws the squad's plans. Each is walked once when its way is new, and then stands as the turn
+ * will end. Another aim only arms its cone again. Whoever has a move walks it as a ghost of
+ * itself.
  */
 export class Plans {
   private readonly acts = new WeakMap<Preview, Act>();
-  /** By the id of the character: what was played last, and since when. */
-  private readonly played = new Map<number, { plan: string; since: number }>();
+  /** By the id of the character. */
+  private readonly played = new Map<number, Played>();
+
+  /** All of them from the beginning. */
+  restart(): void {
+    this.played.clear();
+  }
 
   scene(planned: Planned, now: number): Scene {
     const { planning, view, plans, hover } = planned;
@@ -84,21 +101,29 @@ export class Plans {
     for (const [id, preview] of previews) {
       const act = this.actOf(preview, turn);
       const you = id === planning.you;
-      const since = this.sinceOf(id, preview, view.turn, now);
-      const played = Math.min(turn, (now - since) / planning.step_ms);
-      const time = step === null ? played : step - MOMENT;
-      scene.pawns = scene.pawns.map((pawn) =>
-        pawn.id === id ? act.put(pawn, time) : pawn,
+      const { since, aimedSince } = this.playedOf(id, preview, view.turn, now);
+      const walked = Math.min(turn, (now - since) / planning.step_ms);
+      // With a new aim it is back at where the move ends, if it got that far.
+      const aimed = Math.min(
+        walked,
+        act.arrives + (now - aimedSince) / planning.step_ms,
       );
-      if (played < act.lasts) scene.playing = true;
+      const moment = step === null ? null : step - MOMENT;
+      scene.pawns = scene.pawns.map((pawn) =>
+        pawn.id === id
+          ? act.put(pawn, moment ?? walked, moment ?? aimed)
+          : pawn,
+      );
+      if (aimed < act.lasts) scene.playing = true;
       scene.ways.push(...wayOf(preview, you ? "own" : "team"));
       const { cone, end } = preview;
       if (!cone) continue;
-      const { filled, armed } = act.coneAt(time);
+      const { filled, armed } = act.coneAt(moment ?? aimed);
       const look = coneLook(you, filled);
       scene.cones.push({ ...look, from: end.tile, tiles: cone.tiles, armed });
     }
 
+    scene.reach = plans.reach;
     scene.hover = hover;
     scene.spot = own?.steps.find((other) => other.step === step)?.tile ?? null;
     scene.sounds = soundsOf(view);
@@ -108,18 +133,20 @@ export class Plans {
     return scene;
   }
 
-  /** When the plan of somebody began to play: as its way or its aim became another one. */
-  private sinceOf(
+  private playedOf(
     id: number,
     { move, cone }: Preview,
     turn: number,
     now: number,
-  ): number {
-    const plan = JSON.stringify([turn, move, cone?.target, cone?.from_step]);
+  ): Played {
+    const way = JSON.stringify([turn, move]);
+    const aim = JSON.stringify([cone?.target, cone?.from_step]);
     const last = this.played.get(id);
-    if (last?.plan === plan) return last.since;
-    this.played.set(id, { plan, since: now });
-    return now;
+    if (last?.way === way && last.aim === aim) return last;
+    const since = last?.way === way ? last.since : now;
+    const played = { way, since, aim, aimedSince: now };
+    this.played.set(id, played);
+    return played;
   }
 
   private actOf(preview: Preview, turn: number): Act {
@@ -139,7 +166,7 @@ class Act {
   private readonly track: Track;
   private readonly opened: number[] = [];
   /** When the move ends, and when the cone is armed. */
-  private readonly arrives: number;
+  readonly arrives: number;
   private readonly armed: number;
   private readonly aim: Aim;
 
@@ -167,13 +194,14 @@ class Act {
     this.lasts = Math.min(turn, Math.max(walked, armed));
   }
 
-  put(pawn: Pawn, time: number): Pawn {
+  /** `time` is that of the walk, and `aimed` that of the cone. */
+  put(pawn: Pawn, time: number, aimed: number): Pawn {
     const { track, preview, opened } = this;
     const { start, cone } = preview;
     const walks = this.arrives > 0;
     const turned = cone?.kept ? 1 : smooth((time - this.arrives) / AIM);
     const aim = {
-      weight: this.aim.weight * this.armedAt(time, AIM),
+      weight: this.aim.weight * this.armedAt(aimed, AIM),
       twist: this.aim.twist * turned,
     };
     const motion: Motion = {
@@ -358,6 +386,7 @@ function sceneOf(view: View, planning: PlanningEvent): Scene {
     })),
     trails: view.trails,
     ways: [],
+    reach: [],
     shots: [],
     sounds: [],
     marks: [],

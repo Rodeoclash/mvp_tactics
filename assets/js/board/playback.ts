@@ -196,6 +196,7 @@ export class Playback {
       })),
       trails: this.trails(time, step.ghosts),
       ways: [],
+      reach: [],
       shots: this.flights(time),
       sounds: this.sounds(time),
       marks: this.marks(time),

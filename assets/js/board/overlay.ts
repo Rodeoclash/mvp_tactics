@@ -1,3 +1,4 @@
+import { type Edge, edgesOf } from "./edges";
 import type { Eye, Point } from "./eye";
 import {
   FIGURE_HEIGHT,
@@ -27,6 +28,8 @@ const SOUND_ALPHA = 0.95;
 const OLDER = 0.4;
 /** How strongly the ways of plans are drawn. */
 const WAYS: Record<Way["kind"], number> = { own: 0.8, team: 0.5, offered: 0.6 };
+/** Of the edge of what a move can reach: that of a step of moving in the panel. */
+const REACH_COLOR = "#4d9bf0";
 
 /**
  * What lies over the 3D scene: lines and texts, which keep their size at every zoom and are
@@ -41,6 +44,7 @@ export function drawOverlay(
   context.textAlign = "center";
   context.textBaseline = "middle";
 
+  drawReach(context, eye, scene.reach);
   for (const trail of scene.trails) drawTrail(context, eye, trail);
   for (const cone of scene.cones) drawCone(context, eye, cone);
   for (const sound of scene.sounds) drawSound(context, eye, sound);
@@ -175,35 +179,42 @@ function drawWay(
   context.globalAlpha = 1;
 }
 
+function drawReach(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  edges: Edge[],
+): void {
+  context.strokeStyle = REACH_COLOR;
+  context.lineWidth = 2;
+  strokeEdges(context, eye, edges);
+}
+
+function strokeEdges(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  edges: Edge[],
+): void {
+  context.beginPath();
+  for (const [start, end] of edges) {
+    const [from, to] = [eye.project(...start), eye.project(...end)];
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+  }
+  context.stroke();
+}
+
 /** The edge of the tiles of a cone, heavier once it is armed. What a click would do is dashed. */
 function drawCone(
   context: CanvasRenderingContext2D,
   eye: Eye,
   { tiles, color, armed, alpha, flash, offered }: SceneCone,
 ): void {
-  const covered = new Set(tiles.map((tile) => tile.join()));
   context.globalAlpha = alpha;
   context.strokeStyle = color;
   context.lineWidth = 1.5 + 1.5 * armed + 2 * flash;
   const dash = eye.tileSize / 6;
   context.setLineDash(offered ? [dash, dash] : []);
-  context.beginPath();
-  for (const [x, y] of tiles) {
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      if (covered.has([x + dx, y + dy].join())) continue;
-      const at = (end: number) =>
-        eye.project(x + 0.5 + dx / 2 + dy * end, y + 0.5 + dy / 2 + dx * end);
-      const [from, to] = [at(-0.5), at(0.5)];
-      context.moveTo(from.x, from.y);
-      context.lineTo(to.x, to.y);
-    }
-  }
-  context.stroke();
+  strokeEdges(context, eye, edgesOf(tiles));
   context.setLineDash([]);
   context.globalAlpha = 1;
 }

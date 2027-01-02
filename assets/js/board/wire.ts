@@ -211,6 +211,8 @@ export interface PlanningEvent {
   seconds_left: number | null;
   /** Milliseconds for a step of the playback. */
   step_ms: number;
+  /** Every tile that a move can end on in this turn. */
+  reach: Tile[];
 }
 
 export interface TeamDraftEvent {

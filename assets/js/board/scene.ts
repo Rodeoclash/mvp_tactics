@@ -1,3 +1,4 @@
+import type { Edge } from "./edges";
 import type {
   Body,
   Direction,
@@ -153,6 +154,8 @@ export interface Scene {
   trails: { side: Side; pieces: Tile[][] }[];
   /** Planned ones. */
   ways: Way[];
+  /** Around the tiles that a move can end on, while one is chosen. */
+  reach: Edge[];
   shots: Flight[];
   sounds: Sound[];
   marks: Mark[];

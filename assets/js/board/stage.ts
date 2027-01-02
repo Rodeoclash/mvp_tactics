@@ -83,12 +83,14 @@ export class Stage {
 
   constructor(
     canvas: HTMLCanvasElement,
-    /** Asks for another picture: when the models are there, and while something moves. */
+    /** Asks for another picture: when furniture is there, and while something moves. */
     private readonly again: () => void,
+    /** The characters can be drawn from now on. */
+    onFigures: () => void,
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
     this.world.background = new Color(BACKGROUND);
-    this.figures = new Figures(again);
+    this.figures = new Figures(onFigures);
     this.world.add(
       new AmbientLight("#ffffff", 0.5 * Math.PI),
       this.light,

@@ -1,3 +1,4 @@
+import { type Edge, outerEdgesOf } from "./edges";
 import { Eye, type Point } from "./eye";
 import { Minimap } from "./minimap";
 import { drawOverlay } from "./overlay";
@@ -95,6 +96,8 @@ export class BoardClient {
 
   private phase: Phase = "waiting";
   private planning: PlanningEvent | null = null;
+  /** Around the tiles that a move can end on. */
+  private reach: Edge[] = [];
   private ended: EndedEvent | null = null;
   private recording: Recording | null = null;
   private playback: Playback | null = null;
@@ -149,7 +152,15 @@ export class BoardClient {
     this.overlay.className = "board-overlay";
 
     board.append(this.canvas, this.overlay);
-    this.stage = new Stage(this.canvas, () => this.requestDraw());
+    this.stage = new Stage(
+      this.canvas,
+      () => this.requestDraw(),
+      () => {
+        // Nobody has seen the plans walked that the match began with.
+        this.plans.restart();
+        this.requestDraw();
+      },
+    );
     this.minimap = new Minimap(slot, ({ x, y }) => {
       this.eye.centre(x, y);
       this.viewMoved();
@@ -234,6 +245,7 @@ export class BoardClient {
     this.sending = false;
     this.phase = "planning";
     this.planning = event;
+    this.reach = outerEdgesOf(event.reach);
     this.ended = null;
     this.playback = null;
     this.probe = null;
@@ -666,10 +678,11 @@ export class BoardClient {
   private scene(now: number): Scene | null {
     if (this.playback) return this.playback.scene(now);
     if (!this.planning) return null;
-    const { planning, hover, preview: own, probe, team } = this;
+    const { planning, hover, preview: own, probe, team, pointedStep } = this;
+    const reach = this.tool === "move" && this.canPlan() ? this.reach : [];
     const plans =
       this.phase === "planning"
-        ? { own, probe, team, step: this.pointedStep }
+        ? { own, probe, team, step: pointedStep, reach }
         : null;
     const view = this.ended?.view ?? planning.view;
     return this.plans.scene({ planning, view, plans, hover }, now);
