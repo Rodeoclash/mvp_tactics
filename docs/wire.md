@@ -20,14 +20,14 @@ Actions:
 
 | Action | When | Reply |
 | --- | --- | --- |
-| `{:side, :a \| :b}` | lobby | `:ok`, or `{:error, :full}` |
+| `{:side, side}` | lobby | `:ok`, or `{:error, :full}` |
 | `{:gun, gun_id}` | lobby | `:ok`, or `{:error, :no_such_gun}`. Nobody's Ready is taken back |
 | `{:map, map_id}` | lobby | `:ok`, or `{:error, :no_such_map}`. Everyone's Ready is taken back |
 | `{:name, name}` | lobby | `:ok`. The name is trimmed and cut like the one given to `join/4`. A blank one keeps the old name |
 | `{:ready, boolean}` | lobby: ready to start. Planning: the plan is locked in | `:ok` |
-| `{:add_hostile, :sentry \| :patrol \| :hunter}` | lobby | `:ok`, or `{:error, :full}` |
+| `{:add_hostile, :patrol \| :hunter}` | lobby | `:ok`, or `{:error, :full}` |
 | `{:remove_hostile, char_id}` | lobby | `:ok` |
-| `{:add_bot, :a \| :b}` | lobby | `:ok`, or `{:error, :full}` if the squad has `team_size` members with its players |
+| `{:add_bot, side}` | lobby | `:ok`, or `{:error, :full}` if the squad has `team_size` members with its players |
 | `{:remove_bot, bot_id}` | lobby | `:ok` |
 | `{:draft, draft}` | planning, not ready, alive | `{:ok, preview}`, or `{:error, reason}` with the reason of `Tactics.Sim.plan/3`. The draft before it stands |
 | `{:probe, draft}` | planning, alive | the same, but nothing is kept and nobody else is told |
@@ -41,7 +41,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, gun: gun_id, ready, connected}], bots: [%{id, side: :a \| :b, gun: gun_id}], hostiles: [%{id, kind, gun: gun_id}], guns: [gun], map: map_id, maps: [%{id, name}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
+| `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: side \| nil, gun: gun_id, ready, connected}], bots: [%{id, side: side, gun: gun_id}], hostiles: [%{id, kind, gun: gun_id}], guns: [gun], squads: [side], map: map_id, maps: [%{id, name}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
 | `:planning` | `%{turn, max_turns, max_health, constants, guns: [gun], you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil, step_ms: integer, reach: [tile]}` | as each planning phase begins, and on a join during one |
 | `:team_draft` | `%{id, preview}` | a teammate's draft changed |
 | `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
@@ -239,3 +239,26 @@ A room records a match once, when it ends. `build` is the full git commit, from 
 ```
 
 Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `lib/tactics/sim/plan.ex`, not a draft: `{move: [direction], aim: tile | null}`, with a direction for each tile of the way. There are no names of players in it. The format counts up when this shape or that of a plan changes; a change of the rules alone is what `build` is for. Format 1 is from before guns and format 2 from before bots; neither can be played again.
+
+## 6. Build 9: four squads, and no sentry
+
+- `side` is one of the squads of the config, `:a | :b | :c | :d`, in that order. On the wire it is `"a"` to `"d"`. The side of a hostile is `:hostile`, as before. No code outside the config names the squads one by one: the rules, the rooms, the pages, and the hook all take the list.
+- `:lobby` has `squads: [side]`, the squads of the config in their order. The lobby page draws one column for each.
+- An outcome is `:draw` or `{:won, side}`, where `side` is a squad or `:hostile`.
+- The kinds of a hostile are `:patrol` and `:hunter`. There is no `:sentry` anywhere: not as an action, not as a kind in a view, not as a constant.
+- A view is made for one squad, as before. Every other squad and the hostiles are its enemies. Each character in a view has its `side`, so that the hook can tint it.
+- A map file has `starts` with one key for each squad, `"a"` to `"d"`, each a list of `team_size` entries `{"tile": [x, y], "facing": [dx, dy]}`. A map without all four is not valid.
+- An entry of a map's palette may have `"turn"`: 0, 1, 2, or 3 quarter turns of its object, clockwise seen from above, 0 if left out. It is for the view only and reaches the hook with the object of the tile. No rule reads it.
+- A demo has `"format": 4`. Its roster names sides `"a"` to `"d"` and `"hostile"`.
+- The demos page shows the number of members of each squad in one column for each.
+
+The colours of the squads, the same in the lobby and on the board. The page has them as CSS variables `--squad-a` to `--squad-d`, the hook as constants, and neither is sent over the wire:
+
+| Squad | Colour |
+| --- | --- |
+| A | `#4a90e2` |
+| B | `#e0489a` |
+| C | `#3fbf7f` |
+| D | `#f08a24` |
+
+A hostile is none of these, and is a different model (SPEC.md 8.4).
