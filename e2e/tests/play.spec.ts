@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { clickTile, enterRoom, tileCenter } from "./board";
+import { bar, clickTile, enterRoom, expectPlan, tileCenter } from "./board";
 
 /** `playback_step_ms` of config/config.exs. */
 const STEP_MS = 500;
+/** No plan, and without a cone that is up. */
+const NO_PLAN = { move: null, aim: null, bar: Array(8).fill("idle") };
+/** The one that is played. */
+const PLAN = { move: [5, 11], aim: [5, 8], bar: bar(3, 1) } as const;
 
 test("a player plans a move and an aim against a sentry, and sees them played", async ({
   page,
@@ -22,57 +26,54 @@ test("a player plans a move and an aim against a sentry, and sees them played", 
   await page.locator("#lobby-ready").click();
 
   const board = page.locator("#board");
-  const words = page.locator("#plan-words");
   const move = page.locator("#action-move");
   const aim = page.locator("#action-aim");
-  const cells = async () =>
-    page
-      .locator("#steps li")
-      .evaluateAll((all) => all.map((cell) => cell.dataset.state));
+  const ready = page.locator("#ready-button");
   await expect(board).toHaveAttribute("data-phase", "planning");
   await expect(board).toHaveAttribute("data-turn", "1");
-  await expect(page.locator("#clock")).toContainText("Turn 1 of");
+  await expect(page.locator("#turn")).toContainText("Turn 1 /");
   await expect(move).toHaveAttribute("aria-pressed", "true");
-  expect(await cells()).toEqual(Array(8).fill("idle"));
+  await expectPlan(page, NO_PLAN);
 
-  // A wall. What was chosen stays chosen.
+  // A wall. The pointer says so, and what was chosen stays chosen.
   await clickTile(page, 6, 12);
-  await expect(page.locator("#refusal")).toContainText("Nobody can stand");
+  await expect(page.locator("#board canvas").first()).toHaveCSS(
+    "cursor",
+    "not-allowed",
+  );
   await expect(move).toHaveAttribute("aria-pressed", "true");
+  await expectPlan(page, NO_PLAN);
 
   // Squad A starts in the room at the left end of the map, which this tile is in.
   await clickTile(page, 5, 11);
-  await expect(words).toHaveText("Move 3 tiles, without an aim.");
-  await expect(page.locator("#refusal")).toHaveCount(0);
+  await expectPlan(page, { ...PLAN, aim: null });
   await expect(aim).toHaveAttribute("aria-pressed", "true");
 
   // From another side, where the same tile is at another place on the page.
   await page.keyboard.press("e");
   await clickTile(page, 5, 8);
-  const plan = "Move 3 tiles, then aim. Armed in step 5. Up to 4 shots.";
-  const played = [
-    ...["move", "move", "move", "arm"],
-    ...["armed", "armed", "armed", "armed"],
-  ];
-  await expect(words).toHaveText(plan);
-  expect(await cells()).toEqual(played);
+  await expectPlan(page, PLAN);
 
   // A right click goes back to the move, and a new one keeps the aim.
   await clickTile(page, 5, 14, "right");
   await expect(move).toHaveAttribute("aria-pressed", "true");
   await clickTile(page, 4, 11);
-  await expect(words).toContainText("Move 2 tiles, then aim.");
+  await expectPlan(page, {
+    move: [4, 11],
+    aim: [5, 8],
+    bar: bar(2, 1),
+  });
   await page.locator("#action-clear").click();
-  await expect(words).toContainText("No plan yet.");
+  await expectPlan(page, NO_PLAN);
   await expect(move).toHaveAttribute("aria-pressed", "true");
 
   // An aim alone.
   await page.keyboard.press("f");
   await clickTile(page, 5, 8);
-  await expect(words).toContainText("Stay and aim. Armed in step 2.");
+  await expectPlan(page, { move: null, aim: [5, 8], bar: bar(0, 1) });
   await page.keyboard.press("g");
   await clickTile(page, 5, 11);
-  await expect(words).toHaveText(plan);
+  await expectPlan(page, PLAN);
 
   // The view goes to the right while the key is down, so the tile goes to the left.
   const before = await tileCenter(page, 5, 11);
@@ -81,15 +82,16 @@ test("a player plans a move and an aim against a sentry, and sees them played", 
     .poll(async () => (await tileCenter(page, 5, 11)).x)
     .toBeLessThan(before.x - 50);
   await page.keyboard.up("d");
-  await expect(words).toHaveText(plan);
+  await expectPlan(page, PLAN);
 
   // The clock of the page stands still, so that it shows each step for as long as it takes to
   // look, and none is missed when the browser is slow to draw.
   await page.clock.pauseAt(Date.now() + 1000);
-  await page.locator("#ready-button").click();
+  await ready.click();
   await expect(board).toHaveAttribute("data-phase", "action");
   await expect(board).toHaveAttribute("data-playing-step", "1");
-  expect(await cells()).toEqual(played);
+  await expect(ready).toBeDisabled();
+  await expectPlan(page, PLAN);
   await page.clock.fastForward(STEP_MS / 2);
   for (const step of ["2", "3", "4", "5", "6", "7", "8", ""]) {
     await page.clock.fastForward(STEP_MS);
@@ -99,6 +101,6 @@ test("a player plans a move and an aim against a sentry, and sees them played", 
 
   await expect(board).toHaveAttribute("data-turn", "2", { timeout: 15_000 });
   await expect(board).toHaveAttribute("data-phase", "planning");
-  await expect(words).toContainText("Holding your aim. Armed in step 1.");
-  expect(await cells()).toEqual(Array(8).fill("armed"));
+  // The cone stays up.
+  await expectPlan(page, { move: null, aim: null, bar: bar(0, 0) });
 });

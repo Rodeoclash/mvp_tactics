@@ -43,6 +43,42 @@ export async function enterRoom(page: Page, name: string): Promise<void> {
 }
 
 /**
+ * What the bar shows of a plan that walks so many tiles and then arms for so many steps, out of
+ * the 8 of a turn.
+ */
+export function bar(moves: number, arms: number): string[] {
+  return [
+    ...Array(moves).fill("move"),
+    ...Array(arms).fill("arm"),
+    ...Array(8 - moves - arms).fill("armed"),
+  ];
+}
+
+export type Tile = readonly [number, number];
+
+/** The plan that the server took, and what the bar shows of it. */
+export async function expectPlan(
+  page: Page,
+  plan: { move: Tile | null; aim: Tile | null; bar: string[] },
+): Promise<void> {
+  await expect
+    .poll(() =>
+      page.locator("#panel").evaluate((panel) => ({
+        move: panel.dataset.move ?? null,
+        aim: panel.dataset.aim ?? null,
+        bar: [...panel.querySelectorAll<HTMLElement>("#steps li")].map(
+          (cell) => cell.dataset.state,
+        ),
+      })),
+    )
+    .toEqual({
+      move: plan.move?.join() ?? null,
+      aim: plan.aim?.join() ?? null,
+      bar: plan.bar,
+    });
+}
+
+/**
  * Notes each step that the board shows from now on, as `data-playing-step` has it, and answers
  * how to read them. An expectation looks twice a second at most, and would miss some.
  */

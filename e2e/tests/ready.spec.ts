@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { clickTile, enterRoom, tileCenter } from "./board";
+import { bar, clickTile, enterRoom, expectPlan, tileCenter } from "./board";
 
 /** Each way, as between a player and a server that is far away. */
 const DELAY_MS = 75;
@@ -34,8 +34,5 @@ test("a move and an aim given just before Ready are the plan", async ({
   await page.keyboard.press("Enter");
 
   await expect(board).toHaveAttribute("data-phase", "action");
-  await expect(page.locator("#plan-words")).toContainText(
-    "Move 3 tiles, then aim.",
-  );
-  await expect(page.locator("#refusal")).toHaveCount(0);
+  await expectPlan(page, { move: [5, 11], aim: [5, 8], bar: bar(3, 1) });
 });

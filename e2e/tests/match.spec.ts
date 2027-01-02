@@ -1,64 +1,71 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { clickTile, enterRoom, recordSteps } from "./board";
+import {
+  bar,
+  clickTile,
+  enterRoom,
+  expectPlan,
+  recordSteps,
+  type Tile,
+} from "./board";
 
-type Tile = [number, number];
 interface Plan {
   move: Tile | null;
   aim: Tile | null;
-  words: string;
+  bar: string[];
 }
 
 /**
  * Turn by turn, in the room that squad A starts in, where no sentry sees them. Ada has a
- * shotgun, and Bob has a rifle.
+ * shotgun, which arms in 1 step, and Bob has a rifle, which takes 2. A move without an aim aims
+ * ahead.
  */
 const TURNS: { ada: Plan; bob: Plan }[] = [
   {
     ada: {
       move: [4, 10],
       aim: [4, 8],
-      words: "Move 2 tiles, then aim. Armed in step 4. Up to 3 shots.",
+      bar: bar(2, 1),
     },
     bob: {
       move: [4, 13],
       aim: [4, 15],
-      words: "Move 2 tiles, then aim. Armed in step 5. Up to 2 shots.",
+      bar: bar(2, 2),
     },
   },
   {
     ada: {
       move: [2, 9],
       aim: [5, 9],
-      words: "Move 2 tiles, then aim. Armed in step 4. Up to 3 shots.",
+      bar: bar(2, 1),
     },
     bob: {
       move: [2, 14],
       aim: null,
-      words: "Move 2 tiles, without an aim.",
+      bar: bar(2, 2),
     },
   },
   {
     ada: {
       move: null,
       aim: null,
-      words: "Holding your aim. Armed in step 1. Up to 4 shots.",
+      bar: bar(0, 0),
     },
     bob: {
       move: null,
       aim: [5, 14],
-      words: "Stay and aim. Armed in step 3. Up to 3 shots.",
+      bar: bar(0, 2),
     },
   },
   {
     ada: {
       move: [5, 10],
       aim: null,
-      words: "Move 3 tiles, without an aim.",
+      bar: bar(3, 1),
     },
     bob: {
       move: [5, 13],
       aim: [2, 13],
-      words: "Move 3 tiles, then aim. Armed in step 6. Up to 2 shots.",
+      bar: bar(3, 2),
     },
   },
 ];
@@ -82,7 +89,7 @@ async function makePlan(page: Page, turn: number, plan: Plan) {
   if (plan.move) await clickTile(page, ...plan.move);
   else await page.keyboard.press("f");
   if (plan.aim) await clickTile(page, ...plan.aim);
-  await expect(page.locator("#plan-words")).toHaveText(plan.words);
+  await expectPlan(page, plan);
 }
 
 test("two of a squad play several turns, and reload while one plays", async ({
@@ -130,7 +137,10 @@ test("two of a squad play several turns, and reload while one plays", async ({
     const steps = await recordSteps(stays);
 
     await ada.locator("#ready-button").click();
-    await expect(ada.locator("#status")).toContainText("locked in");
+    await expect(bob.locator("#member-1")).toHaveAttribute(
+      "data-state",
+      "ready",
+    );
     await bob.locator("#ready-button").click();
 
     for (const page of [ada, bob]) {
