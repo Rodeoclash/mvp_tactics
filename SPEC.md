@@ -232,7 +232,7 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
   - **Top right: the squad.** Its members with their health, their guns, and who is ready, and the small map, which is always there.
   - **Top left: the round.** The phase, the turn, and the time that is left.
 - **A state is never told in words.** It is shown by a shape, a colour, or the pointer of the mouse: a tile that cannot be walked to gives a pointer with a cross, not a line of text. Words are for labels and for the lobby.
-- A cone that is not armed yet is an outline that fills from the character outwards as it arms. An armed one is filled. A character holds its gun low until its cone is armed.
+- In the playback a cone that is not armed yet is a pale fill that grows from the character outwards as it arms. An armed one is a full fill. A character holds its gun low until its cone is armed.
 - Since build 8 what lies on the tiles follows one convention, chosen by Samuel from pictures of his own matches in four styles (`docs/playtests/renders/`): **blue is movement, yellow is firing, red is what is known of enemies.** Each is a see-through fill on the floor tiles with no outline, and scenery carries no lines.
   - Only the layer of what the player is doing is drawn. While Move is chosen: the tiles that a move can reach, faintly, and the planned way stronger. While Aim is chosen: the cone, and of the way only its end. After Ready: way and cone together.
   - A cone that will not be armed by the end of the turn is clearly paler than one that will.
@@ -511,6 +511,12 @@ Build 8:
 - One colour for each tile: where two fills meet, the later one replaces the earlier, because blue and yellow mixed to grey.
 - The yellow of cones is a lemon, away from the amber of doors.
 - The other three styles and the switch between them are deleted.
+- A cone that covers no tile shows as one grey tile, under the pointer and once it is set.
+- With Move chosen, a tile beyond the reach turns grey under the pointer, and the tile where the shortened move would end turns bright.
+- The player's own cone lies over a squadmate's wedge, so a wedge inside it is not seen. The other way round, the wedge made part of a late cone look armed.
+- The void outside the map is nearly black, so that the lighter unseen floor stands apart from it.
+- The rings of a heard shot are still lines while a turn plays. They are short, and filled discs would cover much of the board.
+- Not looked at in a picture: a squad of two players, and the view after Ready.
 
 Facing, in build 2:
 

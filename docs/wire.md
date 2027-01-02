@@ -200,7 +200,7 @@ Step view, one for each step of an action phase:
 - In `shots`, `from`, `shooter`, and `gun` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only. It is 0 for one that breaks a pane, because nothing is rolled.
 - An enemy who dies in a step is still listed in it, with health 0.
 - Sight works one way: an enemy who sees the squad from behind is in nothing that the squad is sent. If it shoots, the squad gets the end that lands, with `from`, `shooter`, and `gun` null. If the squad hears that shot, its tile is in `heard` all the same: hearing is a second way to learn it, and says nothing of where the shot went.
-- In a preview's `steps`, `cone.from_step` and the gun's `arm` say when a planned cone is armed; the hook fills the outline from them. `progress` is for cones that are up already.
+- In a preview's `steps`, `cone.from_step` and the gun's `arm` say when a planned cone is armed; the hook draws a planned cone pale if `from_step` is past the end of the turn and full otherwise. `progress` is for cones that are up already.
 - A pane is an object type with `breaks: true`. A whole one is drawn by its type; a broken one is open floor. The model ids of the office are `desk`, `counter`, `sofa`, `partition`, `cabinet`, `pillar`, `server_rack`, and `glass`; a type with a model that the client does not have is drawn as a box of its height and colour.
 - In a preview, `end.chances` has 0 for a tile behind a whole pane.
 - A squad knows a pane as it last saw it. It also knows each one that it broke itself, even if the tile of the pane is not in its sight.
