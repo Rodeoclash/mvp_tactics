@@ -19,7 +19,7 @@ just start       # run the server on http://localhost:4010
 ## Play
 
 1. Open <http://localhost:4010>, press **Create room**, and enter a name.
-2. Join a squad, pick a gun, and add hostiles to play against. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
+2. Join a squad, pick a gun, and add hostiles to play against. Bots fill up a squad: they fight on your side, and plan for themselves. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
 3. Press **Ready**. The match starts when everybody is ready.
 4. Each turn, plan one move and one aim on the board and press **Ready**, or wait for the clock. Then all plans play out at once, in 8 steps.
 
@@ -27,7 +27,7 @@ A match ends when one side is left, or as a draw after 40 turns. Reloading the p
 
 ## Controls
 
-Pick a gun in the lobby: it decides how wide and how far you aim, and how fast you fire. In a match, a plan is one move and then one aim. Click a tile to move there, then click a tile to aim at. The gun fires by itself at enemies in its cone once it is armed, so the shorter the move, the sooner and the more often it fires. Either can be left out: for an aim without a move, press **Aim** first. A plan without both keeps the cone that is up.
+Pick a gun in the lobby: it decides how wide and how far you aim, and how fast you fire. In a match, a plan is one move and then one aim. Click a tile to move there, then click a tile to aim at. The gun fires by itself at enemies in its cone once it is armed, so the shorter the move, the sooner and the more often it fires. Either can be left out: a move alone aims ahead, the way that you walked. For an aim without a move, press **Aim** first. A plan without both keeps the cone that is up.
 
 | Key | What it does |
 | --- | --- |
@@ -38,21 +38,28 @@ Pick a gun in the lobby: it decides how wide and how far you aim, and how fast y
 | `C` | Clear the plan |
 | `Enter` | Ready, or not |
 | `V` | Show the last action phase again; once more to stop |
-| `H` | Show or hide the keys |
+| `L` | Back to the lobby, after the match |
+| `H` | Show or hide the keys, and what the colours of the steps mean |
 | Wheel | Zoom |
 | `W`, `A`, `S`, `D`, the arrow keys, or drag with the right or middle button | Scroll |
 | `Q`, `E` | Turn the view by a quarter |
 | `Space` | Bring the view back to your character |
 
-The bar in the panel has a cell for each step of the turn, coloured by what your character does in it: moving, opening a door, arming, armed, or standing. Point at a cell to see where you are after that step, and at a tile to see what a click would do. The tiles with a blue tint are those that you would see from where the plan leaves you.
+The board fills the window, with three boxes over it:
 
-Zoomed in, the small map shows the whole board. Click on it to look somewhere else.
+- **Top left, the round:** two bars while you plan and a triangle while the turn plays, the turn, and the seconds left.
+- **Top right, the squad:** everybody with health and gun, bots included. A ring is still planning, a tick is ready, a cross is dead. Under them is the small map. Click on it to look somewhere else.
+- **Bottom centre, your character:** the gun and its numbers, your health, the steps of the turn, and the buttons. The grey ones are places for what is to come.
+
+The bar of steps has a cell for each step of the turn, coloured by what your character does in it: moving, opening a door, arming, armed, or standing. Point at a cell to see where you are after that step, and at a tile to see what a click would do. A pointer with a cross means that the click would do nothing. The tiles with a blue tint are those that you would see from where the plan leaves you.
+
+`Loud` of a gun is how many tiles away its shots are heard. A ring on a tile is a shot that your squad heard and whose shooter it did not see.
 
 ## Demos
 
 Every match is recorded when it ends. <http://localhost:4010/demos>, or `/demos` on the live site, lists the last 100, newest first, and each can be downloaded as a JSON file. There is no password, and no names of players are in the files.
 
-A demo holds the constants, the map, the seed, who was on which side with which gun, every plan of every turn, and a hash of the state after each turn. It names the version of its `format` and the `build`, the git commit that recorded it, which is `dev` outside the production image. It plays again exactly only on that build, or on one with the same rules. A demo of format 1 is from before guns: it is still listed and can be downloaded, but it cannot be played again. There is no viewer. To check that one plays again the same, put the file in the repository and run:
+A demo holds the constants, the map, the seed, who was on which side with which gun, every plan of every turn, and a hash of the state after each turn. It names the version of its `format` and the `build`, the git commit that recorded it, which is `dev` outside the production image. It plays again exactly only on that build, or on one with the same rules. A demo of format 1 is from before guns, and one of format 2 from before bots: they are still listed and can be downloaded, but they cannot be played again. There is no viewer. To check that one plays again the same, put the file in the repository and run:
 
 ```sh
 docker compose run --rm app mix run --no-start -e 'File.read!("demo.json") |> Tactics.Matches.read_demo!() |> Tactics.Matches.verify() |> IO.inspect()'
