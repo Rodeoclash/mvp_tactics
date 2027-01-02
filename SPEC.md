@@ -222,7 +222,6 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
 
 - The board is a 3D scene seen by a camera without perspective at a fixed angle from above, as in XCOM. Tiles, walls, and cover are boxes.
 - The wheel zooms. Dragging or the arrow keys scroll. The view centres on the player's character as a planning phase begins, and a key brings it back there. Since build 9 it starts about a quarter closer than before.
-- Since build 9 the view goes to what is heard: when a shot is heard in the playback from a place outside the window, the view glides there, and is back on the player's character as the next planning begins. It glides at most once in a turn, and not at all once the player has scrolled in that playback.
 - The view turns in quarter turns, and swings round instead of jumping.
 - The action phase plays as one piece, almost like a film, as it did in the FPS: nothing stops between steps, and weapons are seen to fire although a shot hits or misses in an instant.
 - An enemy that crossed the squad's sight leaves a faint trail where it was seen, in the playback and while planning after it.
@@ -409,6 +408,7 @@ What has been kept open for these so far:
 |Two colours of cone while planning (lemon for one armed in time, olive for one that is late), and a fill that grew outwards while arming|Samuel: one cone, at half strength until it is locked, then at full|
 |A hostile as the same model as a squad member, tinted red|Samuel could not tell the enemy squad from the hostiles. In his match on build 8 he took the patrol that killed him for a player of the other squad|
 |An office laid out like an office: rows of cubicles, desks against partitions|Cluttered, and some of it made no sense. Laid out for play, with the idea of an office|
+|The view gliding to a shot that is heard, in the playback|Built in build 9 at Samuel's "maybe". He played two matches and did not see it happen, and does not think it is needed|
 
 ### 13.2 Measured
 
@@ -544,7 +544,6 @@ Build 9:
 - Four squads, each the enemy of each. A match still ends when at most one side has anybody alive. No alliances.
 - The colours of the squads are fixed, not relative to who looks. Every enemy in sight still stands on a red tile, whatever its squad.
 - "100% opacity" for an armed cone is read as full strength, not as a fill that hides the floor: a red tile under an enemy must still be seen through it.
-- The view glides to a heard shot at most once in a turn, and stops following once the player scrolls. Several shots in a turn would otherwise throw the view about.
 - Demos get format 4. Those of builds 6 to 8 stay in `docs/playtests/` and can be downloaded, and no longer play.
 - A plant and a printer are low cover, a whiteboard is a wall. A computer changes nothing about its desk.
 - `yard01` gets starts for four squads and loses nothing else.
@@ -556,7 +555,6 @@ Build 9:
 - The hostile is "Robot Enemy" by Quaternius, dark, with a red eye. Patrol and hunter share it and differ by label and gun.
 - Wedges of squadmates stay yellow, not the colour of the squad: yellow is firing.
 - An enemy's tile inside a cone is fully red, not mixed with the yellow.
-- There is no glide in a replay. A sound behind the box at the bottom counts as outside the window.
 - The view is closer by a quarter: a tile is 80 pixels, not 64.
 - In the lobby, players without a squad are listed under the four columns.
 - Seven browser tests now: the six of build 8 and one with four squads, seen from squad C.
