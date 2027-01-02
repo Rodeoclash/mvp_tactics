@@ -8,9 +8,11 @@ The board is the canvas hook's, and fills the window. Three boxes of HTML float 
 | --- | --- | --- |
 | Top left | `#round` | The phase as a shape (`#phase`: two bars while planning, a triangle while a turn plays, a square after the match), the turn of the turns that there are, the seconds left to plan, and the winner at the end |
 | Top right | `#squad` | Everybody of the squad, bots and the player included: a ring while planning, a tick when ready, a cross when dead, and the health and the gun. Under them the small map, in `#minimap-slot` |
-| Bottom centre | `#panel` | The character: a hand with the gun and its numbers, the other hand, empty, the health, the steps of the turn, and the buttons |
+| Bottom centre | `#panel` | The character: a hand with a picture of the gun, the other hand, empty, the health, the steps of the turn, and the buttons |
 
 - `#panel` is the box itself, so the hook can measure what it covers. It holds every button, and the steps.
+- Every box that floats over the board has `data-hud`, the list of keys too. The view does not scroll by the edge of the window while the pointer is over one.
+- The name and the numbers of the gun are in `#gun-tooltip`, which CSS shows while the pointer is on the hand. It stands out over the top of `#panel`, and takes no clicks from the board.
 - A state is a shape, a colour, or the pointer of the mouse. No text says it: not what the plan is, not why a click is refused, not whom the turn waits for. Text is for names, labels, and numbers. The colours of the steps are explained in the list of keys.
 - Buttons for what is to come (Grenade, Reload, Crouch, Use, Inventory) are there and disabled. They have no key and no `data-command`.
 
@@ -20,7 +22,7 @@ The board is the canvas hook's, and fills the window. Three boxes of HTML float 
 | --- | --- | --- |
 | The draft that the server took, and its preview | The page | They pass through it. The bar of steps is drawn from them |
 | Health, guns, squad, who is ready, phase, turn, seconds left, outcome | The page | The room sends them |
-| Whether Move or Aim is chosen, the tile under the mouse and whether a click on it is refused, the replay, the camera, the small map | The hook | They must react at once, and nobody else needs them |
+| Whether Move or Aim is chosen, the tile under the mouse and whether a click on it is refused, the replay, the camera and what scrolls it, the small map | The hook | They must react at once, and nobody else needs them |
 | Changes of the plan that wait for an answer | The hook | Each builds on a draft that the server took, so they go one at a time |
 
 ## Choosing a move and an aim
@@ -43,7 +45,7 @@ The hook listens on `#panel`. No event of LiveView is involved, so nothing waits
 | A key in `button[data-keys]` (names in lower case, with a space between two) | Presses that button. So a key works only while its button is there and enabled, and the keys are written in one place |
 | The mouse on `[data-step]` | Shows on the board where the character is after that step |
 
-Keys without a button are the hook's: `W` `A` `S` `D`, the arrows, and `Esc`.
+Keys without a button are the hook's: `W` `A` `S` `D`, the arrows, and `Esc`. So is scrolling by the edge of the window, which the hook tests with `closest("[data-hud]")`.
 
 Ready, the list of keys, and the way back to the lobby are ordinary `phx-click`s of the page. Ready is there in every phase but the last, and disabled when there is nothing to lock. After the match the button of the lobby stands in its place. While a change of the plan is on its way or waits for its turn, the hook keeps a click on `#ready-button` from the page, and repeats it once the server has taken them all. It drops the click if one of them is refused, or if the time runs out.
 

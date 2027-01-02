@@ -18,8 +18,8 @@ just start       # run the server on http://localhost:4010
 
 ## Play
 
-1. Open <http://localhost:4010>, press **Create room**, and enter a name.
-2. Join a squad, pick a gun, and add hostiles to play against. Bots fill up a squad: they fight on your side, and plan for themselves. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
+1. Open <http://localhost:4010> and press **Create room**. The first time, the room asks for your name. The browser remembers it, and **Change** in the lobby changes it.
+2. Pick a map, the yard or the office. Anybody in the room can, and everybody has to press Ready again after it. Join a squad, pick a gun, and add hostiles to play against. Bots fill up a squad: they fight on your side, and plan anew whenever you change your plan. Others join by the link on the page. Whoever shares a browser shares the place in the room, so use a private window or another browser for a second player.
 3. Press **Ready**. The match starts when everybody is ready.
 4. Each turn, plan one move and one aim on the board and press **Ready**, or wait for the clock. Then all plans play out at once, in 8 steps.
 
@@ -41,7 +41,7 @@ Pick a gun in the lobby: it decides how wide and how far you aim, and how fast y
 | `L` | Back to the lobby, after the match |
 | `H` | Show or hide the keys, and what the colours of the steps mean |
 | Wheel | Zoom |
-| `W`, `A`, `S`, `D`, the arrow keys, or drag with the right or middle button | Scroll |
+| `W`, `A`, `S`, `D`, the arrow keys, the pointer at the edge of the window, or drag with the right or middle button | Scroll. The edge does nothing while the pointer is over a box |
 | `Q`, `E` | Turn the view by a quarter |
 | `Space` | Bring the view back to your character |
 
@@ -49,11 +49,13 @@ The board fills the window, with three boxes over it:
 
 - **Top left, the round:** two bars while you plan and a triangle while the turn plays, the turn, and the seconds left.
 - **Top right, the squad:** everybody with health and gun, bots included. A ring is still planning, a tick is ready, a cross is dead. Under them is the small map. Click on it to look somewhere else.
-- **Bottom centre, your character:** the gun and its numbers, your health, the steps of the turn, and the buttons. The grey ones are places for what is to come.
+- **Bottom centre, your character:** your gun, with its numbers when you point at it, your health, the steps of the turn, and the buttons. The grey ones are places for what is to come.
 
-The bar of steps has a cell for each step of the turn, coloured by what your character does in it: moving, opening a door, arming, armed, or standing. Point at a cell to see where you are after that step, and at a tile to see what a click would do. A pointer with a cross means that the click would do nothing. The tiles with a blue tint are those that you would see from where the plan leaves you.
+The bar of steps has a cell for each step of the turn, coloured by what your character does in it: moving, opening a door, arming, armed, or standing. Point at a cell to see where you are after that step, and at a tile to see what a click would do. A pointer with a cross means that the click would do nothing. Your plan is walked once when it changes, and your character then stands where it ends.
 
-`Loud` of a gun is how many tiles away its shots are heard. A ring on a tile is a shot that your squad heard and whose shooter it did not see.
+`Loud` of a gun is how many tiles away its shots are heard. A ring on a tile is a shot that your squad heard and whose shooter it did not see. It stays for two turns.
+
+Glass stops a shot and breaks. After that, people and shots go through.
 
 ## Demos
 
