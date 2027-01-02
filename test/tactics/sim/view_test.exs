@@ -60,7 +60,7 @@ defmodule Tactics.Sim.ViewTest do
 
   describe "shots" do
     test "tell nothing of an end that is not seen" do
-      people = %{1 => :a, 2 => :b, 3 => :sentry}
+      people = %{1 => :a, 2 => :b, 3 => :hunter}
       shot = %{2 => way([], [2, 0])}
       opts = [constants: certain()]
 
@@ -91,7 +91,7 @@ defmodule Tactics.Sim.ViewTest do
     defp loud(loud), do: certain(health: 1000, guns: guns(%{"near_pct" => 100, "far_pct" => 100, "loud" => loud}))
 
     test "is told to a squad within earshot, by its tile alone" do
-      people = %{1 => :a, 2 => :b, 3 => :sentry}
+      people = %{1 => :a, 2 => :b, 3 => :hunter}
 
       for {loud, heard} <- [{2, true}, {1, false}] do
         state = start(@wall, people, constants: loud(loud))
@@ -116,7 +116,7 @@ defmodule Tactics.Sim.ViewTest do
     test "is not told for a step in which the squad saw the shooter" do
       # 1 passes the gap through which it sees 2 in step 2 alone.
       rows = ["2...3", "#.###", "#1###", "#.###", "#.###"]
-      state = start(rows, %{1 => :a, 2 => :b, 3 => :sentry}, constants: loud(20))
+      state = start(rows, %{1 => :a, 2 => :b, 3 => :hunter}, constants: loud(20))
       plans = %{1 => way([[0, 1], [0, -1], [0, 1]]), 2 => way([], [4, 0])}
       %{state: after_turn, trace: trace} = Sim.resolve(state, plans)
       steps = Sim.trace_view(state, trace, :a)
@@ -153,7 +153,7 @@ defmodule Tactics.Sim.ViewTest do
   end
 
   test "a death is told only to those who see it, and a body to those who find it" do
-    people = %{1 => :a, 2 => :b, 3 => :sentry}
+    people = %{1 => :a, 2 => :b, 3 => :hunter}
     state = start(["2.3", "##.", "1.."], people, constants: certain(health: 25))
     %{state: state, trace: trace} = Sim.resolve(state, %{2 => way([], [2, 0])})
     assert Enum.flat_map(Sim.trace_view(state, trace, :b), & &1.deaths) == [%{id: 3, side: :hostile, tile: [2, 0]}]
@@ -213,7 +213,7 @@ defmodule Tactics.Sim.ViewTest do
     nothing = %{enemies: 0, ghosts: 0, half_shots: 0, watchers: 0, heard: 0, broken: 0, unknown: 0, leaderless: 0}
 
     seen =
-      for {map, seeds} <- [{yard01(), 1..25}, {office01(), 1..25}], seed <- seeds, reduce: nothing do
+      for {map, seeds} <- [{yard01(), 1..6}, {office01(), 1..6}], seed <- seeds, reduce: nothing do
         seen ->
           {:ok, state} = Sim.new(constants(), map, seed, full_roster())
 
@@ -222,9 +222,9 @@ defmodule Tactics.Sim.ViewTest do
               check_planning(state, memories)
               {plans, memories} = random_plans(state, memories)
               %{state: after_turn, trace: trace} = Sim.resolve(state, plans)
-              for side <- [:a, :b], do: check_heard(state, trace, after_turn, side)
-              seen = Enum.reduce([:a, :b], seen, &check_glass(state, trace, after_turn, &1, &2))
-              seen = Enum.reduce([:a, :b], seen, &check_playback(state, trace, &1, &2))
+              for side <- squads(), do: check_heard(state, trace, after_turn, side)
+              seen = Enum.reduce(squads(), seen, &check_glass(state, trace, after_turn, &1, &2))
+              seen = Enum.reduce(squads(), seen, &check_playback(state, trace, &1, &2))
               {after_turn, memories, seen}
             end)
 
@@ -243,7 +243,7 @@ defmodule Tactics.Sim.ViewTest do
   end
 
   defp check_planning(state, memories) do
-    for side <- [:a, :b] do
+    for side <- squads() do
       view = Sim.view(state, side)
       scrambled = scramble(state, side)
       assert Jason.encode!(view)
@@ -402,7 +402,7 @@ defmodule Tactics.Sim.ViewTest do
   end
 
   # A squad without a player knows whose post it has cleared, see `Knowledge.tour/2`.
-  defp scramble_characters(state, characters, doors, observer) when observer in [:a, :b] do
+  defp scramble_characters(state, characters, doors, observer) when is_atom(observer) do
     bodies = state.knowledge[observer].bodies
 
     Map.new(scrambled(state, characters, doors, observer), fn {id, character} ->

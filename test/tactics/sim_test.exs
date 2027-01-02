@@ -16,25 +16,29 @@ defmodule Tactics.SimTest do
   ]
   @people %{1 => :a, 2 => :b}
 
-  describe "load_map/2" do
+  describe "load_map/3" do
     setup do
       types = File.read!("priv/types.json")
       %{map: "priv/maps/yard01.json" |> File.read!() |> Jason.decode!(), types: types}
     end
 
     test "refuses files that are not a map", %{map: map, types: types} do
-      load = fn changes -> map |> Map.merge(changes) |> Jason.encode!() |> Sim.load_map(types) end
-      start = fn place -> %{"starts" => %{"a" => [place], "b" => []}} end
+      load = fn changes -> map |> Map.merge(changes) |> Jason.encode!() |> Sim.load_map(types, squads()) end
+      start = fn place -> %{"starts" => %{map["starts"] | "a" => [place]}} end
+      floor = fn turn -> put_in(map["palette"]["."]["turn"], turn) end
 
       assert {:ok, _} = load.(%{})
-      assert Sim.load_map("{", types) == {:error, :invalid_json}
-      assert Sim.load_map("{}", types) == {:error, :invalid_map}
+      assert Sim.load_map("{", types, squads()) == {:error, :invalid_json}
+      assert Sim.load_map("{}", types, squads()) == {:error, :invalid_map}
       assert load.(%{"levels" => [["..", "."]]}) == {:error, :invalid_levels}
       assert load.(%{"levels" => map["levels"] ++ map["levels"]}) == {:error, :invalid_levels}
       assert load.(%{"name" => nil}) == {:error, :invalid_map}
       assert load.(%{"levels" => [["?"]]}) == {:error, :unknown_tile}
       assert load.(%{"palette" => %{"." => %{"terrain" => "lava", "object" => nil}}}) == {:error, :invalid_palette}
       assert load.(%{"palette" => %{"." => %{"terrain" => "wall", "object" => nil}}}) == {:error, :invalid_palette}
+      assert {:ok, _} = load.(floor.(3))
+      for turn <- [4, -1, "1", nil], do: assert(load.(floor.(turn)) == {:error, :invalid_palette})
+      assert load.(%{"starts" => Map.delete(map["starts"], "d")}) == {:error, :invalid_starts}
       assert load.(start.(%{"tile" => [0, 0], "facing" => [1, 0]})) == {:error, :invalid_starts}
       assert load.(start.(%{"tile" => [2, 11], "facing" => [0, 0]})) == {:error, :invalid_starts}
       assert load.(start.(%{"tile" => [2, 11]})) == {:error, :invalid_starts}
@@ -45,7 +49,7 @@ defmodule Tactics.SimTest do
 
     test "refuses types that are not complete", %{map: map, types: types} do
       types = Jason.decode!(types)
-      load = fn types -> Sim.load_map(Jason.encode!(map), Jason.encode!(types)) end
+      load = fn types -> Sim.load_map(Jason.encode!(map), Jason.encode!(types), squads()) end
 
       assert load.(%{}) == {:error, :invalid_types}
       assert load.(put_in(types["objects"]["wall"]["colour"], "grey")) == {:error, :invalid_types}
@@ -61,7 +65,7 @@ defmodule Tactics.SimTest do
         Enum.reduce([{"#", "W"}, {"+", "D"}, {"o", "l"}], text, fn {from, to}, text -> String.replace(text, from, to) end)
       end
 
-      entry = &%{"terrain" => "grass", "object" => &1}
+      entry = &%{"terrain" => "grass", "object" => &1, "turn" => 1}
 
       renamed = %{
         map
@@ -76,7 +80,7 @@ defmodule Tactics.SimTest do
         "objects" => %{"rock" => objects["wall"], "gate" => objects["door"], "hedge" => objects["low_cover"]}
       }
 
-      {:ok, renamed} = Sim.load_map(Jason.encode!(renamed), Jason.encode!(renamed_types))
+      {:ok, renamed} = Sim.load_map(Jason.encode!(renamed), Jason.encode!(renamed_types), squads())
       hash = fn map -> constants() |> Sim.new(map, 1, full_roster()) |> elem(1) |> Sim.hash() end
       assert hash.(renamed) == hash.(yard01())
     end
@@ -85,8 +89,8 @@ defmodule Tactics.SimTest do
       {:ok, state} = Sim.new(constants(), yard01(), 1, full_roster())
       assert %{width: 36, height: 24, levels: [rows], palette: palette, types: types} = Sim.view(state, :a).map
       assert length(rows) == 24
-      assert palette["#"] == %{terrain: "floor", object: "wall"}
-      assert palette["."] == %{terrain: "floor", object: nil}
+      assert palette["#"] == %{terrain: "floor", object: "wall", turn: 0}
+      assert palette["."] == %{terrain: "floor", object: nil, turn: 0}
 
       for {_, type} <- types do
         assert type |> Map.keys() |> Enum.sort() == [:breaks, :colour, :cover, :height, :model, :see, :walk]
@@ -129,7 +133,8 @@ defmodule Tactics.SimTest do
       player = %{id: 1, side: :a, kind: :player, gun: "smg"}
 
       assert new.([player, player]) == {:error, :invalid_roster}
-      assert new.([%{player | kind: :sentry}]) == {:error, :invalid_roster}
+      assert new.([%{player | kind: :hunter}]) == {:error, :invalid_roster}
+      assert new.([%{player | side: :e}]) == {:error, :invalid_roster}
       assert new.([%{player | gun: "bow"}]) == {:error, :invalid_roster}
       assert new.([Map.delete(player, :gun)]) == {:error, :invalid_roster}
       assert new.(for id <- 1..5, do: %{player | id: id}) == {:error, :too_many_characters}
@@ -202,11 +207,11 @@ defmodule Tactics.SimTest do
   describe "reach/2" do
     test "has the tiles to which a move previews as complete, and no others" do
       # Next to a closed door, with somebody of the squad close by.
-      for {board, tile, beyond} <- [{yard01(), {9, 11}, [12, 11]}, {office01(), {6, 12}, [9, 12]}] do
+      for board <- [yard01(), office01()] do
         {:ok, state} = Sim.new(constants(), board, 1, full_roster())
-        {x, y} = tile
+        {tile, beyond} = beside_door(board)
+        state = put_in(state.characters[2].tile, tile)
         state = put_in(state.characters[1].tile, tile)
-        state = put_in(state.characters[2].tile, {x - 1, y - 1})
 
         complete =
           for y <- 0..(board.height - 1),
@@ -218,6 +223,17 @@ defmodule Tactics.SimTest do
         assert beyond in complete
         refute Tuple.to_list(tile) in complete
       end
+    end
+
+    # A tile next to a closed door, and the one behind the door.
+    defp beside_door(board) do
+      hd(
+        for {x, y} <- board.doors,
+            {dx, dy} <- [{1, 0}, {0, 1}],
+            {from, to} = {{x - dx, y - dy}, {x + dx, y + dy}},
+            Enum.all?([from, to], &Sim.Board.standable?(board, MapSet.new(), &1)),
+            do: {from, Tuple.to_list(to)}
+      )
     end
 
     test "counts a step for each closed door, and is empty for the dead" do

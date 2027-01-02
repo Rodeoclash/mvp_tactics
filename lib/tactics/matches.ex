@@ -76,7 +76,8 @@ defmodule Tactics.Matches do
         # The plans of a whole match are a lot to load for a number.
         select_merge: %{turns: fragment("cardinality(?)", match.turns)}
 
-    query |> Repo.all() |> Enum.map(&Match.to_summary/1)
+    squads = squads()
+    query |> Repo.all() |> Enum.map(&Match.to_summary(&1, squads))
   end
 
   @doc "The demo of a match, and a name for the file."
@@ -139,8 +140,9 @@ defmodule Tactics.Matches do
     [map, types] =
       for file <- ["maps/#{name}", "types"], do: File.read!(Application.app_dir(:tactics, "priv/#{file}.json"))
 
-    squads = :tactics |> Application.fetch_env!(Tactics.Rooms) |> Keyword.fetch!(:squads)
-    {:ok, map} = Sim.load_map(map, types, squads)
+    {:ok, map} = Sim.load_map(map, types, squads())
     map
   end
+
+  defp squads, do: :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:squads)
 end

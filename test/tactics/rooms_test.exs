@@ -17,16 +17,22 @@ defmodule Tactics.RoomsTest do
       room = room(team_size: 1)
       {_, [lobby: lobby]} = connect(room, "ann")
       assert %{players: [%{id: you, name: "Ann", side: nil, gun: "smg", ready: false, connected: true}], you: you} = lobby
-      connect(room, "bob")
+      assert lobby.squads == [:a, :b, :c, :d]
+      for token <- ["bob", "cat", "dan"], do: connect(room, token)
 
       assert :ok = act(room, "ann", {:side, :a})
       assert {:error, :full} = act(room, "bob", {:side, :a})
-      assert :ok = act(room, "bob", {:side, :b})
-      assert_receive {"ann", :lobby, %{players: [%{side: :a}, %{side: :b}], can_start: true}}
 
-      assert {:error, :full} = Rooms.join(room, "cat", "Cat", self())
+      for side <- [:hostile, :e, nil], action <- [:side, :add_bot] do
+        assert {:error, :not_now} = act(room, "bob", {action, side})
+      end
+
+      for {token, side} <- [{"bob", :d}, {"cat", :b}, {"dan", :c}], do: assert(:ok = act(room, token, {:side, side}))
+      assert_receive {"ann", :lobby, %{players: [%{side: :a}, %{side: :d}, %{side: :b}, %{side: :c}], can_start: true}}
+
+      assert {:error, :full} = Rooms.join(room, "eve", "Eve", self())
       assert :ok = act(room, "bob", :leave)
-      assert {:ok, _} = Rooms.join(room, "cat", "Cat", self())
+      assert {:ok, _} = Rooms.join(room, "eve", "Eve", self())
     end
 
     test "takes hostiles up to the limit, and gives them back" do
@@ -34,7 +40,7 @@ defmodule Tactics.RoomsTest do
       connect(room, "ann")
 
       assert :ok = act(room, "ann", {:add_hostile, :hunter})
-      assert {:error, :full} = act(room, "ann", {:add_hostile, :sentry})
+      assert {:error, :full} = act(room, "ann", {:add_hostile, :hunter})
       assert_receive {"ann", :lobby, %{hostiles: [%{id: id, kind: :hunter}]}}
       assert :ok = act(room, "ann", {:remove_hostile, id})
       assert_receive {"ann", :lobby, %{hostiles: []}}
@@ -79,13 +85,13 @@ defmodule Tactics.RoomsTest do
       assert lobby.guns == Sim.guns(constants())
       connect(room, "bob")
       for token <- ["ann", "bob"], do: :ok = act(room, token, {:side, :a})
-      for kind <- [:sentry, :patrol, :hunter], do: :ok = act(room, "ann", {:add_hostile, kind})
+      for kind <- [:patrol, :hunter], do: :ok = act(room, "ann", {:add_hostile, kind})
       :ok = act(room, "bob", {:ready, true})
 
       assert {:error, :no_such_gun} = act(room, "ann", {:gun, "bow"})
       assert :ok = act(room, "ann", {:gun, "rifle"})
       assert_receive {"bob", :lobby, %{players: [%{gun: "rifle", ready: false}, %{gun: "smg", ready: true}]} = lobby}
-      assert [%{gun: "rifle"}, %{gun: "smg"}, %{gun: "shotgun"}] = lobby.hostiles
+      assert [%{gun: "smg"}, %{gun: "shotgun"}] = lobby.hostiles
 
       :ok = act(room, "ann", {:ready, true})
       assert_receive {"ann", :planning, %{view: %{own: [%{id: 1, gun: "rifle"}, %{id: 2, gun: "smg"}]}} = planning}
@@ -101,7 +107,7 @@ defmodule Tactics.RoomsTest do
       assert %{map: "yard01", maps: [%{id: "yard01", name: "Yard"}, %{id: "office01", name: "Office"}]} = lobby
       connect(room, "bob")
       for token <- ["ann", "bob"], do: :ok = act(room, token, {:side, :a})
-      :ok = act(room, "ann", {:add_hostile, :sentry})
+      :ok = act(room, "ann", {:add_hostile, :hunter})
       :ok = act(room, "bob", {:ready, true})
 
       for map <- ["../types", "yard02", nil], do: assert({:error, :no_such_map} = act(room, "ann", {:map, map}))
@@ -131,7 +137,7 @@ defmodule Tactics.RoomsTest do
       assert_receive {"ann", :lobby, %{players: [%{name: "Annabel the Second o"}]}}
 
       :ok = act(room, "ann", {:side, :a})
-      :ok = act(room, "ann", {:add_hostile, :sentry})
+      :ok = act(room, "ann", {:add_hostile, :hunter})
       :ok = act(room, "ann", {:ready, true})
       assert {:error, :not_now} = act(room, "ann", {:name, "Bea"})
     end
@@ -147,7 +153,7 @@ defmodule Tactics.RoomsTest do
       refute_received {_, :planning, _}
 
       # Another setup takes back Ready, so nobody is rushed into it.
-      assert :ok = act(room, "ann", {:add_hostile, :sentry})
+      assert :ok = act(room, "ann", {:add_hostile, :hunter})
       assert :ok = act(room, "ann", {:ready, true})
       refute_received {_, :planning, _}
       assert :ok = act(room, "bob", {:ready, true})
@@ -182,7 +188,7 @@ defmodule Tactics.RoomsTest do
   describe "a match" do
     test "of one player against hostiles runs to its end, and is recorded" do
       room = room()
-      start_match(room, [{"ann", :a}], [:hunter, :sentry, :patrol, :hunter, :patrol, :sentry])
+      start_match(room, [{"ann", :a}], [:hunter, :hunter, :patrol, :hunter, :patrol, :hunter])
 
       {turns, outcome} = play_to_the_end(room, "ann", draft([17, 14]))
 
@@ -245,7 +251,7 @@ defmodule Tactics.RoomsTest do
 
     test "goes on with the latest drafts when the time is up" do
       room = room(planning_seconds: 1, playback_step_ms: @long)
-      start_match(room, [{"ann", :a}], [:sentry])
+      start_match(room, [{"ann", :a}], [:hunter])
       assert_receive {"ann", :planning, %{seconds_left: 1}}
 
       assert {:ok, _} = act(room, "ann", {:draft, draft([4, 11])})
@@ -253,6 +259,31 @@ defmodule Tactics.RoomsTest do
       assert_receive {"ann", :action, %{steps: steps}}, 2000
       assert %{own: [%{tile: [3, 11]}]} = List.last(steps)
     end
+  end
+
+  test "a match of four squads sends each of them its own, and is recorded" do
+    room = room(max_turns: 2)
+    players = [{"ann", :a}, {"bob", :b}, {"cat", :c}, {"dan", :d}]
+    start_match(room, players, [:hunter], [:a, :b, :c, :d])
+
+    for turn <- 1..2 do
+      for {{token, side}, seat} <- Enum.with_index(players) do
+        [you, bot] = [2 * seat + 1, 2 * seat + 2]
+        assert_receive {^token, :planning, %{turn: ^turn, you: ^you, view: view, team: [%{id: ^bot}], ready: [^bot]}}
+        assert %{side: ^side, own: [%{id: ^you}, %{id: ^bot}]} = view
+        :ok = act(room, token, {:ready, true})
+      end
+
+      for {token, _} <- players do
+        assert_receive {^token, :action, %{turn: ^turn, steps: steps}}
+        assert Enum.all?(steps, &(length(&1.own) == 2))
+      end
+    end
+
+    for {token, _} <- players, do: assert_receive({^token, :ended, %{outcome: :draw}})
+    assert {:ok, record} = Matches.fetch(Repo.one!(Match).id)
+    assert record.roster |> Enum.map(& &1.side) |> Enum.uniq() == [:a, :b, :c, :d, :hostile]
+    assert :ok = Matches.verify(record)
   end
 
   describe "a match with bots" do
@@ -312,7 +343,7 @@ defmodule Tactics.RoomsTest do
 
     test "has them go ahead until a player has planned, and again once every plan is cleared" do
       room = room(playback_step_ms: @long)
-      start_match(room, [{"ann", :a}, {"bea", :a}], [:sentry], [:a])
+      start_match(room, [{"ann", :a}, {"bea", :a}], [:hunter], [:a])
       assert_receive {"ann", :planning, %{team: [_, %{id: 3, preview: ahead}], ready: [3], reach: reach}}
       # Ahead is east, out of the room that they start in.
       assert [x, _] = ahead.end.tile
@@ -334,7 +365,7 @@ defmodule Tactics.RoomsTest do
 
     test "plays the plans with which they went ahead if nobody plans" do
       room = room(planning_seconds: 1, max_turns: 1)
-      start_match(room, [{"ann", :a}], [:sentry], [:a])
+      start_match(room, [{"ann", :a}], [:hunter], [:a])
       assert_receive {"ann", :planning, %{turn: 1, team: [%{id: 2, preview: ahead}]}}
       assert_receive {"ann", :action, %{steps: steps}}, 2000
       assert %{own: [%{tile: [2, 11]}, %{id: 2, tile: tile}]} = List.last(steps)
@@ -350,7 +381,7 @@ defmodule Tactics.RoomsTest do
 
     test "plays on by itself once no player is alive" do
       room = room(max_turns: 3)
-      start_match(room, [{"ann", :a}], [:sentry], [:a])
+      start_match(room, [{"ann", :a}], [:hunter], [:a])
       assert_receive {"ann", :planning, %{turn: 1, alive: true}}
 
       :sys.replace_state(room_pid(room), fn room ->
@@ -368,7 +399,7 @@ defmodule Tactics.RoomsTest do
   end
 
   test "hostiles are dealt in an order that follows from the seed, and the record has it" do
-    kinds = List.duplicate(:sentry, 4) ++ List.duplicate(:patrol, 4)
+    kinds = List.duplicate(:hunter, 4) ++ List.duplicate(:patrol, 4)
     people = [%{id: 1, side: :a, kind: :player, name: "Ann", gun: "rifle"}]
 
     roster = fn seed ->
@@ -392,7 +423,7 @@ defmodule Tactics.RoomsTest do
   describe "connections" do
     test "a player who comes back gets the place and the draft again, and strangers stay out" do
       room = room(playback_step_ms: @long)
-      %{"ann" => ann} = start_match(room, [{"ann", :a}], [:sentry])
+      %{"ann" => ann} = start_match(room, [{"ann", :a}], [:hunter])
       walk = draft([3, 11])
       {:ok, preview} = act(room, "ann", {:draft, walk})
 
@@ -413,7 +444,7 @@ defmodule Tactics.RoomsTest do
 
     test "a player who is away waits, and holds up nobody" do
       room = room(playback_step_ms: @long)
-      %{"bea" => bea} = start_match(room, [{"ann", :a}, {"bea", :a}], [:sentry])
+      %{"bea" => bea} = start_match(room, [{"ann", :a}, {"bea", :a}], [:hunter])
       {:ok, _} = act(room, "bea", {:draft, draft([3, 12])})
       :ok = act(room, "ann", {:ready, true})
       refute_received {_, :action, _}

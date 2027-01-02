@@ -24,9 +24,6 @@ config :tactics, Tactics.Rooms,
   planning_seconds: 30,
   # Wall-clock time to show one step
   playback_step_ms: 500,
-  # The squads of a room, in the order in which they are shown. Every map has start tiles for
-  # each, under its name
-  squads: [:a, :b, :c, :d],
   # Players in a squad
   team_size: 4,
   # Hostiles in a room
@@ -41,6 +38,9 @@ config :tactics, Tactics.Rooms,
 # Constants of the rules, see SPEC.md section 9. Read at the start of a match, passed to
 # the rules, and stored with each recorded match.
 config :tactics, Tactics.Sim,
+  # The squads that there are, in the order in which they are shown. Every map has start tiles
+  # for each, under its name. A record does not have them
+  squads: [:a, :b, :c, :d],
   constants: [
     # Steps in a turn
     steps_per_turn: 8,

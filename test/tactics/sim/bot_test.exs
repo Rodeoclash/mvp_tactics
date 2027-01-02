@@ -114,8 +114,7 @@ defmodule Tactics.Sim.BotTest do
 
   describe "until a player has planned something, bots" do
     test "go ahead towards the other squad's start, and then go with the player" do
-      # The player moves away from the way that the bots take, to where there is room for all.
-      for {board, move} <- [{yard01(), [5, 15]}, {office01(), [2, 15]}] do
+      for board <- [yard01(), office01()] do
         {:ok, state} =
           Sim.new(constants(), board, 1, squads([{1, :a, :player}, {2, :a, :bot}, {3, :a, :bot}, {4, :b, :player}]))
 
@@ -132,10 +131,9 @@ defmodule Tactics.Sim.BotTest do
         assert plans.(%{1 => draft(nil)}) == ahead
         assert plans.(%{1 => draft(tile(state, 1))}) == ahead
 
-        for {move, aim} <- [{move, nil}, {nil, [2, 8]}] do
-          planned = plans.(%{1 => draft(move, aim)})
-          for id <- 2..3, do: assert(near?(planned[id].preview.end.tile, move || tile(state, 1)))
-        end
+        # With an aim alone the player stays, and so do they.
+        planned = plans.(%{1 => draft(nil, tile(state, 2))})
+        for id <- 2..3, do: assert(near?(planned[id].preview.end.tile, tile(state, 1)))
       end
     end
 
@@ -153,9 +151,24 @@ defmodule Tactics.Sim.BotTest do
   end
 
   describe "a squad without a player" do
+    test "goes for the nearest of the other squads first, and for none that it knows to be dead" do
+      people = %{1 => {:bot, :a}, 2 => {:bot, :b}, 3 => {:bot, :c}}
+      state = start(["3....1.........2", "................"], people, constants: [sight_range: 2])
+      lead = fn state, memories -> Sim.bot_plans(state, :a, memories, %{})[1] end
+
+      assert %{preview: %{end: %{tile: [0, 0]}}, memory: %{goal: {0, 0}}} = lead.(state, %{})
+
+      # It stands where it was, and has been there.
+      been = %{1 => %{heard: nil, quiet: 0, goal: nil, been: [{0, 0}]}}
+      assert %{preview: %{end: %{tile: [11, 0]}}, memory: %{goal: {15, 0}}} = lead.(state, been)
+
+      dead = put_in(state.knowledge[:a].bodies, %{3 => {0, 0}})
+      assert %{memory: %{goal: {15, 0}}} = lead.(dead, %{})
+    end
+
     test "is led by its first bot towards the start of the other squad, and the others go with it" do
       for board <- [yard01(), office01()] do
-        roster = squads([{1, :a, :player}, {2, :b, :bot}, {3, :b, :bot}, {4, :b, :bot}, {5, :hostile, :sentry}])
+        roster = squads([{1, :a, :player}, {2, :b, :bot}, {3, :b, :bot}, {4, :b, :bot}, {5, :hostile, :hunter}])
         {:ok, state} = Sim.new(constants(), board, 1, roster)
         goal = hd(board.starts.a).tile
         plans = Sim.bot_plans(state, :b, %{}, %{})
@@ -173,7 +186,7 @@ defmodule Tactics.Sim.BotTest do
 
     test "goes for the posts if there is no other squad, but for those whose hostile it has seen dead" do
       rows = ["..........", ".1........", "2.....3...", "####.#####", "####.#####", ".........4"]
-      people = %{1 => :a, 2 => {:bot, :a}, 3 => :sentry, 4 => :sentry}
+      people = %{1 => :a, 2 => {:bot, :a}, 3 => :hunter, 4 => :hunter}
       state = start(rows, people, constants: [sight_range: 2])
       state = put_in(state.characters[1].health, 0)
       assert %{2 => %{preview: %{end: %{tile: [6, 2]}}}} = Sim.bot_plans(state, :a, %{}, %{})
@@ -283,7 +296,7 @@ defmodule Tactics.Sim.BotTest do
   test "a bot is not told of an enemy that the squad does not see or hear" do
     rows = ["3.....1...", "##########", "2....4...."]
     people = %{1 => :a, 3 => {:bot, :a}}
-    hidden = %{2 => :b, 4 => :sentry}
+    hidden = %{2 => :b, 4 => :hunter}
     opts = [constants: certain(health: 1000, guns: guns(%{"near_pct" => 100, "far_pct" => 100, "loud" => 1}))]
 
     [with_them, without] =

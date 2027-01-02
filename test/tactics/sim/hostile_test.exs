@@ -35,34 +35,6 @@ defmodule Tactics.Sim.HostileTest do
   # Nobody dies in these.
   @tough [constants: [health: 100_000]]
 
-  describe "a sentry" do
-    test "watches the way its post faces, then where it saw somebody, and turns back" do
-      rows = ["2.......", "......#.", "......#1"]
-      state = start(rows, %{1 => :a, 2 => {:sentry, facing: [0, 1]}}, @tough)
-
-      assert play_turns(state, [nil, [7, 0], [7, 2], nil, nil, nil, nil]) == [
-               {{0, [0, 1]}, [0, 0]},
-               {:keep, [0, 0]},
-               {{0, [7, 0]}, [0, 0]},
-               {:keep, [0, 0]},
-               {:keep, [0, 0]},
-               {{0, [0, 1]}, [0, 0]},
-               {:keep, [0, 0]}
-             ]
-    end
-
-    test "keeps its cone on somebody who stays in it, and turns it after somebody who leaves it" do
-      state = start(["2......1", "........", "........", "........"], %{1 => :a, 2 => :sentry}, @tough)
-
-      assert [{{0, [7, 0]}, _}, {:keep, _}, {{0, [5, 3]}, _}] = play_turns(state, [[5, 0], [5, 3], nil])
-    end
-
-    test "aims as far as its gun goes at somebody beyond that" do
-      state = start(["2................1"], %{1 => :a, 2 => :sentry}, @tough)
-      assert [{{0, [16, 0]}, _}] = play_turns(state, [nil])
-    end
-  end
-
   describe "a patrol" do
     test "walks its route and aims ahead, falls back from somebody it saw, and walks on" do
       rows = ["2..........", "#####.#####", ".1........."]
@@ -132,7 +104,7 @@ defmodule Tactics.Sim.HostileTest do
     end
 
     test "passes over a waypoint on which it sees somebody stand" do
-      people = %{1 => :a, 2 => {:patrol, route: @square}, 3 => :sentry}
+      people = %{1 => :a, 2 => {:patrol, route: @square}, 3 => :hunter}
       state = start(["2.3.", "....", "####", "1..."], people, @tough)
       assert [{{2, [1, 1]}, [2, 1]}, {{2, [0, 0]}, [0, 1]}] = play_turns(state, [nil, nil])
     end
@@ -199,7 +171,7 @@ defmodule Tactics.Sim.HostileTest do
       # 4.47 tiles away.
       rows = ["2.......", "########", "....1..3"]
 
-      for kind <- [:sentry, :patrol, :hunter], {loud, after_it} <- [{5, {0, [4, 2]}}, {4, :keep}] do
+      for kind <- [:patrol, :hunter], {loud, after_it} <- [{5, {0, [4, 2]}}, {4, :keep}] do
         state = start(rows, %{1 => :a, 2 => kind, 3 => :b}, loud(loud))
         assert [{{0, [0, 1]}, _}, {plan, [0, 0]}] = play_turns(state, [{nil, [7, 2]}, nil])
         assert {kind, loud, plan} == {kind, loud, after_it}
@@ -207,7 +179,7 @@ defmodule Tactics.Sim.HostileTest do
     end
 
     test "is forgotten like an enemy that was seen" do
-      state = start(["2.......", "########", "....1..3"], %{1 => :a, 2 => :sentry, 3 => :b}, loud(5))
+      state = start(["2.......", "########", "....1..3"], %{1 => :a, 2 => :patrol, 3 => :b}, loud(5))
 
       # 1 walks away after the first turn.
       assert [_, {{0, [4, 2]}, _}, {:keep, _}, {{0, [0, 1]}, _}] =
@@ -226,12 +198,12 @@ defmodule Tactics.Sim.HostileTest do
 
     test "does not count beside somebody it saw, or from a hostile that it sees" do
       # 1 shoots behind the wall, and 3 stands in the open.
-      state = start(["2......3", "########", "1...4..."], %{1 => :a, 2 => :sentry, 3 => :a, 4 => :b}, loud(20))
+      state = start(["2......3", "########", "1...4..."], %{1 => :a, 2 => :patrol, 3 => :a, 4 => :b}, loud(20))
       assert [{{0, [7, 0]}, _}, {:keep, _}] = play_turns(state, [%{1 => {nil, [4, 2]}}, %{}])
 
       # 3 shoots at 1, whom 2 does not see.
       for {row, after_it} <- [{"2..3", :keep}, {"2#.3", {0, [3, 0]}}] do
-        state = start([row, "###.", "###.", "###1"], %{1 => :a, 2 => :sentry, 3 => {:sentry, facing: [0, 1]}}, loud(20))
+        state = start([row, "###.", "###.", "###1"], %{1 => :a, 2 => :patrol, 3 => {:patrol, facing: [0, 1]}}, loud(20))
         assert [{{0, [0, 1]}, _}, {plan, _}] = play_turns(state, [%{3 => {nil, [3, 1]}}, %{}])
         assert {row, plan} == {row, after_it}
       end
@@ -240,20 +212,13 @@ defmodule Tactics.Sim.HostileTest do
     test "turns whoever it hurts to where it came from, and not blindly round" do
       rows = ["....1...", "........", "........", "2.......", "........"]
       opts = Keyword.update!(loud(20), :constants, &Keyword.put(&1, :sight_arc_deg, 180))
-      state = start(rows, %{1 => :a, 2 => {:sentry, facing: [0, 1]}}, opts)
+      state = start(rows, %{1 => :a, 2 => {:patrol, facing: [0, 1]}}, opts)
       assert [_, {{0, [4, 0]}, _}] = play_turns(state, [{nil, [0, 3]}, nil])
     end
   end
 
   describe "with an arc of 180 degrees" do
     @arc [constants: [health: 100_000, sight_arc_deg: 180]]
-
-    test "a sentry does not react to who stands behind it, until that one comes in front" do
-      state = start(["1..2....", "........"], %{1 => :a, 2 => {:sentry, facing: [1, 0]}}, @arc)
-
-      assert [{{0, [4, 0]}, _}, {:keep, _}, {:keep, _}, {{0, [4, 1]}, _}] =
-               play_turns(state, [[2, 0], nil, [4, 1], nil])
-    end
 
     test "a patrol does not notice who follows it, until it turns round" do
       # It is in the cone by then that the patrol aims back along its route.
@@ -279,16 +244,17 @@ defmodule Tactics.Sim.HostileTest do
     @hurt [constants: certain(health: 100_000, sight_arc_deg: 180, guns: @silent)]
 
     test "from behind turns right round, and keeps its cone on the attacker it then sees" do
-      for {kind, before} <- [sentry: {0, [4, 0]}, hunter: {0, [4, 0]}] do
+      for kind <- [:patrol, :hunter] do
         state = start(["1..2...."], %{1 => :a, 2 => {kind, facing: [1, 0]}}, @hurt)
 
-        assert [{^before, _}, {{0, [2, 0]}, [3, 0]}, {:keep, [3, 0]}] = play_turns(state, [{nil, [3, 0]}, nil, nil])
+        assert [{{0, [4, 0]}, _}, {{0, [2, 0]}, [3, 0]}, {:keep, [3, 0]}] =
+                 play_turns(state, [{nil, [3, 0]}, nil, nil])
       end
     end
 
     test "turns a quarter on when it is hurt again and sees nobody" do
       # 1 shoots from the west and hides. Then 3 comes out in the east.
-      people = %{1 => :a, 2 => {:sentry, facing: [1, 0]}, 3 => :a}
+      people = %{1 => :a, 2 => {:hunter, facing: [1, 0]}, 3 => :a}
       state = start(["########", "1..2....", ".######3"], people, @hurt)
       ambush = %{1 => [0, 2], 3 => {[7, 1], [3, 1]}}
 
@@ -297,7 +263,7 @@ defmodule Tactics.Sim.HostileTest do
     end
 
     test "and then left alone faces as its post does again" do
-      for kind <- [:sentry, :hunter] do
+      for kind <- [:patrol, :hunter] do
         state = start(["1..2....", ".#######"], %{1 => :a, 2 => {kind, facing: [1, 0]}}, @hurt)
 
         assert [{{0, [4, 0]}, _}, {{0, [2, 0]}, _}, {:keep, _}, {{0, [4, 0]}, _}, {:keep, _}] =
@@ -306,18 +272,18 @@ defmodule Tactics.Sim.HostileTest do
     end
 
     test "by somebody it saw does not turn round" do
-      state = start(["..2....1"], %{1 => :a, 2 => {:sentry, facing: [1, 0]}}, @hurt)
+      state = start(["..2....1"], %{1 => :a, 2 => {:hunter, facing: [1, 0]}}, @hurt)
       assert [{{0, [7, 0]}, _}, {:keep, _}] = play_turns(state, [{nil, [2, 0]}, nil])
     end
 
     test "turns if whoever it saw was gone with the first step" do
-      people = %{1 => :a, 2 => {:sentry, facing: [1, 0]}, 3 => :a}
+      people = %{1 => :a, 2 => {:hunter, facing: [1, 0]}, 3 => :a}
       state = start(["1..2...3", "#######."], people, @hurt)
       assert [{{0, [7, 0]}, _}, {{0, [2, 0]}, _}] = play_turns(state, [%{1 => {nil, [3, 0]}, 3 => [7, 1]}, %{}])
     end
 
     test "turns as far round as it can at the edge of the map" do
-      state = start(["1..2...."], %{1 => :a, 2 => {:sentry, facing: [1, 1]}}, @hurt)
+      state = start(["1..2...."], %{1 => :a, 2 => {:hunter, facing: [1, 1]}}, @hurt)
       assert [_, {{0, [2, 0]}, _}] = play_turns(state, [{nil, [3, 0]}, nil])
     end
 

@@ -185,7 +185,7 @@ defmodule Tactics.Sim.ShootingTest do
     end
 
     test "hostiles do not shoot each other" do
-      people = %{1 => :a, 2 => {:sentry, facing: [1, 0]}, 3 => {:sentry, facing: [-1, 0]}}
+      people = %{1 => :a, 2 => {:hunter, facing: [1, 0]}, 3 => {:hunter, facing: [-1, 0]}}
       state = start(["2..3", "####", "1..."], people, constants: certain())
 
       {state, _} =

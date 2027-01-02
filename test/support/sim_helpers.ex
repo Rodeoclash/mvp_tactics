@@ -29,11 +29,14 @@ defmodule Tactics.SimHelpers do
   @doc "The live guns, with something changed in all of them."
   def guns(changes), do: for(gun <- constants()[:guns], do: Map.merge(gun, changes))
 
+  @doc "The squads that there are, from the config."
+  def squads, do: :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:squads)
+
   def yard01, do: map("yard01")
   def office01, do: map("office01")
 
   defp map(name) do
-    {:ok, map} = Sim.load_map(File.read!("priv/maps/#{name}.json"), File.read!(@types))
+    {:ok, map} = Sim.load_map(File.read!("priv/maps/#{name}.json"), File.read!(@types), squads())
     map
   end
 
@@ -47,12 +50,12 @@ defmodule Tactics.SimHelpers do
     facing = opts[:facing] || %{}
 
     starts = fn side ->
-      for id <- ids, people[id] in [side, {:bot, side}], do: %{"tile" => places[id], "facing" => facing[id] || [1, 0]}
+      for id <- ids, squad(people[id]) == side, do: %{"tile" => places[id], "facing" => facing[id] || [1, 0]}
     end
 
-    posts = for id <- ids, people[id] not in [:a, :b, {:bot, :a}, {:bot, :b}], do: post(people[id], places[id])
+    posts = for id <- ids, squad(people[id]) == nil, do: post(people[id], places[id])
 
-    map = arena(rows, %{"a" => starts.(:a), "b" => starts.(:b)}, posts)
+    map = arena(rows, starts, posts)
 
     constants = constants(Keyword.merge([sight_arc_deg: 360], opts[:constants] || []))
 
@@ -74,12 +77,17 @@ defmodule Tactics.SimHelpers do
         do: {String.to_integer(char), [x, y]}
   end
 
-  defp roster_entry(id, side) when side in [:a, :b], do: %{id: id, side: side, kind: :player}
+  defp squad({:bot, side}), do: side
+  defp squad(person), do: if(person in squads(), do: person)
+
   defp roster_entry(id, {:bot, side}), do: %{id: id, side: side, kind: :bot}
   defp roster_entry(id, {kind, _}), do: %{id: id, side: :hostile, kind: kind}
-  defp roster_entry(id, kind), do: %{id: id, side: :hostile, kind: kind}
 
-  def board(rows), do: arena(rows, %{"a" => [], "b" => []}, [])
+  defp roster_entry(id, person) do
+    if squad(person), do: %{id: id, side: person, kind: :player}, else: %{id: id, side: :hostile, kind: person}
+  end
+
+  def board(rows), do: arena(rows, fn _ -> [] end, [])
 
   defp post({_kind, opts}, tile) do
     %{"tile" => tile, "facing" => opts[:facing] || [0, 1], "route" => opts[:route] || [tile]}
@@ -107,11 +115,11 @@ defmodule Tactics.SimHelpers do
         "+" => object.("door"),
         "=" => object.("glass")
       },
-      "starts" => starts,
+      "starts" => Map.new(squads(), &{&1, starts.(&1)}),
       "posts" => posts ++ spare
     }
 
-    {:ok, map} = Sim.load_map(Jason.encode!(file), File.read!(@types))
+    {:ok, map} = Sim.load_map(Jason.encode!(file), File.read!(@types), squads())
     map
   end
 
@@ -165,9 +173,9 @@ defmodule Tactics.SimHelpers do
     {Map.new(planned, fn {id, %{plan: plan}} -> {id, plan} end), remembered}
   end
 
-  @doc "What the bots of both squads plan."
+  @doc "What the bots of all squads plan."
   def plan_bots(state, memories, drafts \\ %{}) do
-    Map.merge(Sim.bot_plans(state, :a, memories, drafts), Sim.bot_plans(state, :b, memories, drafts))
+    for side <- squads(), planned <- Sim.bot_plans(state, side, memories, drafts), into: %{}, do: planned
   end
 
   @doc "A random draft that the rules take."
@@ -227,14 +235,14 @@ defmodule Tactics.SimHelpers do
     if Board.walkable?(board, MapSet.new(), tile), do: Tuple.to_list(tile), else: random_tile(board)
   end
 
-  @doc "Each squad has three players and a bot."
+  @doc "As many as there can be. Each squad has three players and then a bot, and the hostiles come last."
   def full_roster do
-    squads = for id <- 1..8, do: {id, if(id <= 4, do: :a, else: :b), if(id in [4, 8], do: :bot, else: :player)}
-    kinds = [:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol]
-    hostiles = for {kind, id} <- Enum.with_index(kinds, 9), do: {id, :hostile, kind}
+    seats = for side <- squads(), kind <- [:player, :player, :player, :bot], do: {side, kind}
+    kinds = [:patrol, :hunter, :hunter, :patrol, :patrol, :hunter, :hunter, :patrol]
+    hostiles = for kind <- kinds, do: {:hostile, kind}
     guns = Enum.map(constants()[:guns], & &1["id"])
 
-    for {id, side, kind} <- squads ++ hostiles do
+    for {{side, kind}, id} <- Enum.with_index(seats ++ hostiles, 1) do
       # Every gun is in each squad.
       gun = if kind == :player, do: Enum.at(guns, rem(id, 3)), else: Sim.default_gun(constants(), kind)
       %{id: id, side: side, kind: kind, gun: gun}

@@ -1,7 +1,7 @@
 defmodule Tactics.MatchesTest do
   use Tactics.DataCase, async: true
 
-  import Tactics.SimHelpers, only: [constants: 0, full_roster: 0, random_plans: 2, office01: 0, yard01: 0]
+  import Tactics.SimHelpers, only: [constants: 0, full_roster: 0, random_plans: 2, office01: 0, squads: 0, yard01: 0]
 
   alias Tactics.Matches
   alias Tactics.Matches.Match
@@ -39,11 +39,12 @@ defmodule Tactics.MatchesTest do
     assert :ok = Matches.verify(fetched)
 
     # There were bots who went somewhere, and shots that were heard.
-    assert [%{id: 4}, %{id: 8}] = Enum.filter(fetched.roster, &(&1.kind == :bot))
-    for id <- [4, 8], do: assert(Enum.any?(fetched.turns, &(&1.plans[id]["move"] != [])))
+    bots = for %{id: id, kind: :bot} <- fetched.roster, do: id
+    assert length(bots) == 4
+    for id <- bots, do: assert(Enum.any?(fetched.turns, &(&1.plans[id]["move"] != [])))
     {:ok, state} = Sim.new(fetched.constants, yard01(), fetched.seed, fetched.roster)
     states = Enum.scan(fetched.turns, state, fn %{plans: plans}, state -> Sim.resolve(state, plans).state end)
-    assert Enum.any?(states, fn state -> Enum.any?([:a, :b], &(Sim.view(state, &1).heard != [])) end)
+    assert Enum.any?(states, fn state -> Enum.any?(squads(), &(Sim.view(state, &1).heard != [])) end)
   end
 
   test "a match in the office plays again the same, with the glass that broke in it" do
@@ -77,7 +78,7 @@ defmodule Tactics.MatchesTest do
 
     demo = Jason.decode!(json)
     assert demo |> Map.keys() |> Enum.sort() == ~w(build constants format map outcome roster seed turns)
-    assert %{"format" => 3, "build" => build, "turns" => turns} = demo
+    assert %{"format" => 4, "build" => build, "turns" => turns} = demo
     assert build == record.build
     assert Enum.map(demo["roster"], & &1["gun"]) == Enum.map(record.roster, & &1.gun)
 
@@ -89,7 +90,7 @@ defmodule Tactics.MatchesTest do
   test "a demo of another format is not read" do
     {:ok, id} = Matches.record(played(1))
     {:ok, %{json: json}} = Matches.fetch_demo(id)
-    other = json |> Jason.decode!() |> Map.put("format", 4) |> Jason.encode!()
+    other = json |> Jason.decode!() |> Map.put("format", 3) |> Jason.encode!()
     assert_raise ArgumentError, fn -> Matches.read_demo!(other) end
   end
 
@@ -101,9 +102,9 @@ defmodule Tactics.MatchesTest do
     row = %{
       map: "yard01",
       seed: 42,
-      outcome: :hostile,
+      outcome: "hostile",
       constants: %{steps_per_turn: 8, points_per_turn: 8},
-      roster: [%{id: 1, side: :a, kind: :player}, %{id: 2, side: :hostile, kind: :sentry}],
+      roster: [%{id: 1, side: :a, kind: :player}, %{id: 2, side: :hostile, kind: :turret}],
       turns: [%{plans: %{1 => @old_plan, 2 => @old_plan}, hash: "abc"}],
       inserted_at: DateTime.utc_now(:second)
     }
@@ -140,11 +141,11 @@ defmodule Tactics.MatchesTest do
     [_, second, third] = for record <- [record, record, draw], do: elem(Matches.record(record), 1)
 
     assert [newest, %{id: ^second} = older] = Matches.list(2)
-    assert %{id: ^third, outcome: :draw, turns: 0, squads: %{a: 4, b: 1}, hostiles: 0} = newest
+    assert %{id: ^third, outcome: :draw, turns: 0, hostiles: 0} = newest
+    assert newest.squads == %{a: 4, b: 1, c: 0, d: 0}
 
-    assert %{outcome: {:won, :hostile}, turns: 2, replays: true, squads: %{a: 4, b: 4}, hostiles: 8, map: "yard01"} =
-             older
-
+    assert %{outcome: {:won, :hostile}, turns: 2, replays: true, hostiles: 8, map: "yard01"} = older
+    assert older.squads == %{a: 4, b: 4, c: 4, d: 4}
     assert older.build == record.build
   end
 
@@ -160,7 +161,7 @@ defmodule Tactics.MatchesTest do
 
   defp verify_with(record, index, plan) do
     # A hostile lives on a route with room around it.
-    turns = List.update_at(record.turns, index, &put_in(&1.plans[9], plan))
+    turns = List.update_at(record.turns, index, &put_in(&1.plans[17], plan))
     {:ok, id} = Matches.record(%{record | turns: turns})
     {:ok, fetched} = Matches.fetch(id)
     Matches.verify(fetched)

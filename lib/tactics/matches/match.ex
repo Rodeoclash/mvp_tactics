@@ -12,9 +12,6 @@ defmodule Tactics.Matches.Match do
   # In the order of the file, so that whoever opens one sees first what it is.
   @demo_fields [:format, :build, :map, :seed, :outcome, :constants, :roster, :turns]
 
-  # Read when this is compiled, because the schema has to name them.
-  @squads Application.compile_env!(:tactics, [Tactics.Rooms, :squads])
-
   @type t :: %__MODULE__{}
 
   schema "matches" do
@@ -22,7 +19,8 @@ defmodule Tactics.Matches.Match do
     field :build, :string
     field :map, :string
     field :seed, :integer
-    field :outcome, Ecto.Enum, values: [:draw, :hostile | @squads]
+    # "draw", or the side that won
+    field :outcome, :string
     field :constants, :map
     field :roster, {:array, :map}
     # Each is `%{"plans" => %{"<character id>" => plan}, "hash" => hash}`
@@ -40,12 +38,15 @@ defmodule Tactics.Matches.Match do
       build: build,
       map: map,
       seed: seed,
-      outcome: with({:won, side} <- outcome, do: side),
+      outcome: outcome_name(outcome),
       constants: Map.new(constants),
       roster: roster,
       turns: turns
     }
   end
+
+  defp outcome_name(:draw), do: "draw"
+  defp outcome_name({:won, side}), do: Atom.to_string(side)
 
   # The atoms come from rows that only this module writes, and from demos that a developer
   # reads in. A constant or a kind may have been removed from the rules since, and dev loads a
@@ -73,9 +74,9 @@ defmodule Tactics.Matches.Match do
     }
   end
 
-  @doc "`row` has the fields of a match but `turns`, which is how many there are."
-  @spec to_summary(map) :: map
-  def to_summary(row) do
+  @doc "`row` has the fields of a match but `turns`, which is how many there are. Each of `squads` is counted."
+  @spec to_summary(map, squads :: [atom]) :: map
+  def to_summary(row, squads) do
     %{roster: roster, outcome: outcome, inserted_at: ended_at, format: format} = row
     sizes = Enum.frequencies_by(roster, & &1["side"])
 
@@ -84,14 +85,16 @@ defmodule Tactics.Matches.Match do
     |> Map.merge(%{
       ended_at: ended_at,
       replays: format == @format,
-      squads: Map.new(@squads, &{&1, Map.get(sizes, Atom.to_string(&1), 0)}),
+      squads: Map.new(squads, &{&1, Map.get(sizes, Atom.to_string(&1), 0)}),
       hostiles: Map.get(sizes, "hostile", 0),
       outcome: record_outcome(outcome)
     })
   end
 
-  defp record_outcome(:draw), do: :draw
-  defp record_outcome(side), do: {:won, side}
+  # Of a row, like the other atoms.
+  # sobelow_skip ["DOS.StringToAtom"]
+  defp record_outcome("draw"), do: :draw
+  defp record_outcome(side), do: {:won, String.to_atom(side)}
 
   @spec to_demo(t) :: json :: String.t()
   def to_demo(%__MODULE__{} = match) do

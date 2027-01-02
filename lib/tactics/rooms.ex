@@ -66,9 +66,11 @@ defmodule Tactics.Rooms do
                | {:empty_room_ttl_seconds, non_neg_integer}
                | {:maps, [String.t(), ...]}
   def create(opts \\ []) do
+    rules = Application.fetch_env!(:tactics, Sim)
+    constants = Keyword.fetch!(rules, :constants)
     settings = :tactics |> Application.fetch_env!(__MODULE__) |> Keyword.merge(opts) |> Map.new()
+    settings = Map.put(settings, :squads, Keyword.fetch!(rules, :squads))
     room_id = Base.encode32(:crypto.strong_rand_bytes(5), case: :lower)
-    constants = :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants)
     {:ok, _} = DynamicSupervisor.start_child(Tactics.Rooms.RoomSupervisor, {Room, {room_id, settings, constants}})
     {:ok, room_id}
   end

@@ -50,23 +50,27 @@ defmodule Tactics.Sim.SightTest do
   end
 
   describe "yard01" do
-    test "nobody is in sight when a match starts" do
+    # Only C and D see some of the posts next to them, from behind.
+    test "no squad and no hostile has another squad in sight when a match starts" do
       {:ok, state} = Sim.new(constants(), yard01(), 1, full_roster())
-      assert Sim.view(state, :a).enemies == []
-      assert Sim.view(state, :b).enemies == []
+      for side <- squads(), do: assert(Enum.all?(Sim.view(state, side).enemies, &(&1.side == :hostile)))
       hostiles = for {id, %{seen: seen}} <- state.knowledge, is_integer(id), do: seen
       assert hostiles == List.duplicate([], 8)
     end
 
-    test "is the same for both squads, and all of it can be walked to" do
+    test "is the same from both ends, and all of it can be walked to" do
       board = yard01()
       assert [rows] = board.layout.levels
       assert Enum.all?(rows, &(String.reverse(&1) == &1))
 
-      mirrored =
-        Enum.map(board.starts.a, fn %{tile: {x, y}, facing: {dx, dy}} -> %{tile: {35 - x, y}, facing: {-dx, dy}} end)
+      mirrored = fn starts ->
+        starts
+        |> Enum.map(fn %{tile: {x, y}, facing: {dx, dy}} -> %{tile: {35 - x, y}, facing: {-dx, dy}} end)
+        |> Enum.sort()
+      end
 
-      assert mirrored == board.starts.b
+      for {side, other} <- [a: :b, c: :c, d: :d],
+          do: assert(mirrored.(board.starts[side]) == Enum.sort(board.starts[other]))
 
       for y <- 0..23, x <- 0..35, Board.walkable?(board, MapSet.new(), {x, y}) do
         assert {:ok, _} = Pathfinder.path(board, MapSet.new(), MapSet.new(), {2, 11}, {x, y})

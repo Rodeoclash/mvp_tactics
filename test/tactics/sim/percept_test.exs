@@ -8,7 +8,7 @@ defmodule Tactics.Sim.PerceptTest do
   alias Tactics.Sim
   alias Tactics.Sim.Knowledge
 
-  @kinds [:sentry, :patrol, :hunter]
+  @kinds [:patrol, :hunter]
   # Shots are heard nowhere, unless a test says how far.
   defp certain_and_loud(loud) do
     guns = guns(%{"near_pct" => 100, "far_pct" => 100, "loud" => loud})
@@ -56,7 +56,7 @@ defmodule Tactics.Sim.PerceptTest do
 
     for kind <- @kinds do
       people = %{2 => {kind, facing: [1, 1], route: [[0, 0], [6, 0], [6, 2], [0, 2]]}, 6 => :a}
-      others = %{1 => :b, 3 => {:sentry, facing: [0, 1]}, 4 => {:sentry, facing: [1, 0]}}
+      others = %{1 => :b, 3 => {:hunter, facing: [0, 1]}, 4 => {:hunter, facing: [1, 0]}}
       state = assert_unaware(rows, people, others, turns)
 
       # There was something to learn.
@@ -71,7 +71,7 @@ defmodule Tactics.Sim.PerceptTest do
 
     for kind <- @kinds do
       people = %{2 => {kind, facing: [1, 0], route: [[4, 1], [6, 1]]}}
-      others = %{1 => :a, 3 => {:sentry, facing: [1, 0]}, 4 => :b}
+      others = %{1 => :a, 3 => {:hunter, facing: [1, 0]}, 4 => :b}
       state = assert_unaware(rows, people, others, [%{}])
       # The other hostile does see them, and says nothing.
       assert is_map_key(Knowledge.percept(state, 3).sightings, 1)
@@ -80,7 +80,7 @@ defmodule Tactics.Sim.PerceptTest do
 
   test "what a hostile sees of others is where they stand, and nothing of what they know" do
     rows = ["2....", "###..", "1.3.."]
-    people = %{1 => :a, 2 => {:sentry, facing: [1, 0]}, 3 => {:hunter, facing: [-1, 0]}}
+    people = %{1 => :a, 2 => {:hunter, facing: [1, 0]}, 3 => {:hunter, facing: [-1, 0]}}
     state = start(rows, people, constants: certain_and_loud(0))
     # 3 comes into the sight of 2 with an enemy on its mind.
     state = play(state, %{3 => way([[1, -1], [1, -1]])})
@@ -193,7 +193,7 @@ defmodule Tactics.Sim.PerceptTest do
 
     assert {percept.self, percept.turn, percept.constants} == {self, state.turn, state.constants}
     assert percept.gun == state.constants.guns[self.gun]
-    assert {percept.board.starts, percept.board.posts, percept.board.digest} == {%{a: [], b: []}, [], ""}
+    assert {percept.board.starts, percept.board.posts, percept.board.digest} == {%{}, [], ""}
     assert percept.enemies == enemies |> Enum.sort_by(& &1.id) |> Enum.map(&Map.take(&1, [:id, :tile]))
     assert percept.occupied == MapSet.new(others, & &1.tile)
     assert percept.open == history.open

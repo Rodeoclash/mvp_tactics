@@ -78,6 +78,18 @@ defmodule Tactics.Sim.MovementTest do
     assert state |> play(%{1 => way([@east])}) |> facing(1) == [0, 1]
   end
 
+  test "an enemy whom nobody of the squad sees stops a walk just the same, a tile short" do
+    # 1 looks the other way, so its plan leads over 2 as if nobody were there.
+    state = start(["...2....1..", "..........."], %{1 => :a, 2 => :b}, constants: certain(sight_arc_deg: 180))
+    assert Sim.view(state, :a).enemies == []
+    assert %{complete: true, path: path} = preview!(state, 1, [2, 0]).move
+    assert [3, 0] in path
+
+    %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => plan!(state, 1, [2, 0])})
+    assert {tile(after_turn, 1), tile(after_turn, 2)} == {[4, 0], [3, 0]}
+    assert %{stopped: true, path: []} = Enum.at(trace, 4).moves[1]
+  end
+
   test "who is stopped on the very tile to aim at raises no cone" do
     state = start(["1.2.."], %{1 => :a, 2 => :b})
     %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => way([@east, @east], [1, 0])})
