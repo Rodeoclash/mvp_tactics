@@ -100,7 +100,7 @@ defmodule Tactics.Simulations do
     }
 
     guns = Enum.map(Sim.guns(config.constants), & &1.id)
-    sides = map_size(setup.squads) + if(setup.hostiles == [], do: 0, else: 1)
+    sides = map_size(setup.squads) + min(length(setup.hostiles), 1)
 
     cond do
       setup.map not in config.maps ->
@@ -109,9 +109,7 @@ defmodule Tactics.Simulations do
       setup.matches < 1 ->
         {:error, "There has to be a match"}
 
-      Enum.any?(setup.squads, fn {_, carried} ->
-        length(carried) not in 1..config.team_size or Enum.uniq(carried) -- guns != []
-      end) ->
+      not Enum.all?(setup.squads, fn {_, carried} -> squad?(carried, guns, config.team_size) end) ->
         {:error, "A squad is 1 to #{config.team_size} guns of #{Enum.join(guns, ", ")}"}
 
       nil in setup.hostiles or length(setup.hostiles) > config.max_hostiles ->
@@ -124,6 +122,8 @@ defmodule Tactics.Simulations do
         {:ok, setup}
     end
   end
+
+  defp squad?(carried, guns, team_size), do: length(carried) in 1..team_size and Enum.all?(carried, &(&1 in guns))
 
   defp list(text), do: String.split(text, ",", trim: true)
 
