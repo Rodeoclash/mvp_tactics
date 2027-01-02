@@ -85,13 +85,17 @@ defmodule Tactics.RoomHelpers do
     pid
   end
 
-  @doc "Starts a match of `{token, side}` against hostiles. Returns the connections by token."
-  def start_match(room_id, players, kinds) do
+  @doc """
+  Starts a match of `{token, side}` against hostiles, with a bot for each side in `bots`. Returns
+  the connections by token.
+  """
+  def start_match(room_id, players, kinds, bots \\ []) do
     connections = Map.new(players, fn {token, _} -> {token, room_id |> connect(token) |> elem(0)} end)
     [{first, _} | _] = players
 
     for {token, side} <- players, do: :ok = act(room_id, token, {:side, side})
     for kind <- kinds, do: :ok = act(room_id, first, {:add_hostile, kind})
+    for side <- bots, do: :ok = act(room_id, first, {:add_bot, side})
     for {token, _} <- players, do: :ok = act(room_id, token, {:ready, true})
 
     connections

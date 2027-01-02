@@ -40,6 +40,39 @@ defmodule Tactics.RoomsTest do
       assert_receive {"ann", :lobby, %{hostiles: []}}
     end
 
+    test "takes bots as long as the squad has a place, which players and bots share" do
+      room = room(team_size: 2)
+      connect(room, "ann")
+      connect(room, "bob")
+      assert :ok = act(room, "ann", {:side, :a})
+      assert :ok = act(room, "bob", {:side, :b})
+      assert :ok = act(room, "bob", {:ready, true})
+
+      # Another setup takes back Ready.
+      assert :ok = act(room, "ann", {:add_bot, :a})
+      assert_receive {"bob", :lobby, %{bots: [%{id: bot, side: :a, gun: "smg"}], players: [_, %{ready: false}]}}
+      assert {:error, :full} = act(room, "ann", {:add_bot, :a})
+      assert {:error, :full} = act(room, "bob", {:side, :a})
+
+      assert :ok = act(room, "bob", {:remove_bot, bot})
+      assert :ok = act(room, "bob", {:side, :a})
+      assert {:error, :full} = act(room, "ann", {:add_bot, :a})
+    end
+
+    test "does not start a match of bots alone" do
+      room = room()
+      {ann, _} = connect(room, "ann")
+      for side <- [:a, :b], do: :ok = act(room, "ann", {:add_bot, side})
+      # Ann has no side yet.
+      assert_receive {"ann", :lobby, %{bots: [_, _], can_start: false}}
+      assert :ok = act(room, "ann", {:side, :a})
+      assert_receive {"ann", :lobby, %{can_start: true}}
+
+      assert :ok = act(room, "ann", :leave)
+      disconnect(room, ann)
+      assert %{match: nil} = :sys.get_state(room_pid(room))
+    end
+
     test "lets each player pick a gun, which takes back no Ready, and tells what hostiles carry" do
       room = room()
       {_, [lobby: lobby]} = connect(room, "ann")
@@ -181,9 +214,49 @@ defmodule Tactics.RoomsTest do
     end
   end
 
+  describe "a match with bots" do
+    test "shows their plans to their squad alone, waits for none of them, and is recorded" do
+      room = room(max_turns: 4)
+      start_match(room, [{"ann", :a}, {"bob", :b}], [:patrol, :hunter], [:a, :a, :b])
+
+      for turn <- 1..4 do
+        assert_receive {"ann", :planning, %{turn: ^turn, you: 1, step_ms: 0} = planning}
+        assert %{team: [%{id: 2, preview: %{steps: _}}, %{id: 3}], ready: [2, 3]} = planning
+        assert %{1 => "Ann", 2 => "Bot 2", 3 => "Bot 3"} = planning.names
+        assert [%{kind: :player}, %{kind: :bot}, %{kind: :bot}] = planning.view.own
+        assert_receive {"bob", :planning, %{turn: ^turn, you: 4, team: [%{id: 5, preview: theirs}], ready: [5]}}
+
+        {:ok, _} = act(room, "ann", {:draft, draft([2 + 4 * turn, 17])})
+        for token <- ["ann", "bob"], do: :ok = act(room, token, {:ready, true})
+
+        # What was shown is what it does, unless somebody stops it.
+        assert_receive {"bob", :action, %{turn: ^turn, steps: steps}}
+        assert %{own: [_, %{id: 5, tile: tile}]} = List.last(steps)
+        assert tile == theirs.end.tile
+      end
+
+      assert {:ok, record} = Matches.fetch(Repo.one!(Match).id)
+      assert record.roster |> Enum.map(& &1.kind) |> Enum.take(5) == [:player, :bot, :bot, :player, :bot]
+      assert Enum.any?(record.turns, &(&1.plans[2]["move"] != []))
+      assert :ok = Matches.verify(record)
+    end
+
+    test "plays on by itself once no player is alive" do
+      room = room(max_turns: 3)
+      start_match(room, [{"ann", :a}], [:sentry], [:a])
+      assert_receive {"ann", :planning, %{turn: 1, alive: true}}
+      :sys.replace_state(room_pid(room), &put_in(&1.match.state.characters[1].health, 0))
+
+      :ok = act(room, "ann", {:ready, true})
+      for turn <- 2..3, do: assert_receive({"ann", :planning, %{turn: ^turn, alive: false, team: [%{id: 2}]}})
+      assert_receive {"ann", :action, %{turn: 3}}
+      assert_receive {"ann", :ended, %{outcome: :draw}}
+    end
+  end
+
   test "hostiles are dealt in an order that follows from the seed, and the record has it" do
     kinds = List.duplicate(:sentry, 4) ++ List.duplicate(:patrol, 4)
-    people = [%{id: 1, side: :a, name: "Ann", gun: "rifle"}]
+    people = [%{id: 1, side: :a, kind: :player, name: "Ann", gun: "rifle"}]
 
     roster = fn seed ->
       opts = [constants: constants(), map: "yard01", max_turns: 1, seed: seed]

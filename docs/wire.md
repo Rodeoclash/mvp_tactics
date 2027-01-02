@@ -40,7 +40,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 | Event | Payload | When |
 | --- | --- | --- |
 | `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, gun: gun_id, ready, connected}], bots: [%{id, side: :a \| :b, gun: gun_id}], hostiles: [%{id, kind, gun: gun_id}], guns: [gun], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
-| `:planning` | `%{turn, max_turns, max_health, constants, guns: [gun], you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil}` | as each planning phase begins, and on a join during one |
+| `:planning` | `%{turn, max_turns, max_health, constants, guns: [gun], you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil, step_ms: integer}` | as each planning phase begins, and on a join during one |
 | `:team_draft` | `%{id, preview}` | a teammate's draft changed |
 | `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
 | `:action` | `%{turn, names, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one, after the `:planning` of that turn |
@@ -53,6 +53,8 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 - `team` has the previews of the living teammates, never of anybody else. A bot of the squad is a teammate: its plan is made as the planning phase begins, and its preview is in `team` from the first `:planning` of the turn. It is always in `ready`.
 - A bot is labelled `Bot <id>` in `names`. A match needs at least one player; bots alone do not make `can_start` true. A player who joins a full squad of players and bots is refused like in a full squad.
 - `seconds_left` is nil when `planning_seconds` is 0, and on a join during an action phase. The `:planning` sent then has the view that the turn began with.
+- `step_ms` is how long a step is shown, the same as in `:action`.
+- Once every player of a match is dead and bots fight on, an `:action` follows each `:planning` at once, because nobody is left to plan.
 - `max_health` is the constant `health`.
 - `constants` is `%{steps_per_turn, move_max, sight_arc_deg, sight_range}`, and `guns` has what there is to carry, both for labels only. The hook works out nothing from them.
 - Hostiles get their numbers, and with them their posts, in an order that follows from the seed of the match, so an `H<id>` cannot be matched to the list in the lobby.
@@ -148,7 +150,8 @@ View:
                     walk: boolean, see: boolean, cover: boolean}}},
  own: [{id, kind, tile, facing, health, alive, gun: gun_id,
         cone: null | {target, tiles, armed: boolean,      // armed = from step 1 of the turn
-                      progress: 0..1}}],                  // how far it has armed; 1 when armed
+                      progress: 0..1}}],                  // how far it has armed as the turn begins; 0 for
+                                                          // one that is still to begin, 1 when armed
  enemies: [{id, kind, side, tile, facing, health, gun: gun_id}],
  ghosts: [{id, kind, side, tile, facing, gun: gun_id, turn}],   // as last seen, and the turn in which that was
  trails: [{id, side, pieces: [[tile]]}], // never join two pieces
@@ -168,7 +171,9 @@ Step view, one for each step of an action phase:
 ```
 {step,
  own: [{id, kind, tile, facing, health, alive, gun: gun_id, // after the step
-        cone,                                         // as in a view, but armed and progress = in this step
+        cone,                                         // as in a view, but armed = in this step, and progress
+                                                      // = as the step ends: with an arm of 2 it is 0.5 and
+                                                      // then 1, both not armed yet, and then 1 and armed
         did: "move"|"open"|"arm"|"armed"|"idle",
         path: [tile],                                 // the tile entered, or none
         stopped: boolean}],                           // did is "move" then, and path is empty

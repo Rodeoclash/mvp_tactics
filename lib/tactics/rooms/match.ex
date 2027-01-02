@@ -1,6 +1,6 @@
 defmodule Tactics.Rooms.Match do
   @moduledoc false
-  # A running match: the state of the rules, and what its players have planned for the turn.
+  # A running match: the state of the rules, and what its squads have planned for the turn.
   # It calls the rules in order, and makes the payloads for a player or a squad.
 
   alias Tactics.Matches
@@ -14,11 +14,11 @@ defmodule Tactics.Rooms.Match do
                 turn: 1,
                 # By squad, of `state`
                 views: %{},
-                # By living player: `%{draft, plan, preview}`
+                # By living player and bot: `%{plan, preview}`, and the `draft` of a player
                 drafts: %{},
-                # The players whose plans are locked in
+                # The players whose plans are locked in, and every living bot
                 ready: MapSet.new(),
-                # By hostile
+                # By hostile and bot
                 memories: %{},
                 # `%{state, trace}` once the turn is resolved
                 result: nil,
@@ -28,7 +28,7 @@ defmodule Tactics.Rooms.Match do
                 turns: []
               ]
 
-  @type person :: %{id: Sim.char_id(), side: Sim.squad(), name: String.t(), gun: Sim.gun_id()}
+  @type person :: %{id: Sim.char_id(), side: Sim.squad(), kind: :player | :bot, name: String.t(), gun: Sim.gun_id()}
 
   # Those that the client needs for labels.
   @shown_constants [:steps_per_turn, :move_max, :sight_arc_deg, :sight_range]
@@ -37,17 +37,19 @@ defmodule Tactics.Rooms.Match do
   @empty_draft %{"move" => nil, "aim" => nil}
 
   @doc """
-  `people` are numbered from 1. The hostiles get the numbers after them, and with those their
-  posts, in an order that follows from the seed: everybody has seen the order of the lobby.
-  The record keeps the roster as it was dealt, so a replay need not deal again.
+  `people`, the players and bots, are numbered from 1. The hostiles get the numbers after them,
+  and with those their posts, in an order that follows from the seed: everybody has seen the
+  order of the lobby. The record keeps the roster as it was dealt, so a replay need not deal
+  again.
   """
+  @spec start([person], [Sim.kind()], keyword) :: %__MODULE__{}
   def start(people, kinds, opts) do
     hostiles =
       for {kind, id} <- kinds |> deal(Keyword.fetch!(opts, :seed)) |> Enum.with_index(length(people) + 1) do
         %{id: id, side: :hostile, kind: kind, gun: Sim.default_gun(opts[:constants], kind)}
       end
 
-    roster = Enum.map(people, &%{id: &1.id, side: &1.side, kind: :player, gun: &1.gun}) ++ hostiles
+    roster = Enum.map(people, &Map.take(&1, [:id, :side, :kind, :gun])) ++ hostiles
     labels = Map.merge(Map.new(people, &{&1.id, &1.name}), Map.new(hostiles, &{&1.id, "H#{&1.id}"}))
 
     match = struct!(__MODULE__, [roster: roster, labels: labels] ++ opts)
@@ -65,12 +67,16 @@ defmodule Tactics.Rooms.Match do
     drawn |> Enum.sort() |> Enum.map(&elem(&1, 1))
   end
 
+  # The bots plan at once, so that their squad sees it while planning.
   defp begin_turn(match, state) do
+    bots = Sim.bot_plans(state, match.memories)
+
     match = %{
       match
       | state: state,
         views: Map.new(match.views, fn {side, _} -> {side, Sim.view(state, side)} end),
-        ready: MapSet.new(),
+        ready: MapSet.new(Map.keys(bots)),
+        memories: Map.merge(match.memories, Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end)),
         result: nil,
         playback: %{}
     }
@@ -81,11 +87,11 @@ defmodule Tactics.Rooms.Match do
         {id, Map.put(planned, :draft, @empty_draft)}
       end)
 
-    %{match | drafts: drafts}
+    %{match | drafts: Map.merge(drafts, bots)}
   end
 
   @doc "The players who are alive as the turn begins."
-  def living(match), do: for({_, view} <- match.views, %{id: id, alive: true} <- view.own, do: id)
+  def living(match), do: for({_, view} <- match.views, %{id: id, kind: :player, alive: true} <- view.own, do: id)
 
   def phase(%{result: nil}), do: :planning
   def phase(_match), do: :action
@@ -110,9 +116,11 @@ defmodule Tactics.Rooms.Match do
   def resolve(match, connected) do
     %{state: state, drafts: drafts, memories: memories, turns: turns} = match
 
+    away = living(match) -- connected
+
     plans =
       Map.new(drafts, fn {id, %{plan: plan}} ->
-        {id, if(id in connected, do: plan, else: Sim.empty_plan())}
+        {id, if(id in away, do: Sim.empty_plan(), else: plan)}
       end)
 
     hostile = for %{id: id, side: :hostile} <- match.roster, do: {id, Sim.hostile_plan(state, id, memories[id])}
@@ -122,7 +130,7 @@ defmodule Tactics.Rooms.Match do
     %{
       match
       | result: result,
-        memories: Map.new(hostile, fn {id, {_, memory}} -> {id, memory} end),
+        memories: Map.merge(memories, Map.new(hostile, fn {id, {_, memory}} -> {id, memory} end)),
         playback: Map.new(match.views, fn {side, _} -> {side, Sim.trace_view(state, result.trace, side)} end),
         turns: [%{plans: plans, hash: Sim.hash(result.state)} | turns]
     }
@@ -145,7 +153,7 @@ defmodule Tactics.Rooms.Match do
     |> Map.merge(%{turns: Enum.reverse(match.turns), outcome: outcome, build: build})
   end
 
-  def planning_payload(match, id, side, seconds_left) do
+  def planning_payload(match, id, side, seconds_left, step_ms) do
     %{views: %{^side => view}, drafts: drafts} = match
     own = drafts[id]
 
@@ -163,7 +171,8 @@ defmodule Tactics.Rooms.Match do
       preview: own && own.preview,
       team: team(view, id, drafts),
       ready: ready(match, side),
-      seconds_left: seconds_left
+      seconds_left: seconds_left,
+      step_ms: step_ms
     }
   end
 

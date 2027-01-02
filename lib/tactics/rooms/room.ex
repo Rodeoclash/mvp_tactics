@@ -31,8 +31,11 @@ defmodule Tactics.Rooms.Room do
       constants: constants,
       # By token
       players: %{},
+      # `%{id, side}`
+      bots: [],
+      # `%{id, kind}`
       hostiles: [],
-      # Players and hostiles share the numbers in the lobby. A match numbers them anew.
+      # Players, bots, and hostiles share the numbers in the lobby. A match numbers them anew.
       next_id: 1,
       last_outcome: nil,
       match: nil,
@@ -137,7 +140,7 @@ defmodule Tactics.Rooms.Room do
 
   defp snapshot(player, state) do
     %{match: match, settings: settings} = state
-    planning = {:planning, Match.planning_payload(match, player.char_id, player.side, seconds_left(state))}
+    planning = {:planning, planning_payload(player, state)}
 
     case Match.phase(match) do
       :planning -> [planning]
@@ -194,7 +197,7 @@ defmodule Tactics.Rooms.Room do
   defp act({:side, side}, player, %{match: nil} = state) when side in [:a, :b] do
     cond do
       player.side == side -> {:ok, state}
-      Enum.count(players(state), &(&1.side == side)) >= state.settings.team_size -> {{:error, :full}, state}
+      full?(side, state) -> {{:error, :full}, state}
       true -> {:ok, %{player | side: side} |> put_player(state) |> change_setup()}
     end
   end
@@ -207,6 +210,21 @@ defmodule Tactics.Rooms.Room do
       {:ok, state}
     else
       {{:error, :no_such_gun}, state}
+    end
+  end
+
+  defp act({:add_bot, side}, _player, %{match: nil} = state) when side in [:a, :b] do
+    %{bots: bots, next_id: id} = state
+
+    if full?(side, state),
+      do: {{:error, :full}, state},
+      else: {:ok, change_setup(%{state | bots: bots ++ [%{id: id, side: side}], next_id: id + 1})}
+  end
+
+  defp act({:remove_bot, id}, _player, %{match: nil} = state) do
+    case Enum.reject(state.bots, &(&1.id == id)) do
+      bots when bots == state.bots -> {:ok, state}
+      bots -> {:ok, change_setup(%{state | bots: bots})}
     end
   end
 
@@ -273,6 +291,10 @@ defmodule Tactics.Rooms.Room do
 
   ## The lobby
 
+  defp full?(side, state) do
+    Enum.count(players(state) ++ state.bots, &(&1.side == side)) >= state.settings.team_size
+  end
+
   # Ready is about the match as it was set up then.
   defp change_setup(state) do
     state = unready_all(state)
@@ -293,11 +315,12 @@ defmodule Tactics.Rooms.Room do
     end
   end
 
-  # Whether Ready from everybody is all that is missing.
+  # Whether Ready from everybody is all that is missing. Bots alone play no match.
   defp can_start?(state) do
-    sides = Enum.map(players(state), & &1.side)
+    players = Enum.map(players(state), & &1.side)
+    bots = Enum.map(state.bots, & &1.side)
     hostile = if state.hostiles == [], do: [], else: [:hostile]
-    nil not in sides and length(Enum.uniq(sides ++ hostile)) >= 2
+    players != [] and nil not in players and length(Enum.uniq(players ++ bots ++ hostile)) >= 2
   end
 
   defp announce_lobby(state, except \\ nil) do
@@ -313,6 +336,7 @@ defmodule Tactics.Rooms.Room do
           %{id: id, name: name, side: side, gun: gun, ready: ready, pid: pid} <- players(state),
           do: %{id: id, name: name, side: side, gun: gun, ready: ready, connected: pid != nil}
         ),
+      bots: Enum.map(state.bots, &Map.put(&1, :gun, Sim.default_gun(state.constants, :bot))),
       hostiles: Enum.map(state.hostiles, &Map.put(&1, :gun, Sim.default_gun(state.constants, &1.kind))),
       guns: Sim.guns(state.constants),
       can_start: can_start?(state),
@@ -323,16 +347,21 @@ defmodule Tactics.Rooms.Room do
   ## The match
 
   defp start_match(state) do
-    %{settings: settings, constants: constants, hostiles: hostiles} = state
+    %{settings: settings, constants: constants, bots: bots, hostiles: hostiles} = state
 
-    seated =
-      state
-      |> players()
-      |> Enum.sort_by(& &1.side)
-      |> Enum.with_index(1)
-      |> Enum.map(fn {player, char_id} -> %{player | char_id: char_id} end)
+    # The players of a squad come before its bots.
+    seats = (players(state) ++ bots) |> Enum.sort_by(& &1.side) |> Enum.with_index(1)
 
-    people = Enum.map(seated, &%{id: &1.char_id, side: &1.side, name: &1.name, gun: &1.gun})
+    people =
+      Enum.map(seats, fn
+        {%{token: _, side: side, name: name, gun: gun}, id} ->
+          %{id: id, side: side, kind: :player, name: name, gun: gun}
+
+        {%{side: side}, id} ->
+          %{id: id, side: side, kind: :bot, name: "Bot #{id}", gun: Sim.default_gun(constants, :bot)}
+      end)
+
+    players = for {%{token: token} = player, id} <- seats, into: %{}, do: {token, %{player | char_id: id}}
 
     match =
       Match.start(people, Enum.map(hostiles, & &1.kind),
@@ -342,7 +371,7 @@ defmodule Tactics.Rooms.Room do
         seed: :rand.uniform(0x100000000)
       )
 
-    begin_planning(%{state | players: Map.new(seated, &{&1.token, &1}), match: match})
+    begin_planning(%{state | players: players, match: match})
   end
 
   defp begin_planning(state) do
@@ -352,13 +381,15 @@ defmodule Tactics.Rooms.Room do
         seconds -> %{state | phase_timer: start_timer(:phase_over, seconds * 1000), deadline: now() + seconds * 1000}
       end
 
-    seconds_left = seconds_left(state)
+    for player <- players(state), do: send_to(player, :planning, planning_payload(player, state))
 
-    for player <- players(state) do
-      send_to(player, :planning, Match.planning_payload(state.match, player.char_id, player.side, seconds_left))
-    end
+    # With only bots left to fight, there is nobody to plan, and the match plays on by itself.
+    if Match.living(state.match) == [], do: resolve(state), else: state
+  end
 
-    state
+  defp planning_payload(player, state) do
+    %{match: match, settings: settings} = state
+    Match.planning_payload(match, player.char_id, player.side, seconds_left(state), settings.playback_step_ms)
   end
 
   defp seconds_left(%{deadline: nil}), do: nil
