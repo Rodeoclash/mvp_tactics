@@ -1,6 +1,15 @@
 import { AIM, aimAt, DOWN, stance } from "./poses";
-import type { Aim, Mark, Motion, Pawn, Scene, SceneCone, Way } from "./scene";
-import { clamp, headingOf, shortWay, smooth, Track } from "./tracks";
+import type {
+  Aim,
+  Mark,
+  Motion,
+  Pawn,
+  Scene,
+  SceneCone,
+  Sound,
+  Way,
+} from "./scene";
+import { clamp, headingOf, smooth, Track } from "./tracks";
 import type {
   GunId,
   OwnCharacter,
@@ -13,10 +22,8 @@ import type {
 
 // Times are in steps, as in tracks.ts.
 
-/** Between the end of the turn and its next beginning. */
-const REST = 1;
-/** At the end of the rest, to go back to how the turn begins. */
-const BACK = 0.4;
+/** That a figure takes to come up as it begins to walk its plan. */
+const APPEAR = 0.3;
 /** Before the end of a step that is pointed at, so that it is not the next one yet. */
 const MOMENT = 0.01;
 /** That a cone takes to look armed. */
@@ -27,8 +34,7 @@ const GHOSTLY = 0.6;
 const YOUR_COLOR = "#ffe14d";
 const TEAM_COLOR = "#4de1c8";
 /** How strongly the cones of the others in the squad are drawn. */
-export const TEAM_STRENGTH = 0.55;
-const SEES_COLOR = "#6fb7ff";
+const TEAM_STRENGTH = 0.55;
 
 /** What the board shows while nothing is played. */
 export interface Planned {
@@ -48,13 +54,13 @@ export interface Planned {
 }
 
 /**
- * Draws the squad's plans. All of them play again and again, in step with each other. Whoever
- * has a move walks it as a ghost of itself. A change of the player's own plan begins anew.
+ * Draws the squad's plans. Each plays once when it is new or has changed, and then stands as
+ * the turn will end. Whoever has a move walks it as a ghost of itself.
  */
 export class Plans {
   private readonly acts = new WeakMap<Preview, Act>();
-  private own = "";
-  private startedAt = 0;
+  /** By the id of the character: what was played last, and since when. */
+  private readonly played = new Map<number, { plan: string; since: number }>();
 
   scene(planned: Planned, now: number): Scene {
     const { planning, view, plans, hover } = planned;
@@ -63,9 +69,9 @@ export class Plans {
       for (const { id, alive, tile, cone } of view.own) {
         if (!alive || !cone) continue;
         const { tiles, progress, armed } = cone;
-        const you = id === planning.you;
-        const look = { filled: progress, armed: armed ? 1 : 0 };
-        scene.cones.push({ ...coneLook(you), from: tile, tiles, ...look });
+        const look = coneLook(id === planning.you, progress);
+        const isArmed = armed ? 1 : 0;
+        scene.cones.push({ ...look, from: tile, tiles, armed: isArmed });
       }
       return scene;
     }
@@ -73,52 +79,47 @@ export class Plans {
     const { own, probe, step } = plans;
     const previews = new Map(plans.team);
     if (own && planning.you !== null) previews.set(planning.you, own);
-    const time = this.timeOf(planned, now);
     const turn = planning.constants.steps_per_turn;
 
     for (const [id, preview] of previews) {
       const act = this.actOf(preview, turn);
       const you = id === planning.you;
+      const since = this.sinceOf(id, preview, view.turn, now);
+      const played = Math.min(turn, (now - since) / planning.step_ms);
+      const time = step === null ? played : step - MOMENT;
       scene.pawns = scene.pawns.map((pawn) =>
         pawn.id === id ? act.put(pawn, time) : pawn,
       );
-      if (act.changes && step === null) scene.playing = true;
+      if (played < act.lasts) scene.playing = true;
       scene.ways.push(...wayOf(preview, you ? "own" : "team"));
       const { cone, end } = preview;
       if (!cone) continue;
-      scene.cones.push({
-        ...coneLook(you),
-        from: end.tile,
-        tiles: cone.tiles,
-        ...act.coneAt(time),
-      });
+      const { filled, armed } = act.coneAt(time);
+      const look = coneLook(you, filled);
+      scene.cones.push({ ...look, from: end.tile, tiles: cone.tiles, armed });
     }
 
     scene.hover = hover;
     scene.spot = own?.steps.find((other) => other.step === step)?.tile ?? null;
-    scene.sounds = [
-      ...new Map(view.heard.map(({ tile }) => [tile.join(), tile])).values(),
-    ].map((tile) => ({ tile, spread: null }));
+    scene.sounds = soundsOf(view);
     addProbe(scene, planned);
     const shown = shownOf(own, probe?.reply);
-    if (shown) {
-      const { sees } = shown.end;
-      scene.tints.push({ tiles: sees, color: SEES_COLOR, alpha: 0.16 });
-      scene.marks.push(...chancesOf(shown, view, hover));
-    }
+    if (shown && hover) scene.marks.push(...chanceAt(hover, shown));
     return scene;
   }
 
-  private timeOf({ planning, view, plans }: Planned, now: number): number {
-    const { move, cone } = plans?.own ?? {};
-    const own = JSON.stringify([view.turn, move?.path, cone?.target]);
-    if (own !== this.own) {
-      this.own = own;
-      this.startedAt = now;
-    }
-    if (plans && plans.step !== null) return plans.step - MOMENT;
-    const round = planning.constants.steps_per_turn + REST;
-    return ((now - this.startedAt) / planning.step_ms) % round;
+  /** When the plan of somebody began to play: as its way or its aim became another one. */
+  private sinceOf(
+    id: number,
+    { move, cone }: Preview,
+    turn: number,
+    now: number,
+  ): number {
+    const plan = JSON.stringify([turn, move, cone?.target, cone?.from_step]);
+    const last = this.played.get(id);
+    if (last?.plan === plan) return last.since;
+    this.played.set(id, { plan, since: now });
+    return now;
   }
 
   private actOf(preview: Preview, turn: number): Act {
@@ -133,8 +134,8 @@ export class Plans {
 
 /** One plan, as a figure plays it. */
 class Act {
-  /** Whether there is anything to see in it. */
-  readonly changes: boolean;
+  /** Until when there is anything to see in it. */
+  readonly lasts: number;
   private readonly track: Track;
   private readonly opened: number[] = [];
   /** When the move ends, and when the cone is armed. */
@@ -144,7 +145,7 @@ class Act {
 
   constructor(
     private readonly preview: Preview,
-    private readonly turn: number,
+    turn: number,
   ) {
     const { start, move, steps, cone, end } = preview;
     this.track = new Track(start.tile, start.facing);
@@ -161,28 +162,25 @@ class Act {
     // If the move takes the whole turn, the aim begins in the next one.
     const aims = cone !== null && this.arrives < turn;
     this.aim = aims ? aimAt(end.tile, end.facing, cone.target, true) : DOWN;
-    this.changes = this.arrives > 0 || (cone !== null && this.armed > 0);
+    const walked = this.arrives > 0 ? this.arrives + AIM : 0;
+    const armed = cone && this.armed > 0 ? this.armed + AIM : 0;
+    this.lasts = Math.min(turn, Math.max(walked, armed));
   }
 
   put(pawn: Pawn, time: number): Pawn {
     const { track, preview, opened } = this;
     const { start, cone } = preview;
     const walks = this.arrives > 0;
-    const back = this.backAt(time);
-    const turned = cone?.kept
-      ? 1
-      : smooth((time - this.arrives) / AIM) * (1 - back);
+    const turned = cone?.kept ? 1 : smooth((time - this.arrives) / AIM);
     const aim = {
       weight: this.aim.weight * this.armedAt(time, AIM),
       twist: this.aim.twist * turned,
     };
-    const heading = track.headingAt(time);
     const motion: Motion = {
-      heading: heading + shortWay(headingOf(start.facing) - heading) * back,
+      heading: track.headingAt(time),
       twist: aim.twist,
       poses: stance(track, opened, aim, time, 0),
-      // A walk begins anew at another place than it ends, so the figure comes and goes.
-      alpha: walks ? GHOSTLY * smooth(time / BACK) * (1 - back) : 1,
+      alpha: walks ? GHOSTLY * smooth(time / APPEAR) : 1,
       flash: 0,
     };
     const at = track.at(time);
@@ -192,19 +190,12 @@ class Act {
   coneAt(time: number): Pick<SceneCone, "filled" | "armed"> {
     const { arm } = this.preview.gun;
     const filled = clamp((time - this.armed + arm) / arm);
-    const fades = this.changes ? 1 - this.backAt(time) : 1;
-    return { filled: filled * fades, armed: this.armedAt(time, ARMED) };
+    return { filled, armed: this.armedAt(time, ARMED) };
   }
 
   /** From 0 to 1, in the time that it takes to show. */
   private armedAt(time: number, over: number): number {
-    if (this.armed <= 0) return 1;
-    return smooth((time - this.armed) / over) * (1 - this.backAt(time));
-  }
-
-  /** How far it has gone back to the beginning. */
-  private backAt(time: number): number {
-    return smooth((time - this.turn - REST + BACK) / BACK);
+    return this.armed <= 0 ? 1 : smooth((time - this.armed) / over);
   }
 }
 
@@ -223,15 +214,33 @@ export function enemyName(
 }
 
 /** Of the cone and the way of somebody of the squad. */
-export function squadColor(you: boolean): string {
+function squadColor(you: boolean): string {
   return you ? YOUR_COLOR : TEAM_COLOR;
 }
 
-function coneLook(
+/** Those of the others in the squad are outlines only. */
+export function coneLook(
   you: boolean,
-): Pick<SceneCone, "color" | "alpha" | "flash" | "offered"> {
-  const alpha = you ? 1 : TEAM_STRENGTH;
-  return { color: squadColor(you), alpha, flash: 0, offered: false };
+  filled: number,
+): Pick<SceneCone, "color" | "alpha" | "flash" | "offered" | "filled"> {
+  return {
+    color: squadColor(you),
+    alpha: you ? 1 : TEAM_STRENGTH,
+    flash: 0,
+    offered: false,
+    filled: you ? filled : 0,
+  };
+}
+
+/** One for each tile, of the latest shot that was heard from there. */
+export function soundsOf({ heard, turn }: View): Sound[] {
+  const sounds = new Map<string, Sound>();
+  for (const { tile, turn: fired } of heard) {
+    const isOld = fired < turn - 1;
+    if (isOld && sounds.has(tile.join())) continue;
+    sounds.set(tile.join(), { tile, spread: null, isOld });
+  }
+  return [...sounds.values()];
 }
 
 /** What a click would change, beside the plan as it is. What is refused, the pointer shows. */
@@ -260,8 +269,8 @@ function addProbe(scene: Scene, { plans }: Planned): void {
 }
 
 /**
- * Whose sight and chances are shown: those from where the ghost stands. What a click would do
- * counts if it leaves the character there, or if there is no plan yet.
+ * Whose chance is shown: the one from where the ghost stands. What a click would do counts if
+ * it leaves the character there, or if there is no plan yet.
  */
 function shownOf(
   own: Preview | null,
@@ -274,16 +283,10 @@ function shownOf(
   return stays || empty ? preview : own;
 }
 
-/** Chances to hit the enemies in sight, and whoever would be under the mouse. */
-function chancesOf({ end }: Preview, view: View, hover: Tile | null): Mark[] {
-  const tiles = view.enemies.map(({ tile }) => tile);
-  if (hover && !tiles.some((tile) => tile.join() === hover.join())) {
-    tiles.push(hover);
-  }
-  return tiles.flatMap((tile) => {
-    const chance = end.chances.find(([x, y]) => x === tile[0] && y === tile[1]);
-    return chance ? [{ tile, text: `${chance[2]}%`, color: "#ffffff" }] : [];
-  });
+/** To hit whoever would be there. */
+function chanceAt(tile: Tile, { end }: Preview): Mark[] {
+  const chance = end.chances.find(([x, y]) => x === tile[0] && y === tile[1]);
+  return chance ? [{ tile, text: `${chance[2]}%`, color: "#ffffff" }] : [];
 }
 
 function wayOf({ start, move }: Preview, kind: Way["kind"]): Way[] {
@@ -314,10 +317,10 @@ function sceneOf(view: View, planning: PlanningEvent): Scene {
     map: view.map,
     turn: view.turn,
     doors: view.doors,
+    glass: view.glass,
     visible: view.visible,
     squad: side,
     maxHealth: planning.max_health,
-    tints: [],
     cones: [],
     pawns: [
       ...view.own

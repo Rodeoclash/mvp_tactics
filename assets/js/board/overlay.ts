@@ -16,8 +16,15 @@ const TRAIL_WIDTH = 0.34;
 const TRAIL_ARROWS = 0.7;
 /** In tiles. Of the mark where somebody really stands whose plan is walked. */
 const PLACE = 0.36;
-/** In tiles. Of the ring of a shot that was heard: as it begins, when it has spread, and as it stays. */
-const SOUND = { first: 0.3, last: 3, stays: [0.45, 0.8] };
+/** In tiles. Of the rings of a shot that was heard: as they begin, and when they have spread. */
+const SPREADING = { first: 0.3, last: 5 };
+/** How much later each of them sets off, next to the time that all take together. */
+const LATER = [0, 0.18, 0.36];
+/** In tiles. Of the mark that stays: a disc, and rings around it. */
+const STAYING = { disc: 0.28, rings: [0.55, 0.9] };
+/** How strongly that is drawn, and what is left of it in the turn after. */
+const SOUND_ALPHA = 0.95;
+const OLDER = 0.4;
 /** How strongly the ways of plans are drawn. */
 const WAYS: Record<Way["kind"], number> = { own: 0.8, team: 0.5, offered: 0.6 };
 
@@ -223,22 +230,29 @@ function circle(
 function drawSound(
   context: CanvasRenderingContext2D,
   eye: Eye,
-  { tile, spread }: Sound,
+  { tile, spread, isOld }: Sound,
 ): void {
   context.strokeStyle = SOUND_COLOR;
+  context.fillStyle = SOUND_COLOR;
   if (spread === null) {
-    context.globalAlpha = 0.55;
-    context.lineWidth = 2;
-    for (const radius of SOUND.stays) {
+    context.globalAlpha = SOUND_ALPHA * (isOld ? OLDER : 1);
+    context.lineWidth = isOld ? 2 : 3.5;
+    circle(context, eye, tile, STAYING.disc);
+    context.fill();
+    for (const radius of STAYING.rings) {
       circle(context, eye, tile, radius);
       context.stroke();
     }
   } else {
-    context.globalAlpha = 1 - spread * spread;
-    context.lineWidth = 5 - 3 * spread;
-    const { first, last } = SOUND;
-    circle(context, eye, tile, first + (last - first) * Math.sqrt(spread));
-    context.stroke();
+    const { first, last } = SPREADING;
+    for (const later of LATER) {
+      const part = (spread - later) / (1 - Math.max(...LATER));
+      if (part <= 0 || part >= 1) continue;
+      context.globalAlpha = 1 - part * part;
+      context.lineWidth = 7 - 4 * part;
+      circle(context, eye, tile, first + (last - first) * Math.sqrt(part));
+      context.stroke();
+    }
   }
   context.globalAlpha = 1;
 }

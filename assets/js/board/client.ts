@@ -32,6 +32,8 @@ const SCROLL_KEYS: Record<string, [number, number]> = {
 };
 /** Pixels that the mouse may move in a right click. More is a drag. */
 const CLICK_SLACK = 5;
+/** Pixels from an edge of the window in which the pointer scrolls. */
+const SCROLL_EDGE = 24;
 /** For each pixel of the wheel. */
 const ZOOM_SPEED = 0.0015;
 /** Pixels of a wheel that counts in lines. */
@@ -88,6 +90,8 @@ export class BoardClient {
   private dragged = 0;
   /** Keys that are down and scroll. */
   private readonly scrolling = new Set<string>();
+  /** Which way the pointer scrolls, at an edge of the window. */
+  private edge: [number, number] = [0, 0];
 
   private phase: Phase = "waiting";
   private planning: PlanningEvent | null = null;
@@ -184,6 +188,11 @@ export class BoardClient {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.onBlur);
+    window.addEventListener("pointermove", this.onWindowPointerMove);
+    document.documentElement.addEventListener(
+      "pointerleave",
+      this.onWindowPointerLeave,
+    );
     window.__board = {
       tileCenter: (x, y) => this.tileCenter(x, y),
       isStill: () => !this.viewMoves,
@@ -203,6 +212,11 @@ export class BoardClient {
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.onBlur);
+    window.removeEventListener("pointermove", this.onWindowPointerMove);
+    document.documentElement.removeEventListener(
+      "pointerleave",
+      this.onWindowPointerLeave,
+    );
     this.stage.destroy();
     this.minimap.remove();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -316,16 +330,42 @@ export class BoardClient {
 
   private readonly onBlur = (): void => {
     this.scrolling.clear();
+    this.edge = [0, 0];
     this.steer();
   };
 
+  /** Over a box of the page, it is there for what is in the box. */
+  private readonly onWindowPointerMove = (event: PointerEvent): void => {
+    const { clientX: x, clientY: y, target } = event;
+    const onBox = target instanceof Element && target.closest("[data-hud]");
+    const scrolls = !onBox && !this.dragging && document.hasFocus();
+    const way = (at: number, end: number) =>
+      Number(at >= end - SCROLL_EDGE) - Number(at < SCROLL_EDGE);
+    this.scrollAtEdge(
+      scrolls
+        ? [way(x, window.innerWidth), way(y, window.innerHeight)]
+        : [0, 0],
+    );
+  };
+
+  private readonly onWindowPointerLeave = (): void => {
+    this.scrollAtEdge([0, 0]);
+  };
+
+  private scrollAtEdge(edge: [number, number]): void {
+    if (edge.join() === this.edge.join()) return;
+    this.edge = edge;
+    this.steer();
+  }
+
+  /** The keys and the pointer together are no faster than either. */
   private steer(): void {
-    let [dx, dy] = [0, 0];
+    let [dx, dy] = this.edge;
     for (const key of this.scrolling) {
       dx += SCROLL_KEYS[key][0];
       dy += SCROLL_KEYS[key][1];
     }
-    this.eye.steer(dx, dy);
+    this.eye.steer(Math.sign(dx), Math.sign(dy));
     this.viewMoves = true;
     this.requestDraw();
   }

@@ -1,5 +1,6 @@
 import {
   BoxGeometry,
+  type BufferGeometry,
   Color,
   EdgesGeometry,
   Group,
@@ -9,6 +10,8 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { blockAt } from "./furniture";
 import { lineColor, opacityOf } from "./panes";
 import { LEVEL_HEIGHT, type SceneDoor } from "./scene";
 import type { Door, GameMap, TileType } from "./wire";
@@ -69,6 +72,7 @@ export class Doors {
 class Leaf {
   readonly group = new Group();
   private readonly hinge = new Group();
+  private readonly posts: BufferGeometry;
   private readonly frame = new MeshLambertMaterial();
   private readonly leaf = new MeshLambertMaterial();
   private readonly handle = new MeshBasicMaterial();
@@ -91,25 +95,8 @@ class Leaf {
     const across = blocks(map, x - 1, y) && blocks(map, x + 1, y);
     this.group.rotation.y = across ? 0 : Math.PI / 2;
 
-    const post = 0.5 - POST / 2;
-    this.add(
-      this.group,
-      this.frame,
-      [POST, tall, DEPTH],
-      [-post, tall / 2, FACE],
-    );
-    this.add(
-      this.group,
-      this.frame,
-      [POST, tall, DEPTH],
-      [post, tall / 2, FACE],
-    );
-    this.add(
-      this.group,
-      this.frame,
-      [1, POST, DEPTH],
-      [0, tall - POST / 2, FACE],
-    );
+    this.posts = frameOf(tall);
+    this.group.add(new Mesh(this.posts, this.frame));
 
     // Of two doors side by side, each hangs on the wall and not on the other one. After
     // the turn of a door along y, its own x goes against y.
@@ -120,19 +107,9 @@ class Leaf {
     this.hinge.position.set(this.way * (width / 2), 0, FACE);
     this.group.add(this.hinge);
     const middle = (-this.way * width) / 2;
-    this.add(
-      this.hinge,
-      this.leaf,
-      [width, high, THICK],
-      [middle, high / 2, 0],
-    );
+    this.add(this.leaf, [width, high, THICK], [middle, high / 2, 0]);
     const grip = -this.way * (width - 0.12);
-    this.add(
-      this.hinge,
-      this.handle,
-      [0.05, 0.2, THICK + 0.06],
-      [grip, 0.5 * high, 0],
-    );
+    this.add(this.handle, [0.05, 0.2, THICK + 0.06], [grip, 0.5 * high, 0]);
   }
 
   show(turned: number, light: number, clear: number): void {
@@ -153,13 +130,14 @@ class Leaf {
   }
 
   dispose(): void {
+    this.posts.dispose();
     for (const material of [this.frame, this.leaf, this.handle, this.line]) {
       material.dispose();
     }
   }
 
+  /** To what swings. */
   private add(
-    to: Group,
     material: MeshLambertMaterial | MeshBasicMaterial,
     size: [number, number, number],
     at: [number, number, number],
@@ -169,14 +147,18 @@ class Leaf {
     box.position.set(...at);
     // Those of the frame would be lost in those of the walls beside it.
     if (material === this.leaf) box.add(new LineSegments(EDGES, this.line));
-    to.add(box);
+    this.hinge.add(box);
   }
 }
 
-/** The type of what stands on a tile of the lowest level, if anything does. */
-function blockAt(map: GameMap, x: number, y: number): TileType | null {
-  const kind = map.palette[map.levels[0][y]?.[x] ?? ""];
-  return kind?.object ? map.types[kind.object] : null;
+/** Two posts and what lies on them. */
+function frameOf(tall: number): BufferGeometry {
+  const post = 0.5 - POST / 2;
+  return mergeGeometries([
+    new BoxGeometry(POST, tall, DEPTH).translate(-post, tall / 2, FACE),
+    new BoxGeometry(POST, tall, DEPTH).translate(post, tall / 2, FACE),
+    new BoxGeometry(1, POST, DEPTH).translate(0, tall - POST / 2, FACE),
+  ]);
 }
 
 /** A wall, or another door. */

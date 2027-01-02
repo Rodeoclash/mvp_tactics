@@ -1,4 +1,4 @@
-import { ARMED, enemyName, nameOf, squadColor, TEAM_STRENGTH } from "./plans";
+import { ARMED, coneLook, enemyName, nameOf, soundsOf } from "./plans";
 import { AIM, aimAt, aimBetween, blend, DOWN, stance, swell } from "./poses";
 import type {
   Aim,
@@ -9,6 +9,7 @@ import type {
   Scene,
   SceneCone,
   SceneDoor,
+  SceneGlass,
   Sound,
 } from "./scene";
 import { clamp, headingOf, smooth, Track } from "./tracks";
@@ -46,8 +47,10 @@ const DRAIN = 0.25;
 /** That doors, light, and cones take to change. */
 const CHANGE = 0.5;
 const MARK = 1;
-/** That the ring of a shot that is heard takes to spread. */
-const SPREAD = 1.3;
+/** That the rings of a shot that is heard take to spread. */
+const SPREAD = 3.5;
+/** That a pane takes to fall once a shot has reached it. */
+const FALLING = 0.3;
 /** That everything takes to come to rest after the last step. */
 const REST = 1;
 
@@ -87,6 +90,8 @@ interface Actor {
 /** A recording that is being played, or has been played to its end. */
 export class Playback {
   private readonly actors: Actor[];
+  /** By its tile, when a shot reaches a pane and breaks it. */
+  private readonly breaks: Map<string, number>;
 
   constructor(
     readonly recording: Recording,
@@ -94,6 +99,15 @@ export class Playback {
     private readonly startedAt: number,
   ) {
     this.actors = [...squadOf(recording), ...enemiesOf(recording)];
+    this.breaks = new Map(
+      recording.action.steps.flatMap(({ shots }, index) =>
+        shots.flatMap((shot) =>
+          shot.broke
+            ? [[shot.broke.join(), index + FIRE + travelOf(shot)] as const]
+            : [],
+        ),
+      ),
+    );
   }
 
   isOver(now: number): boolean {
@@ -168,11 +182,11 @@ export class Playback {
       map: before.view.map,
       turn,
       doors: doorsOf(step, last, change),
+      glass: step.glass.map((pane) => this.glassAt(pane, time)),
       visible: step.visible,
       fading: { tiles: last.visible, part: change },
       squad,
       maxHealth: before.max_health,
-      tints: [],
       cones: conesOf(step, last, time - index, before.you),
       pawns,
       bodies,
@@ -259,21 +273,41 @@ export class Playback {
     });
   }
 
+  /** One that a shot breaks stands until the shot is there. */
+  private glassAt(pane: SceneGlass, time: number): SceneGlass {
+    const at = this.breaks.get(pane.tile.join());
+    if (!pane.broken || at === undefined) return pane;
+    if (time < at) return { ...pane, broken: false };
+    return { ...pane, fallen: clamp((time - at) / FALLING) };
+  }
+
+  /** Those of the turn before, which are old by now, and those of this one as they are fired. */
   private sounds(time: number): Sound[] {
-    return this.recording.action.steps.flatMap(({ heard }, index) => {
+    const sounds = new Map<string, Sound>();
+    for (const sound of soundsOf(this.recording.before.view)) {
+      if (!sound.isOld)
+        sounds.set(sound.tile.join(), { ...sound, isOld: true });
+    }
+    const rings: Sound[] = [];
+    for (const [index, { heard }] of this.recording.action.steps.entries()) {
       const spread = (time - index - FIRE) / SPREAD;
-      if (spread < 0 || spread >= 1) return [];
-      return heard.map(({ tile }) => ({ tile, spread }));
-    });
+      if (spread < 0) break;
+      for (const { tile } of heard) {
+        sounds.set(tile.join(), { tile, spread: null, isOld: false });
+        if (spread < 1) rings.push({ tile, spread, isOld: false });
+      }
+    }
+    return [...sounds.values(), ...rings];
   }
 
   /** The chances that the squad's shots had, in the colour of what came of them. */
   private marks(time: number): Mark[] {
     return this.recording.action.steps.flatMap(({ shots }, index) =>
       shots.flatMap((shot) => {
-        const { to, hit, pct } = shot;
+        const { to, hit, pct, broke } = shot;
         const age = time - index - FIRE - travelOf(shot);
-        if (!to || pct === null || age < 0 || age >= MARK) return [];
+        // What hits a pane rolls nothing.
+        if (!to || broke || pct === null || age < 0 || age >= MARK) return [];
         const color = hit ? "#ff5c5c" : "#d5dae3";
         return [{ tile: to, text: `${pct}%`, color }];
       }),
@@ -514,8 +548,7 @@ function conesOf(
   return step.own.flatMap(({ id, tile, alive, cone, did }) => {
     const was = last.own.find((other) => other.id === id);
     const before = was?.cone ?? null;
-    const color = squadColor(id === you);
-    const strength = id === you ? 1 : TEAM_STRENGTH;
+    const look = (filled: number) => coneLook(id === you, filled);
     // That of somebody who dies stays until the shot lands.
     const change = smooth((alive ? into : into - HURT) / CHANGE);
     const fires = step.shots.some(({ shooter }) => shooter === id);
@@ -524,15 +557,14 @@ function conesOf(
     const stays = cone !== null && before?.target.join() === cone.target.join();
     const shown: SceneCone[] = [];
     if (was && before && !stays && change < 1) {
+      const faded = look(before.progress);
       shown.push({
+        ...faded,
         from: was.tile,
         tiles: before.tiles,
-        color,
-        filled: before.progress,
         armed: before.armed ? 1 : 0,
-        alpha: strength * (1 - change),
+        alpha: faded.alpha * (1 - change),
         flash,
-        offered: false,
       });
     }
     if (cone) {
@@ -542,15 +574,14 @@ function conesOf(
       const filled = goesOn ? before.progress : 0;
       const wasArmed = goesOn && before.armed ? 1 : 0;
       const part = smooth(into / ARMED);
+      const own = look(filled + (cone.progress - filled) * clamp(into));
       shown.push({
+        ...own,
         from: tile,
         tiles: cone.tiles,
-        color,
-        filled: filled + (cone.progress - filled) * clamp(into),
         armed: wasArmed + ((cone.armed ? 1 : 0) - wasArmed) * part,
-        alpha: strength * (stays ? 1 : change),
+        alpha: own.alpha * (stays ? 1 : change),
         flash,
-        offered: false,
       });
     }
     return shown;

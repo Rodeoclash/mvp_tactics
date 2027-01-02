@@ -4,6 +4,7 @@ import type {
   Door,
   GameMap,
   Ghost,
+  Glass,
   GunId,
   Kind,
   Shot,
@@ -80,6 +81,11 @@ export interface SceneDoor extends Door {
   swing?: number;
 }
 
+/** A broken pane without `fallen` lies on the floor already. Until then it goes from 0 to 1. */
+export interface SceneGlass extends Glass {
+  fallen?: number;
+}
+
 /** A shot on its way, or just landed. Times are in steps. */
 export interface Flight extends Shot {
   /** Since it was fired. */
@@ -88,18 +94,12 @@ export interface Flight extends Shot {
   travel: number;
 }
 
-export interface Tint {
-  tiles: Tile[];
-  color: string;
-  alpha: number;
-}
-
 export interface SceneCone {
   /** Where whoever aims it stands. */
   from: Tile;
   tiles: Tile[];
   color: string;
-  /** How far it is filled, from there outwards, from 0 to 1. */
+  /** How far it is filled, from there outwards, from 0 to 1. At 0 it is an outline. */
   filled: number;
   /** From 0, arming, to 1, armed. */
   armed: number;
@@ -114,8 +114,10 @@ export interface SceneCone {
 /** A shot that was heard and whose shooter was not seen. */
 export interface Sound {
   tile: Tile;
-  /** How far its ring has spread, from 0 to 1. Null is the faint ring that stays. */
+  /** How far its rings have spread, from 0 to 1. Null is the mark that stays. */
   spread: number | null;
+  /** It is from the turn before the last one. */
+  isOld: boolean;
 }
 
 export interface Way {
@@ -137,14 +139,12 @@ export interface Scene {
   map: GameMap;
   turn: number;
   doors: SceneDoor[];
+  glass: SceneGlass[];
   visible: Tile[];
   /** What was in sight a moment ago, and how far its light has gone, from 0 to 1. */
   fading?: { tiles: Tile[]; part: number };
   squad: Side;
   maxHealth: number;
-  /** Later ones lie over earlier ones. */
-  tints: Tint[];
-  /** Over all tints. */
   cones: SceneCone[];
   pawns: Pawn[];
   bodies: SceneBody[];

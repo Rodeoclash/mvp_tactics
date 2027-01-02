@@ -60,11 +60,13 @@ export class Minimap {
     context.fillRect(0, 0, this.width, this.height);
 
     this.drawTiles(scene);
-    for (const { tile } of scene.sounds) {
+    for (const { tile, isOld } of scene.sounds) {
       this.trace(circle(tile));
+      context.globalAlpha = isOld ? 0.5 : 1;
       context.fillStyle = SOUND_COLOR;
       context.fill();
     }
+    context.globalAlpha = 1;
     for (const { tile, side } of scene.ghosts) {
       this.trace(circle(tile));
       context.strokeStyle = SIDE_COLORS[side];
@@ -89,12 +91,15 @@ export class Minimap {
     context.stroke();
   }
 
-  private drawTiles({ map, visible, doors }: Scene): void {
+  private drawTiles({ map, visible, doors, glass }: Scene): void {
     const { context } = this;
     const lit = tileSet(map, visible);
     const open = tileSet(
       map,
-      doors.filter((door) => door.open).map(({ tile }) => tile),
+      [
+        ...doors.filter((door) => door.open),
+        ...glass.filter(({ broken }) => broken),
+      ].map(({ tile }) => tile),
     );
     for (let y = 0; y < map.height; y++) {
       for (let x = 0; x < map.width; x++) {

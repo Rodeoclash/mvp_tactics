@@ -95,13 +95,22 @@ export interface Door {
   open: boolean;
 }
 
+export interface Glass {
+  tile: Tile;
+  broken: boolean;
+}
+
 export interface TileType {
   /** In quarters of a level. */
   height: number;
   colour: string;
+  /** Of its file in `/models/office`. Null is a plain box. */
+  model: string | null;
   walk: boolean;
   see: boolean;
   cover: boolean;
+  /** Glass: it stops shots until one breaks it. */
+  breaks: boolean;
 }
 
 export interface GameMap {
@@ -140,8 +149,9 @@ export interface View {
   ghosts: Ghost[];
   trails: { id: number; side: Side; pieces: Tile[][] }[];
   bodies: Body[];
-  /** Shots of the turn before whose shooter was not seen. */
-  heard: { tile: Tile; step: number }[];
+  /** Shots of the last two turns whose shooter was not seen, and the turn of each. */
+  heard: { tile: Tile; step: number; turn: number }[];
+  glass: Glass[];
   doors: Door[];
   visible: Tile[];
 }
@@ -155,6 +165,8 @@ export interface Shot {
   target: number | null;
   hit: boolean | null;
   pct: number | null;
+  /** The pane that it broke, and went no further than. */
+  broke: Tile | null;
 }
 
 export interface StepView {
@@ -168,6 +180,7 @@ export interface StepView {
   enemies: (Enemy & { from: Tile | null })[];
   shots: Shot[];
   heard: { tile: Tile }[];
+  glass: Glass[];
   deaths: Omit<Body, "kind">[];
   ghosts: Ghost[];
   bodies: Body[];

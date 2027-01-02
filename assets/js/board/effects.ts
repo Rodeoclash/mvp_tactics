@@ -19,6 +19,7 @@ const CHEST = 0.62 * FIGURE_HEIGHT;
 const MUZZLE_FLASH = 0.16;
 const BURST = 0.4;
 const PUFF = 0.7;
+const SHATTER = 0.9;
 /** What the tracers of a gun look like. */
 interface Tracer {
   /** In tiles. */
@@ -40,8 +41,9 @@ const ASIDE = 0.33;
 const BEAM = new BoxGeometry(1, 1, 1).translate(0, 0, -0.5);
 const DISC = new CircleGeometry(1, 20);
 const STAR = new ShapeGeometry(starOf(7));
+const SPLINTER = new CircleGeometry(1, 3);
 
-/** What shots look like: a flash, a tracer, and a burst or a puff where they land. */
+/** What shots look like: a flash, a tracer, and a burst, a puff, or splinters where they land. */
 export class Effects {
   readonly group = new Group();
   private readonly pool: Mesh<BufferGeometry, MeshBasicMaterial>[] = [];
@@ -58,7 +60,7 @@ export class Effects {
   }
 
   private fly(
-    { shooter, gun, from, to, target, hit, age, travel }: Flight,
+    { shooter, gun, from, to, target, hit, broke, age, travel }: Flight,
     scene: Scene,
     camera: Camera,
     muzzleOf: (id: number) => Vector3 | null,
@@ -73,9 +75,9 @@ export class Effects {
     }
     if (!to) return;
 
-    const end = hit
-      ? above(placeOf(scene, target) ?? to, CHEST)
-      : above(to, 0.08).add(asideOf(from, to));
+    let end = above(to, 0.08).add(asideOf(from, to));
+    if (hit) end = above(placeOf(scene, target) ?? to, CHEST);
+    if (broke) end = above(broke, CHEST);
     if (start && age < travel) {
       const look = gun ? TRACERS[gun] : SMG;
       this.tracers(start, end, age / travel, look);
@@ -88,6 +90,8 @@ export class Effects {
       const size = 0.2 + 0.25 * Math.sqrt(part);
       this.sprite(STAR, "#ff4a3d", end, size, 1 - part, camera);
       this.sprite(STAR, "#fff1c9", end, 0.55 * size, 1 - part, camera);
+    } else if (broke) {
+      this.shatter(end, landed / SHATTER, camera);
     } else {
       const part = landed / PUFF;
       if (part >= 1) return;
@@ -99,6 +103,24 @@ export class Effects {
         const grown = size * (0.5 + 0.8 * Math.sqrt(part));
         this.sprite(DISC, "#c3c9d4", at, grown, 0.75 * (1 - part), camera);
       }
+    }
+  }
+
+  /** Splinters fly apart from where the shot went in, and fall. */
+  private shatter(from: Vector3, part: number, camera: Camera): void {
+    if (part >= 1) return;
+    const flash = clamp(1 - 4 * part);
+    if (flash > 0) this.sprite(STAR, "#ffffff", from, 0.45, flash, camera);
+    for (let splinter = 0; splinter < SPLINTERS; splinter++) {
+      // By the golden angle, so that no two go the same way.
+      const angle = splinter * 2.4;
+      const reach = (0.35 + 0.09 * (splinter % 7)) * Math.sqrt(part);
+      const at = from.clone();
+      at.x += reach * Math.cos(angle);
+      at.z += reach * Math.sin(angle);
+      at.y += 0.5 * Math.sin(splinter) * (1 - part) - CHEST * part * part;
+      const size = 0.05 + 0.02 * (splinter % 4);
+      this.sprite(SPLINTER, "#d8f3ff", at, size, 1 - part * part, camera);
     }
   }
 
@@ -172,6 +194,9 @@ const BEAMS: [number, string, number][] = [
   [0.09, "#ffb52e", 0.45],
   [0.035, "#fff7d6", 1],
 ];
+
+/** That fly off a pane. */
+const SPLINTERS = 18;
 
 /** To the side, up, and how big. */
 const PUFFS: [number, number, number][] = [

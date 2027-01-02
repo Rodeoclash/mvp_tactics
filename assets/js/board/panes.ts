@@ -16,13 +16,11 @@ const CLEAR = 0.28;
 const BRIGHTER = 1.9;
 
 /** Whether a block like this one stands next to it, so far to the right and down. */
-export type Joins = (dx: number, dy: number) => boolean;
+type Joins = (dx: number, dy: number) => boolean;
 
-/** A block that can be seen through. Blocks side by side have one outline together. */
+/** A block that can be seen through. */
 export class Pane {
   readonly group = new Group();
-  private readonly sides: BufferGeometry;
-  private readonly outline: BufferGeometry;
   // It never hides anything, whatever is drawn first.
   private readonly glass = new MeshLambertMaterial({
     transparent: true,
@@ -30,13 +28,19 @@ export class Pane {
   });
   private readonly line = new LineBasicMaterial({ transparent: true });
 
-  constructor(joins: Joins) {
-    this.sides = sidesOf(joins);
-    this.outline = outlineOf(joins);
+  constructor(
+    private readonly sides: BufferGeometry,
+    private readonly outline: BufferGeometry,
+  ) {
     this.group.add(
-      new Mesh(this.sides, this.glass),
-      new LineSegments(this.outline, this.line),
+      new Mesh(sides, this.glass),
+      new LineSegments(outline, this.line),
     );
+  }
+
+  /** A plain box. Those that stand side by side have one outline together. */
+  static ofBox(joins: Joins): Pane {
+    return new Pane(sidesOf(joins), outlineOf(joins));
   }
 
   /** `clear` is how far it is on its way to being clear, from 0 to 1. */
@@ -47,6 +51,7 @@ export class Pane {
     this.line.opacity = clear;
   }
 
+  /** Three.js takes up a geometry again that is still drawn somewhere else. */
   dispose(): void {
     this.sides.dispose();
     this.outline.dispose();
