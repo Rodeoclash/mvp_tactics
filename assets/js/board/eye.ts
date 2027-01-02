@@ -12,6 +12,8 @@ export interface Point {
 export interface Area {
   width: number;
   height: number;
+  /** Of the height, how much lies under the box at the bottom. */
+  covered: number;
 }
 
 const ELEVATION = (40 * Math.PI) / 180;
@@ -42,7 +44,7 @@ export class Eye {
   private readonly target = new Vector3();
   private readonly raycaster = new Raycaster();
   private readonly ground = new Plane(new Vector3(0, 1, 0), 0);
-  private area: Area = { width: 1, height: 1 };
+  private area: Area = { width: 1, height: 1, covered: 0 };
   private map = { width: 1, height: 1, levels: 1 };
   private quarter = 0;
   /** The quarter turns that are shown, while it turns to others. */
@@ -145,10 +147,6 @@ export class Eye {
     return this.scale;
   }
 
-  showsAll(): boolean {
-    return this.scale <= this.fitting();
-  }
-
   /** Where a point of the board is on the canvas. */
   project(x: number, y: number, height = 0): Point {
     const { width, height: tall } = this.area;
@@ -242,10 +240,10 @@ export class Eye {
   }
 
   private isInView([x, y]: Tile): boolean {
-    const { width, height } = this.area;
+    const { width, height, covered } = this.area;
     const at = this.project(x + 0.5, y + 0.5);
     const across = at.x / width;
-    const down = at.y / height;
+    const down = at.y / (height - covered);
     return Math.min(across, 1 - across, down, 1 - down) > EDGE;
   }
 
@@ -268,13 +266,13 @@ export class Eye {
     this.update();
   }
 
-  /** The scale at which the whole map is in view. */
+  /** The scale at which the whole map is in view, above the box at the bottom. */
   private fitting(): number {
-    const { width, height } = this.area;
+    const { width, height, covered } = this.area;
     const across = (this.map.width + this.map.height) * Math.SQRT1_2;
     const rise = this.map.levels * LEVEL_HEIGHT * Math.cos(ELEVATION);
     const down = across * Math.sin(ELEVATION) + 2 * rise;
-    return Math.min(CLOSE, width / across, height / down);
+    return Math.min(CLOSE, width / across, (height - covered) / down);
   }
 
   private update(): void {
@@ -285,11 +283,13 @@ export class Eye {
     target.x = Math.min(map.width, Math.max(0, target.x));
     target.z = Math.min(map.height, Math.max(0, target.z));
 
-    const { width, height } = this.area;
+    // What it looks at is in the middle of what the box leaves free.
+    const { width, height, covered } = this.area;
+    const above = (height - covered) / 2;
     camera.left = -width / 2 / this.scale;
     camera.right = width / 2 / this.scale;
-    camera.top = height / 2 / this.scale;
-    camera.bottom = -height / 2 / this.scale;
+    camera.top = above / this.scale;
+    camera.bottom = (above - height) / this.scale;
     camera.updateProjectionMatrix();
 
     const angle = ((1 + 2 * this.turned) * Math.PI) / 4;

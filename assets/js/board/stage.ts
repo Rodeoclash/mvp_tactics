@@ -35,9 +35,9 @@ const FLOOR_WIDTH = 0.96;
 const FLOOR_DEPTH = 0.1;
 /** Milliseconds in which a block that would hide somebody turns clear. */
 const CLEARING = 180;
-/** How much of its colour a cone puts on the ground: while it arms, armed, and as it fires. */
-const ARMING = 0.13;
-const ARMED = 0.38;
+/** How much of its colour a cone puts on the ground that it fills: arming, armed, and as it fires. */
+const ARMING = 0.24;
+const ARMED = 0.42;
 const FIRING = 0.8;
 
 interface Box {
@@ -188,7 +188,7 @@ class Layout {
     const tints = new Map<number, { color: Color; alpha: number }[]>();
     for (const { tiles, color, alpha } of [
       ...scene.tints,
-      ...scene.cones.map(tintOf),
+      ...scene.cones.flatMap(tintsOf),
     ]) {
       const tint = { color: new Color(color), alpha };
       for (const index of tileSet(map, tiles)) {
@@ -348,13 +348,17 @@ function targetsOf(scene: Scene): Tile[] {
   ];
 }
 
-function tintOf({ tiles, color, armed, alpha, flash }: SceneCone): Tint {
+/** One for each tile, because it fills from whoever aims it outwards. */
+function tintsOf(cone: SceneCone): Tint[] {
+  const { from, tiles, color, filled, armed, alpha, flash } = cone;
   const steady = ARMING + (ARMED - ARMING) * armed;
-  return {
-    tiles,
-    color,
-    alpha: alpha * (steady + (FIRING - steady) * flash),
-  };
+  const full = alpha * (steady + (FIRING - steady) * flash);
+  const far = tiles.map(([x, y]) => Math.hypot(x - from[0], y - from[1]));
+  const front = filled * Math.max(...far);
+  return tiles.flatMap((tile, index) => {
+    const part = clamp(front - far[index] + 1);
+    return part > 0 ? [{ tiles: [tile], color, alpha: full * part }] : [];
+  });
 }
 
 const BOX = new BoxGeometry();

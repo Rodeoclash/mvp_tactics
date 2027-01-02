@@ -4,6 +4,7 @@ export type Tile = [number, number];
 /** Each of them -1, 0, or 1, and never both 0. */
 export type Direction = [number, number];
 export type Side = "a" | "b" | "hostile";
+export type Kind = "player" | "bot" | "sentry" | "patrol" | "hunter";
 
 export type GunId = "shotgun" | "smg" | "rifle";
 
@@ -16,6 +17,8 @@ export interface Gun {
   arm: number;
   cycle: number;
   damage: number;
+  /** Tiles away that a shot is heard. */
+  loud: number;
 }
 
 /** Without either, a cone that is up stays up. */
@@ -43,6 +46,8 @@ export interface PreviewCone {
   from_step: number;
   /** Whether it is the one that was up before. */
   kept: boolean;
+  /** Whether no aim was given, and the move aims ahead. */
+  ahead: boolean;
 }
 
 export interface Preview {
@@ -68,10 +73,13 @@ export interface Cone {
   target: Tile;
   tiles: Tile[];
   armed: boolean;
+  /** How far it has armed, from 0 to 1. In a step view, as the step leaves it. */
+  progress: number;
 }
 
 export interface Body {
   id: number;
+  kind: Kind;
   side: Side;
   tile: Tile;
 }
@@ -108,6 +116,7 @@ export interface GameMap {
 
 export interface OwnCharacter {
   id: number;
+  kind: Kind;
   tile: Tile;
   facing: Direction;
   health: number;
@@ -131,6 +140,8 @@ export interface View {
   ghosts: Ghost[];
   trails: { id: number; side: Side; pieces: Tile[][] }[];
   bodies: Body[];
+  /** Shots of the turn before whose shooter was not seen. */
+  heard: { tile: Tile; step: number }[];
   doors: Door[];
   visible: Tile[];
 }
@@ -156,7 +167,8 @@ export interface StepView {
   })[];
   enemies: (Enemy & { from: Tile | null })[];
   shots: Shot[];
-  deaths: Body[];
+  heard: { tile: Tile }[];
+  deaths: Omit<Body, "kind">[];
   ghosts: Ghost[];
   bodies: Body[];
   doors: Door[];
@@ -184,6 +196,8 @@ export interface PlanningEvent {
   team: { id: number; preview: Preview }[];
   ready: number[];
   seconds_left: number | null;
+  /** Milliseconds for a step of the playback. */
+  step_ms: number;
 }
 
 export interface TeamDraftEvent {
@@ -209,6 +223,4 @@ export interface LockedEvent {
 }
 
 export type Reply =
-  | { ok: true; preview: Preview }
-  /** `text` is the reason in words. */
-  | { ok: false; reason: string; text: string };
+  { ok: true; preview: Preview } | { ok: false; reason: string };

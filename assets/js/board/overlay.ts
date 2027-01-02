@@ -5,6 +5,8 @@ import {
   type Scene,
   type SceneCone,
   SIDE_COLORS,
+  SOUND_COLOR,
+  type Sound,
   type Way,
 } from "./scene";
 import type { Side, Tile } from "./wire";
@@ -14,6 +16,8 @@ const TRAIL_WIDTH = 0.34;
 const TRAIL_ARROWS = 0.7;
 /** In tiles. Of the mark where somebody really stands whose plan is walked. */
 const PLACE = 0.36;
+/** In tiles. Of the ring of a shot that was heard: as it begins, when it has spread, and as it stays. */
+const SOUND = { first: 0.3, last: 3, stays: [0.45, 0.8] };
 /** How strongly the ways of plans are drawn. */
 const WAYS: Record<Way["kind"], number> = { own: 0.8, team: 0.5, offered: 0.6 };
 
@@ -32,6 +36,7 @@ export function drawOverlay(
 
   for (const trail of scene.trails) drawTrail(context, eye, trail);
   for (const cone of scene.cones) drawCone(context, eye, cone);
+  for (const sound of scene.sounds) drawSound(context, eye, sound);
   for (const way of scene.ways) drawWay(context, eye, way);
   for (const { really, you, side } of scene.pawns) {
     if (!really) continue;
@@ -41,19 +46,19 @@ export function drawOverlay(
   if (scene.spot) outline(context, eye, scene.spot, "#ffe14d", 4);
 
   for (const { tile, label } of scene.bodies) {
-    write(context, `${label}, dead`, middle(eye, tile), "#999999");
+    write(context, label, middle(eye, tile), "#999999");
   }
-  for (const { id, tile, label, turn } of scene.ghosts) {
+  for (const { id, tile, label } of scene.ghosts) {
     // It has its name as long as it is on its way out of sight.
     if (scene.pawns.some((pawn) => pawn.id === id)) continue;
     const { x, y } = middle(eye, tile, FIGURE_HEIGHT);
-    write(context, `${label}, turn ${turn}`, { x, y: y - 10 }, "#bbbbbb");
+    write(context, label, { x, y: y - 10 }, "#bbbbbb");
   }
   for (const pawn of scene.pawns) {
     const { x, y } = middle(eye, pawn.at, FIGURE_HEIGHT);
     if (pawn.really) {
-      context.globalAlpha = 0.75;
-      write(context, `${pawn.label}, planned`, { x, y: y - 10 }, "#ffffff");
+      context.globalAlpha = pawn.motion?.alpha ?? 1;
+      write(context, pawn.label, { x, y: y - 10 }, "#ffffff");
       continue;
     }
     context.globalAlpha = pawn.motion?.alpha ?? 1;
@@ -163,18 +168,18 @@ function drawWay(
   context.globalAlpha = 1;
 }
 
-/** The edge of the tiles of a cone: dashed until it is armed. */
+/** The edge of the tiles of a cone, heavier once it is armed. What a click would do is dashed. */
 function drawCone(
   context: CanvasRenderingContext2D,
   eye: Eye,
-  { tiles, color, armed, alpha, flash }: SceneCone,
+  { tiles, color, armed, alpha, flash, offered }: SceneCone,
 ): void {
   const covered = new Set(tiles.map((tile) => tile.join()));
   context.globalAlpha = alpha;
   context.strokeStyle = color;
-  context.lineWidth = 2 + 2 * flash;
+  context.lineWidth = 1.5 + 1.5 * armed + 2 * flash;
   const dash = eye.tileSize / 6;
-  context.setLineDash(armed < 0.5 ? [dash, dash] : []);
+  context.setLineDash(offered ? [dash, dash] : []);
   context.beginPath();
   for (const [x, y] of tiles) {
     for (const [dx, dy] of [
@@ -196,23 +201,56 @@ function drawCone(
   context.globalAlpha = 1;
 }
 
-/** A disc on the ground. */
-function drawPlace(
+/** A circle on the ground, around the middle of a tile. */
+function circle(
   context: CanvasRenderingContext2D,
   eye: Eye,
   [x, y]: Tile,
-  color: string,
+  radius: number,
 ): void {
   context.beginPath();
-  for (let corner = 0; corner < 24; corner++) {
-    const angle = (corner * Math.PI) / 12;
+  for (let corner = 0; corner < 32; corner++) {
+    const angle = (corner * Math.PI) / 16;
     const at = eye.project(
-      x + 0.5 + PLACE * Math.cos(angle),
-      y + 0.5 + PLACE * Math.sin(angle),
+      x + 0.5 + radius * Math.cos(angle),
+      y + 0.5 + radius * Math.sin(angle),
     );
     context.lineTo(at.x, at.y);
   }
   context.closePath();
+}
+
+function drawSound(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  { tile, spread }: Sound,
+): void {
+  context.strokeStyle = SOUND_COLOR;
+  if (spread === null) {
+    context.globalAlpha = 0.55;
+    context.lineWidth = 2;
+    for (const radius of SOUND.stays) {
+      circle(context, eye, tile, radius);
+      context.stroke();
+    }
+  } else {
+    context.globalAlpha = 1 - spread * spread;
+    context.lineWidth = 5 - 3 * spread;
+    const { first, last } = SOUND;
+    circle(context, eye, tile, first + (last - first) * Math.sqrt(spread));
+    context.stroke();
+  }
+  context.globalAlpha = 1;
+}
+
+/** A disc on the ground. */
+function drawPlace(
+  context: CanvasRenderingContext2D,
+  eye: Eye,
+  tile: Tile,
+  color: string,
+): void {
+  circle(context, eye, tile, PLACE);
   context.fillStyle = color;
   context.strokeStyle = color;
   context.lineWidth = 2;

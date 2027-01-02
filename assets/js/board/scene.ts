@@ -5,6 +5,7 @@ import type {
   GameMap,
   Ghost,
   GunId,
+  Kind,
   Shot,
   Side,
   Tile,
@@ -13,7 +14,6 @@ import type {
 export type Clip =
   | "Idle_Gun"
   | "Walk"
-  | "Run"
   | "Idle_Gun_Pointing"
   | "Idle_Gun_Shoot"
   | "HitRecieve"
@@ -47,6 +47,7 @@ export interface Aim {
 
 export interface Pawn {
   id: number;
+  kind: Kind;
   side: Side;
   /** In tiles. Between two of them while moving. */
   at: Tile;
@@ -94,14 +95,27 @@ export interface Tint {
 }
 
 export interface SceneCone {
+  /** Where whoever aims it stands. */
+  from: Tile;
   tiles: Tile[];
   color: string;
+  /** How far it is filled, from there outwards, from 0 to 1. */
+  filled: number;
   /** From 0, arming, to 1, armed. */
   armed: number;
   /** From 0 to 1: how much of it is there, and how strongly it is drawn. */
   alpha: number;
   /** Of a shot that it fires, from 0 to 1. */
   flash: number;
+  /** It is what a click would do. */
+  offered: boolean;
+}
+
+/** A shot that was heard and whose shooter was not seen. */
+export interface Sound {
+  tile: Tile;
+  /** How far its ring has spread, from 0 to 1. Null is the faint ring that stays. */
+  spread: number | null;
 }
 
 export interface Way {
@@ -121,6 +135,7 @@ export interface Mark {
 /** All that one picture of the board shows. */
 export interface Scene {
   map: GameMap;
+  turn: number;
   doors: SceneDoor[];
   visible: Tile[];
   /** What was in sight a moment ago, and how far its light has gone, from 0 to 1. */
@@ -139,6 +154,7 @@ export interface Scene {
   /** Planned ones. */
   ways: Way[];
   shots: Flight[];
+  sounds: Sound[];
   marks: Mark[];
   /** The tile under the mouse. */
   hover: Tile | null;
@@ -156,6 +172,8 @@ export const SIDE_COLORS: Record<Side, string> = {
   b: "#f0a13c",
   hostile: "#e5484d",
 };
+/** Of a shot that was heard. Nobody knows of which side. */
+export const SOUND_COLOR = "#ff8de6";
 
 /** In tiles. The height of a type is given in quarters of it. */
 export const LEVEL_HEIGHT = 1.4;

@@ -45,11 +45,7 @@ type Push = (event: "draft" | "probe", draft: Draft) => Promise<Reply>;
 
 const NO_PLAN: Draft = { move: null, aim: null };
 
-const NO_ANSWER = {
-  ok: false,
-  reason: "no_answer",
-  text: "No answer from the server",
-} as const;
+const NO_ANSWER = { ok: false, reason: "no_answer" } as const;
 
 declare global {
   interface Window {
@@ -80,7 +76,6 @@ export class BoardClient {
   private readonly stage: Stage;
   private readonly eye = new Eye();
   private readonly minimap: Minimap;
-  private readonly caption = document.createElement("div");
   private readonly observer: ResizeObserver;
   private frame: number | null = null;
   /** The view was moved, or still moves. */
@@ -106,8 +101,6 @@ export class BoardClient {
   private team = new Map<number, Preview>();
   private readonly plans = new Plans();
   private locked = false;
-  /** The last draft got no answer. What the server refuses, the page shows. */
-  private unanswered = false;
 
   private tool: Tool = "move";
   private hover: Tile | null = null;
@@ -143,17 +136,17 @@ export class BoardClient {
   constructor(
     private readonly board: HTMLElement,
     private readonly panel: HTMLElement,
+    slot: HTMLElement,
     private readonly push: Push,
   ) {
     const context = this.overlay.getContext("2d");
     if (!context) throw new Error("the browser has no 2d canvas");
     this.context = context;
     this.overlay.className = "board-overlay";
-    this.caption.className = "board-caption";
 
-    board.append(this.canvas, this.overlay, this.caption);
+    board.append(this.canvas, this.overlay);
     this.stage = new Stage(this.canvas, () => this.requestDraw());
-    this.minimap = new Minimap(board, ({ x, y }) => {
+    this.minimap = new Minimap(slot, ({ x, y }) => {
       this.eye.centre(x, y);
       this.viewMoved();
     });
@@ -167,6 +160,7 @@ export class BoardClient {
     this.canvas.addEventListener("pointerleave", () => {
       this.mouse = null;
       this.setHover(null);
+      this.showPointer();
     });
     this.canvas.addEventListener("click", this.onClick);
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
@@ -201,7 +195,7 @@ export class BoardClient {
 
     this.refresh();
     this.observer = new ResizeObserver(() => this.resize());
-    this.observer.observe(board);
+    for (const element of [board, panel, slot]) this.observer.observe(element);
   }
 
   destroy(): void {
@@ -210,6 +204,7 @@ export class BoardClient {
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.onBlur);
     this.stage.destroy();
+    this.minimap.remove();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     clearTimeout(this.probeTimer);
     delete window.__board;
@@ -232,7 +227,6 @@ export class BoardClient {
     this.preview = event.preview;
     this.team = new Map(event.team.map(({ id, preview }) => [id, preview]));
     this.locked = event.you !== null && event.ready.includes(event.you);
-    this.unanswered = false;
     // It is somebody who comes back that has a move already.
     this.tool = this.draft.move ? "aim" : "move";
     const { map } = event.view;
@@ -258,7 +252,6 @@ export class BoardClient {
     this.phase = "action";
     this.edits = [];
     this.heldReady = null;
-    this.unanswered = false;
     // The planning phase always comes first, also for somebody who joins late.
     if (this.planning) {
       const names = { ...this.planning.names, ...event.names };
@@ -298,6 +291,7 @@ export class BoardClient {
       this.viewMoved();
     } else {
       this.setHover(this.tileAt(this.mouse));
+      this.showPointer();
     }
   };
 
@@ -478,10 +472,18 @@ export class BoardClient {
       const { draft, reply } = await this.askFor("draft", edit);
       if (epoch !== this.epoch) return;
 
+      // The next question waits until the mouse moves on. Asked now, it would be about an aim
+      // at the tile that was just clicked to move to.
+      this.probeNumber++;
+      this.probe = null;
       if (reply.ok) {
         this.draft = draft;
         this.preview = reply.preview;
       } else {
+        // The mouse is still where the same click would be refused again.
+        if (edit.tool && edit.tile.join() === this.hover?.join()) {
+          this.probe = { tile: edit.tile, reply };
+        }
         // The plan is not what it was when Ready was pressed.
         this.heldReady = null;
         if (edit.tool === "move") {
@@ -490,11 +492,6 @@ export class BoardClient {
           if (this.edits.length === 0) this.tool = "move";
         }
       }
-      this.unanswered = !reply.ok && reply.reason === NO_ANSWER.reason;
-      // The next question waits until the mouse moves on. Asked now, it would be about an aim
-      // at the tile that was just clicked to move to.
-      this.probeNumber++;
-      this.probe = null;
       this.refresh();
     }
     this.sending = false;
@@ -588,10 +585,18 @@ export class BoardClient {
 
   private refresh(): void {
     this.mirror();
-    this.caption.textContent = this.captionText();
+    this.showPointer();
     for (const tool of TOOLS) this.press(tool, tool === this.tool);
     this.press("replay", this.playback?.isReplay === true);
     this.requestDraw();
+  }
+
+  /** A cross where a click would do nothing. The last answer counts until the next one is there. */
+  private showPointer(): void {
+    const outside = this.mouse !== null && this.hover === null;
+    const refused = this.probe?.reply.ok === false;
+    const crossed = this.canPlan() && (outside || refused);
+    this.canvas.style.cursor = crossed ? "not-allowed" : "default";
   }
 
   /** The page leaves `aria-pressed` of these buttons alone. */
@@ -616,18 +621,6 @@ export class BoardClient {
     const now = performance.now();
     if (!this.playback || this.playback.isOver(now)) return null;
     return this.playback.recording.action.steps[this.playback.index(now)].step;
-  }
-
-  private captionText(): string {
-    if (this.playback) {
-      const { isReplay, recording } = this.playback;
-      const step = this.playingStep();
-      const what = isReplay ? "Replay of turn" : "Turn";
-      const where = step === null ? "" : `, step ${step}`;
-      const stop = isReplay ? ". V stops it" : "";
-      return `${what} ${recording.action.turn}${where}${stop}`;
-    }
-    return this.unanswered ? NO_ANSWER.text : "";
   }
 
   private scene(now: number): Scene | null {
@@ -687,7 +680,9 @@ export class BoardClient {
     this.overlay.height = Math.round(height * scale);
     this.overlay.style.width = `${width}px`;
     this.overlay.style.height = `${height}px`;
-    this.eye.setArea({ width, height });
+    const top = this.panel.getBoundingClientRect().top;
+    const bottom = this.board.getBoundingClientRect().bottom;
+    this.eye.setArea({ width, height, covered: bottom - top });
     this.minimap.layOut();
     // At once, because a canvas is empty after its size was set.
     if (this.frame !== null) cancelAnimationFrame(this.frame);

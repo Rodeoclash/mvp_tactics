@@ -1,15 +1,6 @@
-import { aimAt, aimBetween, blend, DOWN, swell } from "./poses";
-import type {
-  Aim,
-  Mark,
-  Motion,
-  Pawn,
-  Pose,
-  Scene,
-  SceneCone,
-  Way,
-} from "./scene";
-import { clamp, headingOf, smooth, Track } from "./tracks";
+import { AIM, aimAt, DOWN, stance } from "./poses";
+import type { Aim, Mark, Motion, Pawn, Scene, SceneCone, Way } from "./scene";
+import { clamp, headingOf, shortWay, smooth, Track } from "./tracks";
 import type {
   GunId,
   OwnCharacter,
@@ -20,13 +11,17 @@ import type {
   View,
 } from "./wire";
 
-/** In which a figure walks one step of its plan. */
-const STEP_MS = 190;
-/** Rounds of the run for each tile. */
-const RUN_ROUNDS = 0.5;
-/** In steps of that length: to turn and to aim, at the end of the way. */
-const SETTLE = 1.6;
-/** Of a figure that stands where its plan puts it. */
+// Times are in steps, as in tracks.ts.
+
+/** Between the end of the turn and its next beginning. */
+const REST = 1;
+/** At the end of the rest, to go back to how the turn begins. */
+const BACK = 0.4;
+/** Before the end of a step that is pointed at, so that it is not the next one yet. */
+const MOMENT = 0.01;
+/** That a cone takes to look armed. */
+export const ARMED = 0.3;
+/** Of a figure that walks its plan. */
 const GHOSTLY = 0.6;
 
 const YOUR_COLOR = "#ffe14d";
@@ -46,65 +41,64 @@ export interface Planned {
     /** What a click on the tile under the mouse would do. */
     probe: { tile: Tile; reply: Reply } | null;
     team: Map<number, Preview>;
-    /** The step that is pointed at in the panel. */
+    /** The step that is pointed at in the panel. The plans stand still at it. */
     step: number | null;
   } | null;
   hover: Tile | null;
 }
 
 /**
- * Draws the squad's plans. Whoever has a move in its plan walks it at once and stays where it
- * ends, as a ghost of itself. A changed way is walked again from its beginning.
+ * Draws the squad's plans. All of them play again and again, in step with each other. Whoever
+ * has a move walks it as a ghost of itself. A change of the player's own plan begins anew.
  */
 export class Plans {
-  private readonly walks = new Map<number, Walk>();
+  private readonly acts = new WeakMap<Preview, Act>();
+  private own = "";
+  private startedAt = 0;
 
   scene(planned: Planned, now: number): Scene {
     const { planning, view, plans, hover } = planned;
     const scene = sceneOf(view, planning);
-    const previews = new Map(plans?.team);
-    if (plans?.own && planning.you !== null) {
-      previews.set(planning.you, plans.own);
+    if (!plans) {
+      for (const { id, alive, tile, cone } of view.own) {
+        if (!alive || !cone) continue;
+        const { tiles, progress, armed } = cone;
+        const you = id === planning.you;
+        const look = { filled: progress, armed: armed ? 1 : 0 };
+        scene.cones.push({ ...coneLook(you), from: tile, tiles, ...look });
+      }
+      return scene;
     }
 
-    for (const id of this.walks.keys()) {
-      if (!previews.has(id)) this.walks.delete(id);
-    }
-    for (const character of view.own) {
-      if (!character.alive) continue;
-      const { id } = character;
-      const preview = previews.get(id);
+    const { own, probe, step } = plans;
+    const previews = new Map(plans.team);
+    if (own && planning.you !== null) previews.set(planning.you, own);
+    const time = this.timeOf(planned, now);
+    const turn = planning.constants.steps_per_turn;
+
+    for (const [id, preview] of previews) {
+      const act = this.actOf(preview, turn);
       const you = id === planning.you;
-      if (preview) {
-        const walk = this.walkOf(character, preview, view.turn, now);
-        scene.pawns = scene.pawns.map((pawn) =>
-          pawn.id === id ? walk.put(pawn, now) : pawn,
-        );
-        if (walk.isMoving(now)) scene.playing = true;
-        scene.ways.push(...wayOf(preview, you ? "own" : "team"));
-      }
-      const cone = coneOf(
-        character,
-        preview,
-        planning.constants.steps_per_turn,
-        you ? (plans?.step ?? null) : null,
+      scene.pawns = scene.pawns.map((pawn) =>
+        pawn.id === id ? act.put(pawn, time) : pawn,
       );
+      if (act.changes && step === null) scene.playing = true;
+      scene.ways.push(...wayOf(preview, you ? "own" : "team"));
+      const { cone, end } = preview;
       if (!cone) continue;
-      const { tiles, armed, text } = cone;
-      const color = squadColor(you);
-      const alpha = you ? 1 : TEAM_STRENGTH;
-      scene.cones.push({ tiles, color, armed, alpha, flash: 0 });
-      scene.marks.push({
-        tile: preview?.end.tile ?? character.tile,
-        text,
-        color,
+      scene.cones.push({
+        ...coneLook(you),
+        from: end.tile,
+        tiles: cone.tiles,
+        ...act.coneAt(time),
       });
     }
 
-    if (!plans) return scene;
     scene.hover = hover;
-    const { own, probe, step } = plans;
     scene.spot = own?.steps.find((other) => other.step === step)?.tile ?? null;
+    scene.sounds = [
+      ...new Map(view.heard.map(({ tile }) => [tile.join(), tile])).values(),
+    ].map((tile) => ({ tile, spread: null }));
     addProbe(scene, planned);
     const shown = shownOf(own, probe?.reply);
     if (shown) {
@@ -115,43 +109,44 @@ export class Plans {
     return scene;
   }
 
-  private walkOf(
-    character: OwnCharacter,
-    preview: Preview,
-    turn: number,
-    now: number,
-  ): Walk {
-    const { id } = character;
-    const way = JSON.stringify([turn, preview.start, preview.move?.path]);
-    const known = this.walks.get(id);
-    if (known?.way === way) {
-      known.leave(preview, character, now);
-      return known;
+  private timeOf({ planning, view, plans }: Planned, now: number): number {
+    const { move, cone } = plans?.own ?? {};
+    const own = JSON.stringify([view.turn, move?.path, cone?.target]);
+    if (own !== this.own) {
+      this.own = own;
+      this.startedAt = now;
     }
-    const walk = new Walk(way, preview, character, now);
-    this.walks.set(id, walk);
-    return walk;
+    if (plans && plans.step !== null) return plans.step - MOMENT;
+    const round = planning.constants.steps_per_turn + REST;
+    return ((now - this.startedAt) / planning.step_ms) % round;
+  }
+
+  private actOf(preview: Preview, turn: number): Act {
+    let act = this.acts.get(preview);
+    if (!act) {
+      act = new Act(preview, turn);
+      this.acts.set(preview, act);
+    }
+    return act;
   }
 }
 
-/** The way of one plan, as a figure walks it. Times are in steps. */
-class Walk {
+/** One plan, as a figure plays it. */
+class Act {
+  /** Whether there is anything to see in it. */
+  readonly changes: boolean;
   private readonly track: Track;
   private readonly opened: number[] = [];
+  /** When the move ends, and when the cone is armed. */
   private readonly arrives: number;
-  private readonly first: Tile;
-  /** How the plan leaves the character, and since when it goes there. */
-  private end = "";
-  private aimed = { from: DOWN, to: DOWN, at: 0 };
+  private readonly armed: number;
+  private readonly aim: Aim;
 
   constructor(
-    readonly way: string,
-    preview: Preview,
-    character: OwnCharacter,
-    private readonly startedAt: number,
+    private readonly preview: Preview,
+    private readonly turn: number,
   ) {
-    const { start, move, steps } = preview;
-    this.first = start.tile;
+    const { start, move, steps, cone, end } = preview;
     this.track = new Track(start.tile, start.facing);
     this.arrives = move?.steps ?? 0;
     let place = start.tile;
@@ -161,63 +156,55 @@ class Walk {
       this.track.go(place, tile, step - 1, step);
       place = tile;
     }
-    this.leave(preview, character, startedAt);
-    // Whoever does not walk stands there like that from the first picture on.
-    if (this.arrives === 0) this.aimed = { ...this.aimed, at: -SETTLE };
+    this.track.turn(headingOf(end.facing), this.arrives, AIM);
+    this.armed = cone ? cone.from_step - 1 : Number.POSITIVE_INFINITY;
+    // If the move takes the whole turn, the aim begins in the next one.
+    const aims = cone !== null && this.arrives < turn;
+    this.aim = aims ? aimAt(end.tile, end.facing, cone.target, true) : DOWN;
+    this.changes = this.arrives > 0 || (cone !== null && this.armed > 0);
   }
 
-  /** The aim of a plan can change while its way stays. */
-  leave({ cone, end }: Preview, { cone: up }: OwnCharacter, now: number): void {
-    const key = JSON.stringify([end.tile, end.facing, cone?.target]);
-    if (key === this.end) return;
-    this.end = key;
-    const at = Math.max(this.arrives, this.time(now));
-    const armed = cone?.kept === true && up?.armed === true;
-    this.aimed = {
-      from: this.aimOf(at),
-      to: cone ? aimAt(end.tile, end.facing, cone.target, armed) : DOWN,
-      at,
-    };
-    this.track.turn(headingOf(end.facing), at, SETTLE);
-  }
-
-  isMoving(now: number): boolean {
-    return this.time(now) < Math.max(this.arrives, this.aimed.at) + SETTLE;
-  }
-
-  put(pawn: Pawn, now: number): Pawn {
-    const time = this.time(now);
-    const at = this.track.at(time);
+  put(pawn: Pawn, time: number): Pawn {
+    const { track, preview, opened } = this;
+    const { start, cone } = preview;
     const walks = this.arrives > 0;
-    return {
-      ...pawn,
-      at,
-      motion: this.motionAt(time, walks ? GHOSTLY : 1),
-      ...(walks && { really: this.first }),
+    const back = this.backAt(time);
+    const turned = cone?.kept
+      ? 1
+      : smooth((time - this.arrives) / AIM) * (1 - back);
+    const aim = {
+      weight: this.aim.weight * this.armedAt(time, AIM),
+      twist: this.aim.twist * turned,
     };
-  }
-
-  private motionAt(time: number, alpha: number): Motion {
-    const { track } = this;
-    const aim = this.aimOf(time);
-    const poses: Pose[] = [{ clip: "Idle_Gun", part: 0, weight: 1 }];
-    blend(poses, "Idle_Gun_Pointing", 0, aim.weight);
-    const rounds = (track.walkedAt(time) * RUN_ROUNDS) % 1;
-    blend(poses, "Run", rounds, track.paceAt(time));
-    for (const at of this.opened) {
-      blend(poses, "Interact", clamp(time - at), swell(time - at, 0.2));
-    }
     const heading = track.headingAt(time);
-    return { heading, twist: aim.twist, poses, alpha, flash: 0 };
+    const motion: Motion = {
+      heading: heading + shortWay(headingOf(start.facing) - heading) * back,
+      twist: aim.twist,
+      poses: stance(track, opened, aim, time, 0),
+      // A walk begins anew at another place than it ends, so the figure comes and goes.
+      alpha: walks ? GHOSTLY * smooth(time / BACK) * (1 - back) : 1,
+      flash: 0,
+    };
+    const at = track.at(time);
+    return { ...pawn, at, motion, ...(walks && { really: start.tile }) };
   }
 
-  private aimOf(time: number): Aim {
-    const { from, to, at } = this.aimed;
-    return aimBetween(from, to, smooth((time - at) / SETTLE));
+  coneAt(time: number): Pick<SceneCone, "filled" | "armed"> {
+    const { arm } = this.preview.gun;
+    const filled = clamp((time - this.armed + arm) / arm);
+    const fades = this.changes ? 1 - this.backAt(time) : 1;
+    return { filled: filled * fades, armed: this.armedAt(time, ARMED) };
   }
 
-  private time(now: number): number {
-    return Math.max(0, now - this.startedAt) / STEP_MS;
+  /** From 0 to 1, in the time that it takes to show. */
+  private armedAt(time: number, over: number): number {
+    if (this.armed <= 0) return 1;
+    return smooth((time - this.armed) / over) * (1 - this.backAt(time));
+  }
+
+  /** How far it has gone back to the beginning. */
+  private backAt(time: number): number {
+    return smooth((time - this.turn - REST + BACK) / BACK);
   }
 }
 
@@ -240,66 +227,36 @@ export function squadColor(you: boolean): string {
   return you ? YOUR_COLOR : TEAM_COLOR;
 }
 
-/** The one that the plan leaves the character with. A plan that takes one down has another or none. */
-function coneOf(
-  { cone: up }: OwnCharacter,
-  preview: Preview | undefined,
-  stepsPerTurn: number,
-  step: number | null,
-): { tiles: Tile[]; armed: number; text: string } | null {
-  const isArmed = up?.armed === true;
-  if (!preview) {
-    if (!up) return null;
-    return {
-      tiles: up.tiles,
-      armed: isArmed ? 1 : 0,
-      text: isArmed ? "armed" : "arming",
-    };
-  }
-  const { cone } = preview;
-  if (!cone) return null;
-  const { tiles, from_step, kept } = cone;
-  const armed = step === null ? kept && isArmed : step >= from_step;
-  return {
-    tiles,
-    armed: armed ? 1 : 0,
-    text: kept && isArmed ? "armed" : armedFrom(from_step, stepsPerTurn),
-  };
+function coneLook(
+  you: boolean,
+): Pick<SceneCone, "color" | "alpha" | "flash" | "offered"> {
+  const alpha = you ? 1 : TEAM_STRENGTH;
+  return { color: squadColor(you), alpha, flash: 0, offered: false };
 }
 
-function armedFrom(step: number, stepsPerTurn: number): string {
-  return step > stepsPerTurn ? "armed next turn" : `armed from step ${step}`;
-}
-
-/** What a click would change, beside the plan as it is. */
-function addProbe(scene: Scene, { planning, plans }: Planned): void {
-  if (!plans?.probe) return;
+/** What a click would change, beside the plan as it is. What is refused, the pointer shows. */
+function addProbe(scene: Scene, { plans }: Planned): void {
+  if (!plans?.probe?.reply.ok) return;
   const { own, probe } = plans;
-  const { tile, reply } = probe;
-  if (!reply.ok) {
-    // The mouse is still there when the click that made the move is done.
-    if (reply.reason === "own_tile") return;
-    scene.marks.push({ tile, text: reply.text, color: "#ff8f8f" });
-    return;
-  }
-  const { move, cone } = reply.preview;
+  const { preview } = plans.probe.reply;
+  const { move, cone, end } = preview;
   if (move && move.path.join() !== own?.move?.path.join()) {
-    scene.ways.push(...wayOf(reply.preview, "offered"));
+    scene.ways.push(...wayOf(preview, "offered"));
   }
   const same =
     cone?.target.join() === own?.cone?.target.join() &&
     cone?.tiles.join() === own?.cone?.tiles.join();
-  if (!cone || cone.kept || same) return;
-  const offered: SceneCone = {
+  if (!probe || !cone || cone.kept || same) return;
+  scene.cones.push({
+    from: end.tile,
     tiles: cone.tiles,
     color: YOUR_COLOR,
+    filled: 0,
     armed: 0,
     alpha: 0.6,
     flash: 0,
-  };
-  scene.cones.push(offered);
-  const text = armedFrom(cone.from_step, planning.constants.steps_per_turn);
-  scene.marks.push({ tile, text, color: YOUR_COLOR });
+    offered: true,
+  });
 }
 
 /**
@@ -335,12 +292,13 @@ function wayOf({ start, move }: Preview, kind: Way["kind"]): Way[] {
   return [{ tiles: [start.tile, ...move.path], color, kind }];
 }
 
-/** The view as it is, without plans. */
+/** The view as it is, without plans and cones. */
 function sceneOf(view: View, planning: PlanningEvent): Scene {
   const label = (id: number) => nameOf(planning, id);
   const { side } = view;
   const pawn = ({
     id,
+    kind,
     tile,
     facing,
     health,
@@ -350,10 +308,11 @@ function sceneOf(view: View, planning: PlanningEvent): Scene {
     "side" | "label" | "aim"
   > => {
     const you = id === planning.you;
-    return { id, at: tile, facing, health, gun, you };
+    return { id, kind, at: tile, facing, health, gun, you };
   };
   return {
     map: view.map,
+    turn: view.turn,
     doors: view.doors,
     visible: view.visible,
     squad: side,
@@ -381,7 +340,13 @@ function sceneOf(view: View, planning: PlanningEvent): Scene {
     bodies: [
       ...view.own
         .filter(({ alive }) => !alive)
-        .map(({ id, tile }) => ({ id, side, tile, label: label(id) })),
+        .map(({ id, kind, tile }) => ({
+          id,
+          kind,
+          side,
+          tile,
+          label: label(id),
+        })),
       ...view.bodies.map((body) => ({ ...body, label: label(body.id) })),
     ],
     ghosts: view.ghosts.map((ghost) => ({
@@ -391,6 +356,7 @@ function sceneOf(view: View, planning: PlanningEvent): Scene {
     trails: view.trails,
     ways: [],
     shots: [],
+    sounds: [],
     marks: [],
     hover: null,
     spot: null,

@@ -1,15 +1,15 @@
-import { enemyName, nameOf, squadColor, TEAM_STRENGTH } from "./plans";
-import { aimAt, aimBetween, blend, DOWN, swell } from "./poses";
+import { ARMED, enemyName, nameOf, squadColor, TEAM_STRENGTH } from "./plans";
+import { AIM, aimAt, aimBetween, blend, DOWN, stance, swell } from "./poses";
 import type {
   Aim,
   Flight,
   Mark,
   Motion,
   Pawn,
-  Pose,
   Scene,
   SceneCone,
   SceneDoor,
+  Sound,
 } from "./scene";
 import { clamp, headingOf, smooth, Track } from "./tracks";
 import type {
@@ -18,6 +18,7 @@ import type {
   Enemy,
   Ghost,
   GunId,
+  Kind,
   PlanningEvent,
   Shot,
   Side,
@@ -34,8 +35,6 @@ const TRAVEL = 0.16;
 const TRAVEL_TILE = 0.012;
 /** Into its step, when somebody is hurt whose shot was not sent. */
 const HURT = 0.7;
-/** That an arm takes to come up or down. */
-const AIM = 0.4;
 const RECOIL = 0.6;
 const REACTION = 0.5;
 const FALL = 1.3;
@@ -46,16 +45,14 @@ const FIRED = 0.7;
 const DRAIN = 0.25;
 /** That doors, light, and cones take to change. */
 const CHANGE = 0.5;
-/** That a cone takes to look armed. It can fire in the step in which it begins to. */
-const ARMED = 0.3;
 const MARK = 1;
+/** That the ring of a shot that is heard takes to spread. */
+const SPREAD = 1.3;
 /** That everything takes to come to rest after the last step. */
 const REST = 1;
 
 /** Of the clip for standing. */
 const IDLE_MS = 1700;
-/** Rounds of the walk for each tile. */
-const WALK_ROUNDS = 0.75;
 
 /** An action phase, and the planning phase before it, which has the map and the names. */
 export interface Recording {
@@ -66,6 +63,7 @@ export interface Recording {
 /** A member of the squad, or an enemy for as long as it is seen without a break. */
 interface Actor {
   id: number;
+  kind: Kind;
   side: Side;
   facing: Direction;
   gun: GunId;
@@ -121,7 +119,7 @@ export class Playback {
     const pawns: Pawn[] = [];
     const bodies: Scene["bodies"] = [];
     for (const actor of this.actors) {
-      const { id, side, track, facing, gun, dies } = actor;
+      const { id, kind, side, track, facing, gun, dies } = actor;
       const name =
         side === before.view.side ? label(id) : enemyName(before, id, gun);
       const at = track.at(time);
@@ -134,13 +132,14 @@ export class Playback {
           gun,
         };
         const tile: Tile = [Math.round(at[0]), Math.round(at[1])];
-        bodies.push({ id, side, tile, label: label(id), fall });
+        bodies.push({ id, kind, side, tile, label: label(id), fall });
         continue;
       }
       const motion = this.motionOf(actor, time);
       if (motion.alpha === 0) continue;
       pawns.push({
         id,
+        kind,
         side,
         at: bumped(actor, time),
         facing,
@@ -152,9 +151,10 @@ export class Playback {
         motion,
       });
     }
-    for (const { id, tile, alive } of before.view.own) {
-      if (!alive)
-        bodies.push({ id, side: before.view.side, tile, label: label(id) });
+    const { side: squad, turn } = before.view;
+    for (const { id, kind, tile, alive } of before.view.own) {
+      if (alive) continue;
+      bodies.push({ id, kind, side: squad, tile, label: label(id) });
     }
     const falling = new Set(
       this.actors.filter(({ dies }) => dies !== null).map(({ id }) => id),
@@ -166,10 +166,11 @@ export class Playback {
 
     return {
       map: before.view.map,
+      turn,
       doors: doorsOf(step, last, change),
       visible: step.visible,
       fading: { tiles: last.visible, part: change },
-      squad: before.view.side,
+      squad,
       maxHealth: before.max_health,
       tints: [],
       cones: conesOf(step, last, time - index, before.you),
@@ -182,6 +183,7 @@ export class Playback {
       trails: this.trails(time, step.ghosts),
       ways: [],
       shots: this.flights(time),
+      sounds: this.sounds(time),
       marks: this.marks(time),
       hover: null,
       spot: null,
@@ -197,16 +199,7 @@ export class Playback {
   private motionOf(actor: Actor, time: number): Motion {
     const { track, fired, hits, opened, stopped } = actor;
     const aim = aimOf(actor, time);
-    const rounds = (track.walkedAt(time) * WALK_ROUNDS) % 1;
-    const idle = this.idlePart(time);
-
-    const poses: Pose[] = [{ clip: "Idle_Gun", part: idle, weight: 1 }];
-    blend(poses, "Idle_Gun_Pointing", idle, aim.weight);
-    blend(poses, "Walk", rounds, track.paceAt(time));
-    for (const at of opened) {
-      const part = time - at;
-      blend(poses, "Interact", clamp(part), swell(part, 0.2));
-    }
+    const poses = stance(track, opened, aim, time, this.idlePart(time));
     for (const at of fired) {
       const part = (time - at) / RECOIL;
       blend(poses, "Idle_Gun_Shoot", clamp(part), swell(part, 0.1));
@@ -266,36 +259,25 @@ export class Playback {
     });
   }
 
-  private marks(time: number): Mark[] {
-    const marks: Mark[] = [];
-    const show = (at: number, mark: Mark) => {
-      if (time >= at && time < at + MARK) marks.push(mark);
-    };
-    const { before, action } = this.recording;
-    action.steps.forEach((step, index) => {
-      const last = index === 0 ? before.view : action.steps[index - 1];
-      for (const { id, tile, stopped, cone } of step.own) {
-        if (stopped) show(index, { tile, text: "stopped", color: "#ffb35c" });
-        const was = last.own.find((other) => other.id === id)?.cone;
-        if (cone?.armed && !was?.armed) {
-          const color = squadColor(id === before.you);
-          show(index, { tile, text: "armed", color });
-        }
-      }
-      for (const shot of step.shots) {
-        const { from, to, hit, pct } = shot;
-        const fired = index + FIRE;
-        if (to) {
-          const text =
-            (hit ? "HIT" : "miss") + (pct === null ? "" : ` ${pct}%`);
-          const color = hit ? "#ff5c5c" : "#d5dae3";
-          show(fired + travelOf(shot), { tile: to, text, color });
-        } else if (from) {
-          show(fired, { tile: from, text: "fires", color: "#ffe14d" });
-        }
-      }
+  private sounds(time: number): Sound[] {
+    return this.recording.action.steps.flatMap(({ heard }, index) => {
+      const spread = (time - index - FIRE) / SPREAD;
+      if (spread < 0 || spread >= 1) return [];
+      return heard.map(({ tile }) => ({ tile, spread }));
     });
-    return marks;
+  }
+
+  /** The chances that the squad's shots had, in the colour of what came of them. */
+  private marks(time: number): Mark[] {
+    return this.recording.action.steps.flatMap(({ shots }, index) =>
+      shots.flatMap((shot) => {
+        const { to, hit, pct } = shot;
+        const age = time - index - FIRE - travelOf(shot);
+        if (!to || pct === null || age < 0 || age >= MARK) return [];
+        const color = hit ? "#ff5c5c" : "#d5dae3";
+        return [{ tile: to, text: `${pct}%`, color }];
+      }),
+    );
   }
 }
 
@@ -391,6 +373,7 @@ function enemiesOf({ before, action }: Recording): Actor[] {
 
 function newActor({
   id,
+  kind,
   side,
   tile,
   facing,
@@ -399,6 +382,7 @@ function newActor({
 }: Omit<Enemy, "from">): Actor {
   return {
     id,
+    kind,
     side,
     facing,
     gun,
@@ -503,7 +487,7 @@ function bumped({ track, stopped }: Actor, time: number): Tile {
 // What is around them
 
 type Before = Pick<StepView, "doors" | "visible"> & {
-  own: Pick<StepView["own"][number], "id" | "cone">[];
+  own: Pick<StepView["own"][number], "id" | "tile" | "cone">[];
 };
 
 /** A door that was open before anybody looked is not seen to open. */
@@ -527,8 +511,9 @@ function conesOf(
   into: number,
   you: number | null,
 ): SceneCone[] {
-  return step.own.flatMap(({ id, alive, cone, did }) => {
-    const before = last.own.find((other) => other.id === id)?.cone ?? null;
+  return step.own.flatMap(({ id, tile, alive, cone, did }) => {
+    const was = last.own.find((other) => other.id === id);
+    const before = was?.cone ?? null;
     const color = squadColor(id === you);
     const strength = id === you ? 1 : TEAM_STRENGTH;
     // That of somebody who dies stays until the shot lands.
@@ -538,24 +523,34 @@ function conesOf(
     const flash = fires && sinceFired >= 0 ? clamp(1 - sinceFired) : 0;
     const stays = cone !== null && before?.target.join() === cone.target.join();
     const shown: SceneCone[] = [];
-    if (before && !stays && change < 1) {
+    if (was && before && !stays && change < 1) {
       shown.push({
+        from: was.tile,
         tiles: before.tiles,
         color,
+        filled: before.progress,
         armed: before.armed ? 1 : 0,
         alpha: strength * (1 - change),
         flash,
+        offered: false,
       });
     }
     if (cone) {
-      const wasArmed = stays && before?.armed && did !== "arm" ? 1 : 0;
+      // A new aim at the same tile arms from the beginning.
+      const goesOn =
+        stays && !(did === "arm" && before.progress >= cone.progress);
+      const filled = goesOn ? before.progress : 0;
+      const wasArmed = goesOn && before.armed ? 1 : 0;
       const part = smooth(into / ARMED);
       shown.push({
+        from: tile,
         tiles: cone.tiles,
         color,
+        filled: filled + (cone.progress - filled) * clamp(into),
         armed: wasArmed + ((cone.armed ? 1 : 0) - wasArmed) * part,
         alpha: strength * (stays ? 1 : change),
         flash,
+        offered: false,
       });
     }
     return shown;

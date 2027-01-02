@@ -8,7 +8,9 @@ export class Board extends ViewHook {
   mounted(): void {
     const panel = document.getElementById("panel");
     if (!panel) throw new Error("the page has no panel");
-    const client = new BoardClient(this.el, panel, (event, draft) =>
+    const slot = document.getElementById("minimap-slot");
+    if (!slot) throw new Error("the page has no place for the small map");
+    const client = new BoardClient(this.el, panel, slot, (event, draft) =>
       this.pushEvent(event, draft),
     );
     this.client = client;

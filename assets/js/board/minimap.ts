@@ -1,24 +1,31 @@
 import { Eye, type Point } from "./eye";
-import { BACKGROUND, type Scene, SIDE_COLORS, tileSet } from "./scene";
+import {
+  BACKGROUND,
+  type Scene,
+  SIDE_COLORS,
+  SOUND_COLOR,
+  tileSet,
+} from "./scene";
 import type { GameMap, Tile } from "./wire";
-
-/** In CSS pixels, as in css/app.css. */
-const WIDTH = 240;
-const MAP_HEIGHT = 170;
 
 /** The whole board from the side that the view looks from, so that its frame is upright. */
 export class Minimap {
   private readonly canvas = document.createElement("canvas");
   private readonly context: CanvasRenderingContext2D;
   private readonly eye = new Eye();
+  /** In CSS pixels. The page says how big its place is. */
+  private width = 0;
+  private height = 0;
 
-  constructor(board: HTMLElement, onPoint: (ground: Point) => void) {
+  constructor(
+    private readonly slot: HTMLElement,
+    onPoint: (ground: Point) => void,
+  ) {
     const context = this.canvas.getContext("2d");
     if (!context) throw new Error("the browser has no 2d canvas");
     this.context = context;
     this.canvas.className = "board-map";
-    board.append(this.canvas);
-    this.eye.setArea({ width: WIDTH, height: MAP_HEIGHT });
+    slot.append(this.canvas);
 
     const point = (event: PointerEvent) => {
       if ((event.buttons & 1) === 0) return;
@@ -29,14 +36,18 @@ export class Minimap {
   }
 
   layOut(): void {
-    this.canvas.width = WIDTH * window.devicePixelRatio;
-    this.canvas.height = MAP_HEIGHT * window.devicePixelRatio;
+    this.width = this.slot.clientWidth;
+    this.height = this.slot.clientHeight;
+    this.canvas.width = this.width * window.devicePixelRatio;
+    this.canvas.height = this.height * window.devicePixelRatio;
+    this.eye.setArea({ width: this.width, height: this.height, covered: 0 });
+  }
+
+  remove(): void {
+    this.canvas.remove();
   }
 
   draw(scene: Scene, view: Eye): void {
-    this.canvas.hidden = view.showsAll();
-    if (this.canvas.hidden) return;
-
     const { context, eye } = this;
     const { map } = scene;
     eye.setMap(map.width, map.height, map.levels.length);
@@ -46,9 +57,14 @@ export class Minimap {
     const ratio = window.devicePixelRatio;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.fillStyle = BACKGROUND;
-    context.fillRect(0, 0, WIDTH, MAP_HEIGHT);
+    context.fillRect(0, 0, this.width, this.height);
 
     this.drawTiles(scene);
+    for (const { tile } of scene.sounds) {
+      this.trace(circle(tile));
+      context.fillStyle = SOUND_COLOR;
+      context.fill();
+    }
     for (const { tile, side } of scene.ghosts) {
       this.trace(circle(tile));
       context.strokeStyle = SIDE_COLORS[side];

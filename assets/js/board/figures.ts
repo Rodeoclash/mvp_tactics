@@ -3,9 +3,11 @@ import {
   type AnimationClip,
   AnimationMixer,
   Box3,
+  BoxGeometry,
   type BufferGeometry,
   CircleGeometry,
   Color,
+  CylinderGeometry,
   Group,
   type Material,
   Mesh,
@@ -26,7 +28,7 @@ import {
   SIDE_COLORS,
 } from "./scene";
 import { headingOf } from "./tracks";
-import type { GunId, Tile } from "./wire";
+import type { GunId, Kind, Tile } from "./wire";
 
 const BODY_URL = "/models/trooper.glb";
 const GUN_URL = "/models/gun.glb";
@@ -47,15 +49,30 @@ const GUN_SHAPES: Record<GunId, [number, number, number]> = {
   rifle: [1.75, 0.95, 0.9],
 };
 
+/** The bone of the head, and the band that a bot has around it. In tiles. */
+const HEAD = "Head";
+const BAND = new CylinderGeometry(0.105, 0.105, 0.06, 20);
+const BAND_ABOVE = 0.08;
+const BOT_COLOR = "#c8ff3d";
+
+/** Of somebody who was seen a turn ago, what is left of that after each turn more, and at least. */
 const GHOST = 0.6;
+const FADING = 0.8;
+const FAINTEST = 0.25;
 /** How much a figure glows that stands where its plan puts it. */
 const GLOW = 0.45;
 const DEAD = 0.65;
 const HURT = new Color("#ff3b30");
 const WHITE = new Color("#ffffff");
+const METAL = new Color("#3b424e");
+const BURNT = new Color("#272b32");
 
 const RESTING: Pose = { clip: "Idle_Gun", part: 0, weight: 1 };
 const LYING: Pose = { clip: "Death", part: 1, weight: 1 };
+
+// Of size 1, for the turret.
+const BOX = new BoxGeometry();
+const CYLINDER = new CylinderGeometry(1, 1, 1, 24);
 
 // Flat on the ground. The front of the model is towards +z, and so is that of the pointer.
 const RING = new RingGeometry(0.4, 0.46, 32).rotateX(-Math.PI / 2);
@@ -67,6 +84,7 @@ const POINTER = new CircleGeometry(0.17, 3)
 type Flat = Mesh<BufferGeometry, MeshBasicMaterial>;
 
 interface Look {
+  kind: Kind;
   at: Tile;
   /** Null if nobody knows. It stays as it was then. */
   heading: number | null;
@@ -83,6 +101,8 @@ interface Look {
   ring: string | null;
   /** Nobody who is dead points anywhere. */
   pointer: boolean;
+  /** Of a turret, how far it has gone to pieces, from 0 to 1. */
+  wreck: number;
 }
 
 interface Model {
@@ -93,7 +113,7 @@ interface Model {
   muzzle: Vector3;
 }
 
-/** The characters, all made from one model. */
+/** The characters: turrets, and everybody else, made from one model. */
 export class Figures {
   readonly group = new Group();
   private model: Model | null = null;
@@ -115,7 +135,10 @@ export class Figures {
     for (const [key, look] of looks) {
       let figure = this.figures.get(key);
       if (!figure) {
-        figure = new Figure(this.model, look.color);
+        figure =
+          look.kind === "sentry"
+            ? new Turret(look)
+            : new Trooper(this.model, look);
         this.figures.set(key, figure);
         this.group.add(figure.root);
       }
@@ -159,15 +182,17 @@ function looksOf(scene: Scene): Map<string, Look> {
     flash: 0,
     glow: 0,
     pointer: true,
+    wreck: 0,
   };
 
   for (const pawn of scene.pawns) {
-    const { id, side, at, facing, gun, you, motion, aim, really } = pawn;
+    const { id, kind, side, at, facing, gun, you, motion, aim, really } = pawn;
     const heading = headingOf(facing);
     const poses = [{ ...RESTING }];
     blend(poses, "Idle_Gun_Pointing", 0, aim.weight);
     looks.set(characterKey(id), {
       ...still,
+      kind,
       at,
       heading,
       color: SIDE_COLORS[side],
@@ -180,21 +205,26 @@ function looksOf(scene: Scene): Map<string, Look> {
       ...motion,
     });
   }
-  for (const { id, side, tile, facing, gun } of scene.ghosts) {
+  for (const { id, kind, side, tile, facing, gun, turn } of scene.ghosts) {
     const color = SIDE_COLORS[side];
     const heading = headingOf(facing);
-    const look = { at: tile, heading, color, alpha: GHOST, gun, ring: color };
+    const older = Math.max(0, scene.turn - turn - 1);
+    const alpha = Math.max(FAINTEST, GHOST * FADING ** older);
+    const look = { kind, at: tile, heading, color, alpha, gun, ring: color };
     looks.set(`ghost ${id}`, { ...still, ...look });
   }
-  for (const { id, side, tile, fall } of scene.bodies) {
+  for (const { id, kind, side, tile, fall } of scene.bodies) {
     const part = fall?.part ?? 1;
+    const isTurret = kind === "sentry";
     looks.set(characterKey(id), {
       ...still,
+      kind,
       at: fall?.at ?? tile,
       heading: fall?.heading ?? null,
       poses: [{ ...LYING, part }],
       color: SIDE_COLORS[side],
-      alpha: 1 - (1 - DEAD) * part,
+      alpha: isTurret ? 1 : 1 - (1 - DEAD) * part,
+      wreck: part,
       flash: fall?.flash ?? 0,
       gun: fall?.gun ?? null,
       ring: null,
@@ -204,43 +234,27 @@ function looksOf(scene: Scene): Map<string, Look> {
   return looks;
 }
 
-class Figure {
+/** What stands on the board for somebody, with the marks on the ground around it. */
+abstract class Figure {
   readonly root = new Group();
   readonly muzzle = new Object3D();
-  private readonly body: Object3D;
-  private readonly held: Object3D;
-  private readonly mixer: AnimationMixer;
-  private readonly clips: AnimationClip[];
-  private readonly actions = new Map<Clip, AnimationAction>();
-  private readonly materials: Material[] = [];
+  protected readonly materials: Material[] = [];
   private readonly ring: Flat;
   private readonly pointer: Flat;
-  private posed = "";
 
-  constructor({ body, gun, scale, muzzle }: Model, color: string) {
-    this.body = clone(body.scene);
-    this.body.scale.setScalar(scale);
-    this.held = this.addGun(gun, muzzle);
-    this.body.traverse((part) => this.paint(part, color));
-    this.mixer = new AnimationMixer(this.body);
-    this.clips = body.animations;
+  constructor(color: string) {
     this.ring = this.flat(RING, color);
     this.pointer = this.flat(POINTER, color);
     // Somebody who faces away would hide it.
     this.pointer.material.depthTest = false;
     this.pointer.renderOrder = 1;
-    this.root.add(this.body, this.ring, this.pointer);
+    this.root.add(this.ring, this.pointer);
   }
 
   show(look: Look): void {
-    const { at, heading, twist, poses, alpha, flash, glow, ring, pointer } =
-      look;
+    const { at, heading, alpha, flash, glow, ring, pointer } = look;
     this.root.position.set(at[0] + 0.5, 0, at[1] + 0.5);
     if (heading !== null) this.root.rotation.y = heading;
-    this.body.rotation.y = twist;
-    if (look.gun) {
-      this.held.scale.set(...GUN_SHAPES[look.gun]).multiplyScalar(GUN_SCALE);
-    }
 
     this.ring.visible = ring !== null;
     this.pointer.visible = pointer;
@@ -261,16 +275,54 @@ class Figure {
           .lerp(HURT, flash);
       }
     }
-    this.pose(poses);
+    this.pose(look);
   }
 
   remove(): void {
     this.root.removeFromParent();
-    this.mixer.uncacheRoot(this.body);
     for (const material of this.materials) material.dispose();
   }
 
-  private pose(poses: Pose[]): void {
+  protected abstract pose(look: Look): void;
+
+  private flat(geometry: BufferGeometry, color: string): Flat {
+    const flat = new Mesh(geometry, new MeshBasicMaterial({ color }));
+    this.materials.push(flat.material);
+    flat.position.y = 0.03;
+    return flat;
+  }
+}
+
+class Trooper extends Figure {
+  private readonly body: Object3D;
+  private readonly held: Object3D;
+  private readonly mixer: AnimationMixer;
+  private readonly clips: AnimationClip[];
+  private readonly actions = new Map<Clip, AnimationAction>();
+  private posed = "";
+
+  constructor({ body, gun, scale, muzzle }: Model, { color, kind }: Look) {
+    super(color);
+    this.body = clone(body.scene);
+    this.body.scale.setScalar(scale);
+    this.held = this.addGun(gun, muzzle);
+    this.body.traverse((part) => this.paint(part, color));
+    if (kind === "bot") this.addBand();
+    this.mixer = new AnimationMixer(this.body);
+    this.clips = body.animations;
+    this.root.add(this.body);
+  }
+
+  override remove(): void {
+    super.remove();
+    this.mixer.uncacheRoot(this.body);
+  }
+
+  protected pose({ twist, gun, poses }: Look): void {
+    this.body.rotation.y = twist;
+    if (gun) {
+      this.held.scale.set(...GUN_SHAPES[gun]).multiplyScalar(GUN_SCALE);
+    }
     const pose = JSON.stringify(poses);
     if (pose === this.posed) return;
     this.posed = pose;
@@ -295,16 +347,32 @@ class Figure {
   }
 
   private addGun(gun: GLTF, muzzle: Vector3): Object3D {
-    const hand = this.body.getObjectByName(HAND);
-    if (!hand) throw new Error(`the model has no bone ${HAND}`);
     const held = gun.scene.clone();
     held.position.y = GUN_GRIP;
     // The barrel goes along the hand.
     held.rotation.z = Math.PI / 2;
     this.muzzle.position.copy(muzzle);
     held.add(this.muzzle);
-    hand.add(held);
+    this.bone(HAND).add(held);
     return held;
+  }
+
+  /** Around the helmet, where it is seen from above. */
+  private addBand(): void {
+    const material = new MeshBasicMaterial({ color: BOT_COLOR });
+    this.materials.push(material);
+    const band = new Mesh(BAND, material);
+    const head = this.bone(HEAD);
+    head.getWorldPosition(band.position);
+    band.position.y += BAND_ABOVE;
+    // Keeps its place and its size, whatever those of the bone are.
+    head.attach(band);
+  }
+
+  private bone(name: string): Object3D {
+    const bone = this.body.getObjectByName(name);
+    if (!bone) throw new Error(`the model has no bone ${name}`);
+    return bone;
   }
 
   private paint(part: Object3D, side: string): void {
@@ -323,11 +391,58 @@ class Figure {
     // The bounds are those of the pose that the model was made in.
     part.frustumCulled = false;
   }
+}
 
-  private flat(geometry: BufferGeometry, color: string): Flat {
-    const flat = new Mesh(geometry, new MeshBasicMaterial({ color }));
-    this.materials.push(flat.material);
-    flat.position.y = 0.03;
-    return flat;
+/** A base that stays as it is, and a head with a barrel that turns on it. */
+class Turret extends Figure {
+  private readonly head = new Group();
+  private readonly painted: { material: MeshLambertMaterial; color: Color }[] =
+    [];
+
+  constructor({ color }: Look) {
+    super(color);
+    const side = this.paint(new Color(color));
+    const metal = this.paint(METAL);
+    const light = new MeshBasicMaterial({
+      color: new Color(color).lerp(WHITE, 0.4),
+    });
+    this.materials.push(light);
+
+    // Both are round, so they do not show that they turn with the rest.
+    const foot = new Mesh(CYLINDER, metal);
+    foot.scale.set(0.36, 0.14, 0.36);
+    foot.position.y = 0.07;
+    const column = new Mesh(CYLINDER, metal);
+    column.scale.set(0.14, 0.5, 0.14);
+    column.position.y = 0.35;
+
+    const box = new Mesh(BOX, side);
+    box.scale.set(0.44, 0.28, 0.46);
+    const slit = new Mesh(BOX, light);
+    slit.scale.set(0.3, 0.05, 0.02);
+    slit.position.set(0, 0.07, 0.235);
+    const barrel = new Mesh(CYLINDER, metal);
+    barrel.scale.set(0.055, 0.5, 0.055);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, -0.03, 0.46);
+    this.muzzle.position.set(0, -0.03, 0.72);
+    this.head.add(box, slit, barrel, this.muzzle);
+    this.root.add(foot, column, this.head);
+  }
+
+  protected pose({ twist, wreck }: Look): void {
+    for (const { material, color } of this.painted) {
+      material.color.copy(color).lerp(BURNT, wreck);
+    }
+    // It tips over to the front and to one side.
+    this.head.position.y = 0.72 - 0.1 * wreck;
+    this.head.rotation.set(0.5 * wreck, twist, 0.35 * wreck, "YXZ");
+  }
+
+  private paint(color: Color): MeshLambertMaterial {
+    const material = new MeshLambertMaterial();
+    this.painted.push({ material, color });
+    this.materials.push(material);
+    return material;
   }
 }
