@@ -130,7 +130,7 @@ export class BoardClient {
   private readonly commands: Record<string, () => void> = {
     "view-left": () => this.turnView(-1),
     "view-right": () => this.turnView(1),
-    centre: () => this.centreOnYou(true),
+    centre: () => this.centreOnYou("by hand"),
     move: () => this.choose("move"),
     aim: () => this.choose("aim"),
     clear: () => this.clear(),
@@ -253,7 +253,7 @@ export class BoardClient {
     this.tool = this.draft.move ? "aim" : "move";
     const { map } = event.view;
     this.eye.setMap(map.width, map.height, map.levels.length);
-    this.centreOnYou(!first);
+    this.centreOnYou(first ? "at once" : "gliding");
     this.askProbe();
     this.refresh();
   }
@@ -474,7 +474,7 @@ export class BoardClient {
     this.requestDraw();
   }
 
-  private centreOnYou(gliding: boolean): void {
+  private centreOnYou(how: "at once" | "gliding" | "by hand"): void {
     // In an action phase, where the character is by now.
     const pawns = this.playback?.scene(performance.now()).pawns;
     const pawn = pawns?.find(({ you }) => you);
@@ -483,8 +483,9 @@ export class BoardClient {
     const tile = pawn?.at ?? own?.tile;
     if (!tile) return;
     const [x, y] = [tile[0] + 0.5, tile[1] + 0.5];
-    if (gliding) this.eye.moveTo(x, y);
-    else this.eye.centre(x, y);
+    if (how === "at once") this.eye.centre(x, y);
+    else if (how === "gliding") this.eye.moveTo(x, y);
+    else this.eye.bringTo(x, y);
     this.viewMoved();
   }
 
@@ -627,6 +628,8 @@ export class BoardClient {
     if (!this.recording) return;
     this.playback = new Playback(this.recording, isReplay, performance.now());
     this.shownStep = -1;
+    // In a replay the view is the player's.
+    this.eye.listen(!isReplay);
   }
 
   // Showing
@@ -711,7 +714,8 @@ export class BoardClient {
     const scene = this.scene(now);
     if (!scene) return;
     this.viewMoves = false;
-    if (this.eye.advance(now, scene.follow ?? null)) this.viewMoved();
+    const heard = this.playback?.heard(now) ?? [];
+    if (this.eye.advance(now, scene.follow ?? null, heard)) this.viewMoved();
     this.stage.draw(scene, this.eye);
     const scale = window.devicePixelRatio;
     this.context.setTransform(scale, 0, 0, scale, 0, 0);

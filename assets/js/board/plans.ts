@@ -80,7 +80,6 @@ export class Plans {
         scene.cones.push({
           from: tile,
           tiles: cone.tiles,
-          filled: cone.progress,
           armed: cone.armed ? 1 : 0,
           alpha: 1,
           flash: 0,
@@ -117,7 +116,6 @@ export class Plans {
       scene.cones.push({
         from: end.tile,
         tiles: cone.tiles,
-        filled: 1,
         armed: cone.from_step <= turn ? 1 : 0,
         alpha: 1,
         flash: 0,

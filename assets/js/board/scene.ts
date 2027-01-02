@@ -98,8 +98,6 @@ export interface SceneCone {
   /** Where whoever aims it stands. */
   from: Tile;
   tiles: Tile[];
-  /** How far it is filled, from there outwards, from 0 to 1. */
-  filled: number;
   /** From 0, arming, to 1, armed. */
   armed: number;
   /** From 0 to 1: how much of it is there, and how strongly it is drawn. */
@@ -176,10 +174,13 @@ export interface Scene {
 
 /** Of what is outside of the map. Darker than any floor. */
 export const BACKGROUND = "#060709";
+/** The same for whoever looks. The page has those of the squads as CSS variables. */
 export const SIDE_COLORS: Record<Side, string> = {
-  a: "#4d9bf0",
-  b: "#f0a13c",
-  hostile: "#e5484d",
+  a: "#4a90e2",
+  b: "#e0489a",
+  c: "#3fbf7f",
+  d: "#f08a24",
+  hostile: "#d6dae2",
 };
 /** Of what is known of enemies, whatever their side: where they are and were, and their shots. */
 export const KNOWN_COLOR = "#ff2e3c";

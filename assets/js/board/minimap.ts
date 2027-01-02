@@ -8,6 +8,9 @@ import {
 } from "./scene";
 import type { GameMap, Tile } from "./wire";
 
+/** Hostiles are red here, because their own colour is that of the player. */
+const DOTS = { ...SIDE_COLORS, hostile: KNOWN_COLOR };
+
 /** The whole board from the side that the view looks from, so that its frame is upright. */
 export class Minimap {
   private readonly canvas = document.createElement("canvas");
@@ -74,7 +77,7 @@ export class Minimap {
       context.stroke();
     }
     for (const { at, really, side, you } of scene.pawns) {
-      const color = you ? "#ffffff" : SIDE_COLORS[side];
+      const color = you ? "#ffffff" : DOTS[side];
       this.trace(circle(really ?? at));
       context.fillStyle = color;
       context.fill();

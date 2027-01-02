@@ -1,3 +1,4 @@
+import type { Heard } from "./eye";
 import { enemyName, nameOf, soundsOf } from "./plans";
 import { AIM, aimAt, aimBetween, blend, DOWN, stance, swell } from "./poses";
 import type {
@@ -51,6 +52,8 @@ const CHANGE = 0.5;
 const MARK = 1;
 /** That the rings of a shot that is heard take to spread. */
 const SPREAD = 3.5;
+/** Before a shot is heard, when the view sets off for it, to be there in time. */
+const AHEAD = 1.5;
 /** That a pane takes to fall once a shot has reached it. */
 const FALLING = 0.3;
 /** That everything takes to come to rest after the last step. */
@@ -114,6 +117,17 @@ export class Playback {
 
   isOver(now: number): boolean {
     return this.time(now) >= this.recording.action.steps.length;
+  }
+
+  /** The shots that are heard about now, each until its rings have spread. */
+  heard(now: number): Heard[] {
+    const { steps, step_ms } = this.recording.action;
+    return steps.flatMap(({ heard }, index) => {
+      const fired = this.startedAt + (index + FIRE) * step_ms;
+      const until = fired + SPREAD * step_ms;
+      if (now < fired - AHEAD * step_ms || now >= until) return [];
+      return heard.map(({ tile }) => ({ tile, until }));
+    });
   }
 
   /** Index of the step that is shown. It stays at the last one. */
@@ -565,7 +579,6 @@ function conesOf(
     if (was && before && !stays && change < 1) {
       shown.push({
         yours,
-        filled: before.progress,
         from: was.tile,
         tiles: before.tiles,
         armed: before.armed ? 1 : 0,
@@ -577,12 +590,10 @@ function conesOf(
       // A new aim at the same tile arms from the beginning.
       const goesOn =
         stays && !(did === "arm" && before.progress >= cone.progress);
-      const filled = goesOn ? before.progress : 0;
       const wasArmed = goesOn && before.armed ? 1 : 0;
       const part = smooth(into / ARMED);
       shown.push({
         yours,
-        filled: filled + (cone.progress - filled) * clamp(into),
         from: tile,
         tiles: cone.tiles,
         armed: wasArmed + ((cone.armed ? 1 : 0) - wasArmed) * part,

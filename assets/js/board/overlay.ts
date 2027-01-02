@@ -4,9 +4,10 @@ import {
   KNOWN_COLOR,
   type Mark,
   type Scene,
+  SIDE_COLORS,
   type Sound,
 } from "./scene";
-import type { Tile } from "./wire";
+import type { Side, Tile } from "./wire";
 
 /** In tiles. From one of the arrows of a trail to the next. */
 const TRAIL_ARROWS = 0.7;
@@ -63,7 +64,7 @@ export function drawOverlay(
     const { x, y } = middle(eye, pawn.at, FIGURE_HEIGHT);
     if (pawn.really) {
       context.globalAlpha = pawn.motion?.alpha ?? 1;
-      write(context, pawn.label, { x, y: y - 10 }, "#ffffff");
+      write(context, pawn.label, { x, y: y - 10 }, labelColor(pawn.side));
       continue;
     }
     context.globalAlpha = pawn.motion?.alpha ?? 1;
@@ -73,10 +74,15 @@ export function drawOverlay(
     context.fillStyle = "#6fdc6f";
     const filled = (width * pawn.health) / scene.maxHealth;
     context.fillRect(x - width / 2, y - 8, filled, 4);
-    write(context, pawn.label, { x, y: y - 17 }, "#ffffff");
+    write(context, pawn.label, { x, y: y - 17 }, labelColor(pawn.side));
   }
   context.globalAlpha = 1;
   drawMarks(context, eye, scene.marks);
+}
+
+/** Lighter than the figure, because letters are thin. */
+function labelColor(side: Side): string {
+  return `color-mix(in srgb, ${SIDE_COLORS[side]} 70%, white)`;
 }
 
 function middle(eye: Eye, [x, y]: Tile, height = 0): Point {
