@@ -263,9 +263,12 @@ defmodule Tactics.Sim.ViewTest do
       drafts =
         for {id, %{side: ^side, kind: :player, health: health}} when health > 0 <- state.characters,
             into: %{},
-            do: {id, draft(nil)}
+            do: {id, random_taken_draft(state, id)}
 
-      assert Sim.bot_plans(state, side, memories, drafts) == Sim.bot_plans(scrambled, side, memories, drafts)
+      # Bots that go with their players, and bots that go ahead.
+      for drafts <- [drafts, %{}] do
+        assert Sim.bot_plans(state, side, memories, drafts) == Sim.bot_plans(scrambled, side, memories, drafts)
+      end
     end
 
     for {id, %{side: :hostile, health: health}} when health > 0 <- state.characters do

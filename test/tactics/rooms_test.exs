@@ -310,6 +310,44 @@ defmodule Tactics.RoomsTest do
       assert tile == last.end.tile
     end
 
+    test "has them go ahead until a player has planned, and again once every plan is cleared" do
+      room = room(playback_step_ms: @long)
+      start_match(room, [{"ann", :a}, {"bea", :a}], [:sentry], [:a])
+      assert_receive {"ann", :planning, %{team: [_, %{id: 3, preview: ahead}], ready: [3], reach: reach}}
+      # Ahead is east, out of the room that they start in.
+      assert [x, _] = ahead.end.tile
+      assert x >= 6
+      assert [3, 11] in reach
+      refute [2, 11] in reach
+
+      assert {:ok, _} = act(room, "ann", {:draft, draft([5, 15])})
+      assert_receive {"bea", :team_draft, %{id: 3, preview: with_ann}}
+      assert with_ann.end.tile != ahead.end.tile
+      assert {:ok, _} = act(room, "bea", {:draft, draft([1, 15])})
+
+      # There is still the plan of the other one.
+      assert {:ok, _} = act(room, "ann", {:draft, draft(nil)})
+      refute_received {"ann", :team_draft, %{id: 3, preview: ^ahead}}
+      assert {:ok, _} = act(room, "bea", {:draft, draft(nil)})
+      for token <- ["ann", "bea"], do: assert_receive({^token, :team_draft, %{id: 3, preview: ^ahead}})
+    end
+
+    test "plays the plans with which they went ahead if nobody plans" do
+      room = room(planning_seconds: 1, max_turns: 1)
+      start_match(room, [{"ann", :a}], [:sentry], [:a])
+      assert_receive {"ann", :planning, %{turn: 1, team: [%{id: 2, preview: ahead}]}}
+      assert_receive {"ann", :action, %{steps: steps}}, 2000
+      assert %{own: [%{tile: [2, 11]}, %{id: 2, tile: tile}]} = List.last(steps)
+      assert tile == ahead.end.tile
+      assert tile != ahead.start.tile
+
+      assert_receive {"ann", :ended, _}
+      assert {:ok, %{turns: [%{plans: plans}]} = record} = Matches.fetch(Repo.one!(Match).id)
+      assert length(plans[2]["move"]) == length(ahead.move.path)
+      assert plans[1] == Sim.empty_plan()
+      assert :ok = Matches.verify(record)
+    end
+
     test "plays on by itself once no player is alive" do
       room = room(max_turns: 3)
       start_match(room, [{"ann", :a}], [:sentry], [:a])
@@ -323,7 +361,7 @@ defmodule Tactics.RoomsTest do
       end)
 
       :ok = act(room, "ann", {:ready, true})
-      for turn <- 2..3, do: assert_receive({"ann", :planning, %{turn: ^turn, alive: false, team: [%{id: 2}]}})
+      for turn <- 2..3, do: assert_receive({"ann", :planning, %{turn: ^turn, alive: false, team: [%{id: 2}], reach: []}})
       assert_receive {"ann", :action, %{turn: 3}}
       assert_receive {"ann", :ended, %{outcome: :draw}}
     end

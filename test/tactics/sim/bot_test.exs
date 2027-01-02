@@ -9,12 +9,13 @@ defmodule Tactics.Sim.BotTest do
 
   @tough [constants: [health: 100_000]]
 
-  # Plays turns in which the bots follow their rules, and the others the plans given. Returns
-  # the plan of each bot in each turn, and the states after them.
-  defp play_turns(state, turns) do
+  # Plays turns in which the bots follow their rules, and the others the plans given. `drafts` are
+  # what the bots are told of their players in every turn. Returns the plan of each bot in each turn,
+  # and the states after them.
+  defp play_turns(state, turns, drafts \\ %{}) do
     {played, _} =
       Enum.map_reduce(turns, {state, %{}}, fn plans, {state, memories} ->
-        bots = plan_bots(state, memories)
+        bots = plan_bots(state, memories, drafts)
         state = play(state, Map.merge(plans, Map.new(bots, fn {id, %{plan: plan}} -> {id, plan} end)))
         memories = Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end)
         {{Map.new(bots, fn {id, %{plan: plan}} -> {id, summary(plan)} end), state}, {state, memories}}
@@ -27,6 +28,15 @@ defmodule Tactics.Sim.BotTest do
 
   defp way_of(from, to), do: Board.direction(List.to_tuple(from), List.to_tuple(to))
 
+  defp squads(people) do
+    for {id, side, kind} <- people, do: %{id: id, side: side, kind: kind, gun: Sim.default_gun(constants(), kind)}
+  end
+
+  defp way_to(board, from, to) do
+    {:ok, path} = Pathfinder.path(board, MapSet.new(), MapSet.new(), List.to_tuple(from), to)
+    length(path)
+  end
+
   # How many tiles it walks, and what it aims at.
   defp summary(%{"move" => [], "aim" => nil}), do: :keep
   defp summary(%{"move" => move, "aim" => aim}), do: {length(move), aim}
@@ -36,7 +46,8 @@ defmodule Tactics.Sim.BotTest do
       rows = ["3.......1...", "............", "............", "############", "2..........."]
       state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}})
 
-      assert [{%{3 => {6, _}}, first}, {%{3 => :keep}, _}] = play_turns(state, [%{}, %{}])
+      staying = %{1 => draft(nil, [11, 0])}
+      assert [{%{3 => {6, _}}, first}, {%{3 => :keep}, _}] = play_turns(state, [%{}, %{}], staying)
       assert tile(first, 3) == [6, 0]
     end
 
@@ -45,9 +56,9 @@ defmodule Tactics.Sim.BotTest do
       state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}})
 
       ends =
-        for move <- [nil, [7, 0], [5, 2], [2, 2]] do
-          %{3 => %{preview: preview}} = Sim.bot_plans(state, :a, %{}, %{1 => draft(move)})
-          assert near?(preview.end.tile, preview!(state, 1, move).end.tile)
+        for {move, aim} <- [{nil, [12, 0]}, {[7, 0], nil}, {[5, 2], nil}, {[2, 2], nil}] do
+          %{3 => %{preview: preview}} = Sim.bot_plans(state, :a, %{}, %{1 => draft(move, aim)})
+          assert near?(preview.end.tile, preview!(state, 1, move, aim).end.tile)
           preview.end.tile
         end
 
@@ -101,16 +112,47 @@ defmodule Tactics.Sim.BotTest do
     end
   end
 
+  describe "until a player has planned something, bots" do
+    test "go ahead towards the other squad's start, and then go with the player" do
+      # The player moves away from the way that the bots take, to where there is room for all.
+      for {board, move} <- [{yard01(), [5, 15]}, {office01(), [2, 15]}] do
+        {:ok, state} =
+          Sim.new(constants(), board, 1, squads([{1, :a, :player}, {2, :a, :bot}, {3, :a, :bot}, {4, :b, :player}]))
+
+        goal = hd(board.starts.b).tile
+        plans = fn drafts -> Sim.bot_plans(state, :a, %{}, drafts) end
+        ahead = plans.(%{})
+
+        for id <- 2..3 do
+          before = way_to(board, tile(state, id), goal)
+          assert way_to(board, ahead[id].preview.end.tile, goal) < before
+        end
+
+        # Neither is a plan: a draft that was cleared, and a move to where one stands.
+        assert plans.(%{1 => draft(nil)}) == ahead
+        assert plans.(%{1 => draft(tile(state, 1))}) == ahead
+
+        for {move, aim} <- [{move, nil}, {nil, [2, 8]}] do
+          planned = plans.(%{1 => draft(move, aim)})
+          for id <- 2..3, do: assert(near?(planned[id].preview.end.tile, move || tile(state, 1)))
+        end
+      end
+    end
+
+    test "go with the players as soon as one of them has planned" do
+      rows = ["1.4...................", "3.....................", "######################", "2....................."]
+      state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}, 4 => :a})
+      %{3 => bot} = Sim.bot_plans(state, :a, %{}, %{1 => draft(nil), 4 => draft([3, 1])})
+      assert near?(bot.preview.end.tile, tile(state, 1)) or near?(bot.preview.end.tile, [3, 1])
+    end
+
+    test "fight all the same if there is somebody to fight" do
+      state = start(["3......2", "........", "1......."], %{1 => :a, 2 => :b, 3 => {:bot, :a}})
+      assert %{3 => %{preview: %{move: nil, cone: %{target: [7, 0]}}}} = Sim.bot_plans(state, :a, %{}, %{})
+    end
+  end
+
   describe "a squad without a player" do
-    defp squads(people) do
-      for {id, side, kind} <- people, do: %{id: id, side: side, kind: kind, gun: Sim.default_gun(constants(), kind)}
-    end
-
-    defp way_to(board, from, to) do
-      {:ok, path} = Pathfinder.path(board, MapSet.new(), MapSet.new(), List.to_tuple(from), to)
-      length(path)
-    end
-
     test "is led by its first bot towards the start of the other squad, and the others go with it" do
       for board <- [yard01(), office01()] do
         roster = squads([{1, :a, :player}, {2, :b, :bot}, {3, :b, :bot}, {4, :b, :bot}, {5, :hostile, :sentry}])
@@ -229,8 +271,8 @@ defmodule Tactics.Sim.BotTest do
         state = start(@rows, people, loud(loud))
         state = play(state, shot)
         assert %{enemies: [], ghosts: []} = Sim.view(state, :a)
-        %{3 => bot} = plan_bots(state, %{})
-        # Without it, the bot goes to its player, who looks east.
+        %{3 => bot} = plan_bots(state, %{}, %{1 => draft(nil, [1, 0])})
+        # Without it, the bot goes to its player, who aims west, and aims the other way.
         assert List.last(bot.preview.move.path) == [6, 0]
         assert {loud, bot.memory.heard} == {loud, going && List.to_tuple(going)}
         assert {loud, bot.preview.cone.target} == {loud, if(going, do: [10, 2], else: [15, 0])}
@@ -248,7 +290,10 @@ defmodule Tactics.Sim.BotTest do
       for people <- [Map.merge(people, hidden), people] do
         state = start(rows, people, opts)
         shots = if people[2], do: %{2 => way([], [5, 2])}, else: %{}
-        for {plans, _} <- play_turns(state, [shots, shots, %{}]), do: plans
+
+        for drafts <- [%{}, %{1 => draft(nil, [9, 0])}],
+            {plans, _} <- play_turns(state, [shots, shots, %{}], drafts),
+            do: plans
       end
 
     assert with_them == without

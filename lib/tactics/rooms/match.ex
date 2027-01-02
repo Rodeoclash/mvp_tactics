@@ -83,7 +83,7 @@ defmodule Tactics.Rooms.Match do
         {id, Map.put(planned, :draft, @empty_draft)}
       end)
 
-    # The bots plan at once, so that their squad sees it while planning.
+    # The bots plan at once and go ahead, so that their squad sees it while planning.
     bots = for {side, _} <- match.views, planned <- plan_bots(match, side, drafts), into: %{}, do: planned
     %{match | drafts: Map.merge(drafts, bots), ready: MapSet.new(Map.keys(bots))}
   end

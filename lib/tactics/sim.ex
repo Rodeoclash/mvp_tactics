@@ -392,7 +392,11 @@ defmodule Tactics.Sim do
 
   @doc """
   The plans of the living bots of a squad, each from what the squad knows, its memory, and what
-  the players of the squad have drafted. A player without a draft counts as one who stays.
+  the players of the squad have drafted.
+
+  As long as none of the living players has a draft with a move or an aim, the bots go ahead: they
+  plan as those of a squad without a player. From then on they go with the players, and one without
+  a draft counts as one who stays.
 
   `memories` has the memory of each bot from before the turn, and may have others. Call it again
   with the same ones whenever a draft changes: the plans that count are those made from the last
@@ -410,14 +414,17 @@ defmodule Tactics.Sim do
         %{}
 
       {players, bots} ->
-        ahead =
+        drafted =
           for player <- players do
             percept = Knowledge.percept(state, player.id)
             {:ok, run} = Planner.compile(percept, Map.get(drafts, player.id, %{"move" => nil, "aim" => nil}))
             mate(percept, run)
           end
 
-        tour = if players == [], do: Knowledge.tour(state, side)
+        {ahead, tour} =
+          if Enum.all?(drafted, &(&1.run.plan == Plan.empty())),
+            do: {[], Knowledge.tour(state, side)},
+            else: {drafted, nil}
 
         {planned, _} =
           Enum.map_reduce(bots, ahead, fn %{id: id}, before ->

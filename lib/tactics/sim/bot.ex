@@ -2,7 +2,8 @@ defmodule Tactics.Sim.Bot do
   @moduledoc false
   # A bot on a squad. It plans from the percept of its squad, which is what a player in its
   # place would plan from, from its memory of a shot that the squad heard, and from what those of
-  # the squad who plan before it are going to do: the players, and the bots with lower numbers.
+  # the squad who plan before it are going to do: the players, and the bots with lower numbers. As
+  # long as no player has planned anything, it is not told of them, and plans as if there were none.
   #
   # - With an enemy in sight that it could shoot at from where it stands, it stands and aims.
   # - With one that the squad knows of, or a shot that it heard, it goes towards that place until
@@ -45,7 +46,7 @@ defmodule Tactics.Sim.Bot do
 
   @doc """
   `before` are the players of the squad and then the bots that planned before this one. `tour` has
-  the places to lead a squad to that has no player.
+  the places to lead the squad to if there are no players in `before`.
   """
   @spec plan(Percept.t(), memory | nil, before :: [mate], tour :: Knowledge.tour() | nil) :: {Planner.run(), memory}
   def plan(percept, memory, before, tour) do

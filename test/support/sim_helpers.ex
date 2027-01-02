@@ -170,8 +170,8 @@ defmodule Tactics.SimHelpers do
     Map.merge(Sim.bot_plans(state, :a, memories, drafts), Sim.bot_plans(state, :b, memories, drafts))
   end
 
-  # A draft that the rules refuse is drawn again.
-  defp random_taken_draft(state, id) do
+  @doc "A random draft that the rules take."
+  def random_taken_draft(state, id) do
     draft = random_draft(state.board)
 
     case Sim.plan(state, id, draft) do
