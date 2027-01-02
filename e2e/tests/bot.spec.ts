@@ -47,6 +47,15 @@ test("a bot on the squad plans with the player, and keeps close", async ({
     }
 
     await clickTile(page, goes[0], goes[1]);
+    // It plans anew with the player, and keeps close to where that plan ends.
+    await expect
+      .poll(async () => {
+        const end = await botEnd(page, id);
+        return Math.max(
+          ...[0, 1].map((axis) => Math.abs(end[axis] - goes[axis])),
+        );
+      })
+      .toBeLessThanOrEqual(NEAR);
     await expect(page.locator("#action-aim")).toHaveAttribute(
       "aria-pressed",
       "true",
