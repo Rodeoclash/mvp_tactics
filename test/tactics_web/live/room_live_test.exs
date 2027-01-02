@@ -135,6 +135,38 @@ defmodule TacticsWeb.RoomLiveTest do
     assert has_element?(ann, "#squad li[data-state=planning]", "Ann")
   end
 
+  test "a new name is shown to everybody, and outlives a reload" do
+    path = ~p"/r/#{room()}"
+    {conn, ann} = enter(path, "Ann")
+    {_, bob} = enter(path, "Bob")
+
+    form = form(ann, "#name-form", %{"name" => " Eve "})
+    render_submit(form)
+    assert has_element?(bob, "#side-none", "Eve")
+    refute has_element?(bob, "#side-none", "Ann")
+
+    conn = follow_trigger_action(form, conn)
+    assert redirected_to(conn) == path
+    {:ok, again, _html} = live(conn, path)
+    assert has_element?(again, "#your-name strong", "Eve")
+    assert has_element?(bob, "#side-none", "Eve")
+
+    # Nor is the name asked for in the next room.
+    {:ok, next, _html} = live(conn, ~p"/r/#{room()}")
+    assert has_element?(next, "#your-name strong", "Eve")
+  end
+
+  test "anybody picks the map, and everybody sees it" do
+    path = ~p"/r/#{room()}"
+    {_, ann} = enter(path, "Ann")
+    {_, bob} = enter(path, "Bob")
+    assert has_element?(bob, "#map-yard01[aria-pressed=true]")
+
+    ann |> element("#map-office01") |> render_click()
+    assert has_element?(bob, "#map-office01[aria-pressed=true]")
+    assert has_element?(bob, "#map-yard01[aria-pressed=false]")
+  end
+
   # What the bar says of each step.
   defp steps(view) do
     view

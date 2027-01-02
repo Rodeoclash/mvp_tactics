@@ -28,6 +28,7 @@ defmodule TacticsWeb.Panel do
     <section
       id="round"
       class={["box", @match.seconds_left && @match.seconds_left <= 5 && "urgent"]}
+      data-hud
       data-phase={@match.phase}
     >
       <.phase_sign phase={@match.phase} />
@@ -63,7 +64,7 @@ defmodule TacticsWeb.Panel do
   @doc "Top right: everybody of the squad, and the small map, which the hook draws."
   def squad_box(assigns) do
     ~H"""
-    <section id="squad" class={"box side-#{@match.side}"}>
+    <section id="squad" class={"box side-#{@match.side}"} data-hud>
       <h2>{side_text(@match.side)}</h2>
       <ul>
         <li
@@ -118,14 +119,17 @@ defmodule TacticsWeb.Panel do
     <section
       id="panel"
       class={"box side-#{@match.side}"}
+      data-hud
       data-alive={to_string(@me.alive)}
       data-move={tile_text(@draft["move"])}
       data-aim={tile_text(@draft["aim"])}
     >
-      <div id="gun" class="hand">
-        <strong>{@gun.name}</strong>
+      <div id="gun" class="hand" aria-describedby="gun-tooltip">
         <.gun_shape gun={@gun} />
-        <.gun_numbers gun={@gun} />
+        <div id="gun-tooltip" role="tooltip">
+          <strong>{@gun.name}</strong>
+          <.gun_numbers gun={@gun} />
+        </div>
       </div>
 
       <div id="character">
@@ -244,12 +248,14 @@ defmodule TacticsWeb.Panel do
 
   attr :gun, :map, required: true
 
-  # The longer the barrel, the farther it reaches.
+  # The longer the barrel, the farther it reaches, and the thicker, the wider its cone.
   defp gun_shape(assigns) do
+    assigns = assign(assigns, bore: Map.fetch!(%{"narrow" => 1, "medium" => 2, "wide" => 3}, assigns.gun.cone))
+
     ~H"""
-    <svg class="gun-shape" viewBox="0 0 32 11" aria-hidden="true">
+    <svg class="gun-shape" viewBox="0 0 32 11" role="img" aria-label={@gun.name}>
       <path d="M0 3h5v5h-5z M5 2h9v4h-9z M8 6h3v5h-3z" />
-      <rect x="14" y="3" width={@gun.range} height="2" />
+      <rect x="14" y={4 - @bore / 2} width={@gun.range} height={@bore} />
     </svg>
     """
   end
@@ -335,7 +341,7 @@ defmodule TacticsWeb.Panel do
     assigns = assign(assigns, actions: @actions)
 
     ~H"""
-    <dl id="keys-help" class="box">
+    <dl id="keys-help" class="box" data-hud>
       <dt>Click</dt>
       <dd>Move there. The next click is the aim</dd>
       <dt>Right click, Esc</dt>
@@ -345,7 +351,7 @@ defmodule TacticsWeb.Panel do
       <dt>Enter</dt>
       <dd>Ready</dd>
       <dt>W A S D, arrows, right drag</dt>
-      <dd>Scroll</dd>
+      <dd>Scroll. So does the edge of the window</dd>
       <dt>Wheel</dt>
       <dd>Zoom</dd>
       <dt>Q, E</dt>

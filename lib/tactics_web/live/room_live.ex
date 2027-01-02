@@ -4,6 +4,7 @@ defmodule TacticsWeb.RoomLive do
 
   import TacticsWeb.Panel
 
+  alias Phoenix.LiveView.JS
   alias Tactics.Rooms
 
   @kinds %{"sentry" => :sentry, "patrol" => :patrol, "hunter" => :hunter}
@@ -18,6 +19,8 @@ defmodule TacticsWeb.RoomLive do
         room_id: room_id,
         token: token,
         name: session["player_name"],
+        # Whether the form with the new name goes on to the session
+        renamed?: false,
         # :connecting, :name, :lobby, :match, :replaced, or why the player is not in the room
         page: :connecting,
         lobby: nil,
@@ -66,6 +69,24 @@ defmodule TacticsWeb.RoomLive do
     ~H"""
     <main id="lobby">
       <h1>Room {@room_id}</h1>
+      <div id="your-name">
+        You are <strong>{@me.name}</strong>
+        <button
+          id="change-name"
+          phx-click={
+            JS.toggle(to: "#lobby #name-form", display: "inline-block") |> JS.focus(to: "#name")
+          }
+        >
+          Change
+        </button>
+        <.name_form
+          room_id={@room_id}
+          name={@name}
+          label="New name"
+          phx-submit="rename"
+          phx-trigger-action={@renamed?}
+        />
+      </div>
       <p :if={@lobby.last_outcome} id="last-outcome">
         Last match: {outcome_text(@lobby.last_outcome)}
       </p>
@@ -74,7 +95,7 @@ defmodule TacticsWeb.RoomLive do
         <input id="share-link" type="text" readonly value={@share_link} size="50" />
       </p>
 
-      <div id="squads">
+      <div class="columns">
         <section
           :for={{side, title} <- [a: "Squad A", b: "Squad B", nil: "No squad yet"]}
           id={"side-#{side || "none"}"}
@@ -110,19 +131,34 @@ defmodule TacticsWeb.RoomLive do
         </section>
       </div>
 
-      <section id="guns">
-        <h2>Your gun</h2>
-        <button
-          :for={gun <- @lobby.guns}
-          id={"gun-#{gun.id}"}
-          phx-click="gun"
-          phx-value-gun={gun.id}
-          aria-pressed={to_string(@me.gun == gun.id)}
-        >
-          <strong>{gun.name}</strong>
-          <.gun_numbers gun={gun} />
-        </button>
-      </section>
+      <div class="columns">
+        <section id="maps" class="choices">
+          <h2>Map</h2>
+          <button
+            :for={map <- @lobby.maps}
+            id={"map-#{map.id}"}
+            phx-click="map"
+            phx-value-map={map.id}
+            aria-pressed={to_string(@lobby.map == map.id)}
+          >
+            <strong>{map.name}</strong>
+          </button>
+        </section>
+
+        <section id="guns" class="choices">
+          <h2>Your gun</h2>
+          <button
+            :for={gun <- @lobby.guns}
+            id={"gun-#{gun.id}"}
+            phx-click="gun"
+            phx-value-gun={gun.id}
+            aria-pressed={to_string(@me.gun == gun.id)}
+          >
+            <strong>{gun.name}</strong>
+            <.gun_numbers gun={gun} />
+          </button>
+        </section>
+      </div>
 
       <section id="side-hostile">
         <h2>Hostiles</h2>
@@ -164,8 +200,6 @@ defmodule TacticsWeb.RoomLive do
           do: "The match starts when everybody is ready.",
           else: "A match needs every player in a squad, and somebody on at least two sides."}
       </p>
-
-      <.name_form room_id={@room_id} name={@name} label="Change your name" />
     </main>
     """
   end
@@ -191,10 +225,12 @@ defmodule TacticsWeb.RoomLive do
   attr :room_id, :string, required: true
   attr :name, :string, required: true
   attr :label, :string, required: true
+  attr :rest, :global
 
+  # Goes to the controller, because a LiveView cannot write to the session.
   defp name_form(assigns) do
     ~H"""
-    <.form for={%{}} id="name-form" action={~p"/r/#{@room_id}/name"} method="post">
+    <.form for={%{}} id="name-form" action={~p"/r/#{@room_id}/name"} method="post" {@rest}>
       <label for="name">{@label}</label>
       <input
         id="name"
@@ -246,6 +282,17 @@ defmodule TacticsWeb.RoomLive do
   end
 
   def handle_event("gun", %{"gun" => gun}, socket), do: act(socket, {:gun, gun})
+  def handle_event("map", %{"map" => map}, socket), do: act(socket, {:map, map})
+
+  # The room knows the new name at once. Then the page sends the form on to the session, without
+  # which the next load of a page would bring the old name back.
+  def handle_event("rename", %{"name" => name}, socket) do
+    case Rooms.act(socket.assigns.room_id, socket.assigns.token, {:name, name}) do
+      :ok -> {:noreply, assign(socket, name: name, renamed?: true)}
+      {:error, :not_found} -> {:noreply, assign(socket, page: :not_found)}
+      {:error, _} -> {:noreply, socket}
+    end
+  end
 
   def handle_event("add_hostile", %{"kind" => kind}, socket) when is_map_key(@kinds, kind) do
     act(socket, {:add_hostile, @kinds[kind]})

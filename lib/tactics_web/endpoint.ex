@@ -5,6 +5,8 @@ defmodule TacticsWeb.Endpoint do
     store: :cookie,
     key: "_tactics_key",
     signing_salt: "02WlMRmW",
+    # A year, so that the name is still known after the browser was closed.
+    max_age: 365 * 24 * 60 * 60,
     same_site: "Lax"
   ]
 
