@@ -33,6 +33,8 @@ The board is the canvas hook's, and fills the window. Three boxes of HTML float 
 - A new move keeps the aim. If the server refuses the two together, the hook sends the move alone. Probes do the same.
 - If the server refuses a move, Move is chosen again, and aims that were clicked after it are dropped. The plan before it stands.
 - Right click and `Esc` go back to Move. They take nothing back.
+- Which of the two is chosen also says what the board shows: the reach and the way for Move, the cones and the end of the way for Aim, and the way and the cones once the plan is locked.
+- While Aim is chosen, the cone in the answer to a probe is shown around the tile under the mouse. That tile is grey if the cone has no tiles. With Move chosen it is grey if the move would be cut short, and the tile where it would end is bright.
 - A plan without a move and an aim keeps a cone that is up. The bar of steps is armed from its first cell then.
 
 ## From the boxes to the hook

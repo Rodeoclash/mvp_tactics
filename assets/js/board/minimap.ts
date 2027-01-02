@@ -1,9 +1,9 @@
 import { Eye, type Point } from "./eye";
 import {
   BACKGROUND,
+  KNOWN_COLOR,
   type Scene,
   SIDE_COLORS,
-  SOUND_COLOR,
   tileSet,
 } from "./scene";
 import type { GameMap, Tile } from "./wire";
@@ -63,13 +63,13 @@ export class Minimap {
     for (const { tile, isOld } of scene.sounds) {
       this.trace(circle(tile));
       context.globalAlpha = isOld ? 0.5 : 1;
-      context.fillStyle = scene.look?.known ?? SOUND_COLOR;
+      context.fillStyle = KNOWN_COLOR;
       context.fill();
     }
     context.globalAlpha = 1;
-    for (const { tile, side } of scene.ghosts) {
+    for (const { tile } of scene.ghosts) {
       this.trace(circle(tile));
-      context.strokeStyle = scene.look?.known ?? SIDE_COLORS[side];
+      context.strokeStyle = KNOWN_COLOR;
       context.lineWidth = 1.5;
       context.stroke();
     }

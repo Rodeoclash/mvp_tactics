@@ -1,5 +1,3 @@
-import type { Edge } from "./edges";
-import type { Look } from "./styles";
 import type {
   Body,
   Direction,
@@ -100,8 +98,7 @@ export interface SceneCone {
   /** Where whoever aims it stands. */
   from: Tile;
   tiles: Tile[];
-  color: string;
-  /** How far it is filled, from there outwards, from 0 to 1. At 0 it is an outline. */
+  /** How far it is filled, from there outwards, from 0 to 1. */
   filled: number;
   /** From 0, arming, to 1, armed. */
   armed: number;
@@ -109,13 +106,12 @@ export interface SceneCone {
   alpha: number;
   /** Of a shot that it fires, from 0 to 1. */
   flash: number;
-  /** It is what a click would do. */
-  offered: boolean;
   /** Whether it is the player's own. */
   yours: boolean;
-  /** Of a planned one, whether it is armed before the turn ends. */
-  armsInTurn?: boolean;
 }
+
+/** What the next click is. Null if there is none to plan. */
+export type Layer = "move" | "aim" | null;
 
 /** A shot that was heard and whose shooter was not seen. */
 export interface Sound {
@@ -126,12 +122,11 @@ export interface Sound {
   isOld: boolean;
 }
 
-export interface Way {
-  /** The tile it starts from, and then every tile entered. */
-  tiles: Tile[];
-  color: string;
-  /** `offered` is what a click would do. */
-  kind: "own" | "team" | "offered";
+/** A tile that shows what a click would do. */
+export interface Pointed {
+  tile: Tile;
+  /** Whether a move would end there, or the cone of an aim would cover anything. */
+  works: boolean;
 }
 
 export interface Mark {
@@ -157,10 +152,15 @@ export interface Scene {
   ghosts: (Ghost & { label: string })[];
   /** The ways of enemies, as far as they were seen. Pieces are never joined. */
   trails: { side: Side; pieces: Tile[][] }[];
-  /** Planned ones. */
-  ways: Way[];
-  /** Around the tiles that a move can end on, while one is chosen. */
-  reach: Edge[];
+  /** Of the two layers of a plan, the one that is shown alone. */
+  layer: Layer;
+  /** Every tile that the player's own plan enters. */
+  way: Tile[];
+  /** The tiles that a move can end on, while one is chosen. */
+  reach: Tile[];
+  /** The tiles of the cone that a click would set. */
+  offer: Tile[];
+  pointed: Pointed[];
   shots: Flight[];
   sounds: Sound[];
   marks: Mark[];
@@ -172,18 +172,17 @@ export interface Scene {
   follow?: Tile | null;
   /** More pictures have to follow, though nothing new comes from the server. */
   playing?: boolean;
-  /** Of a style without lines. Without it the board is drawn as it always was. */
-  look?: Look;
 }
 
-export const BACKGROUND = "#14171c";
+/** Of what is outside of the map. Darker than any floor. */
+export const BACKGROUND = "#060709";
 export const SIDE_COLORS: Record<Side, string> = {
   a: "#4d9bf0",
   b: "#f0a13c",
   hostile: "#e5484d",
 };
-/** Of a shot that was heard. Nobody knows of which side. */
-export const SOUND_COLOR = "#ff8de6";
+/** Of what is known of enemies, whatever their side: where they are and were, and their shots. */
+export const KNOWN_COLOR = "#ff2e3c";
 
 /** In tiles. The height of a type is given in quarters of it. */
 export const LEVEL_HEIGHT = 1.4;

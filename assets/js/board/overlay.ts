@@ -1,19 +1,14 @@
-import { type Edge, edgesOf } from "./edges";
 import type { Eye, Point } from "./eye";
 import {
   FIGURE_HEIGHT,
+  KNOWN_COLOR,
   type Mark,
   type Scene,
-  type SceneCone,
-  SIDE_COLORS,
-  SOUND_COLOR,
   type Sound,
-  type Way,
 } from "./scene";
-import type { Side, Tile } from "./wire";
+import type { Tile } from "./wire";
 
-/** In tiles. Of the band of a trail, and from one of its arrows to the next. */
-const TRAIL_WIDTH = 0.34;
+/** In tiles. From one of the arrows of a trail to the next. */
 const TRAIL_ARROWS = 0.7;
 /** In tiles. Of the mark where somebody really stands whose plan is walked. */
 const PLACE = 0.36;
@@ -21,18 +16,13 @@ const PLACE = 0.36;
 const SPREADING = { first: 0.3, last: 5 };
 /** How much later each of them sets off, next to the time that all take together. */
 const LATER = [0, 0.18, 0.36];
-/** In tiles. Of the mark that stays: a disc, and rings around it. */
-const STAYING = { disc: 0.28, rings: [0.55, 0.9] };
-/** How strongly that is drawn, and what is left of it in the turn after. */
-const SOUND_ALPHA = 0.95;
+/** In tiles. Of the mark that stays: discs that lie on each other. */
+const STAYING = [0.9, 0.55, 0.28];
+/** How strongly each is drawn, and what is left of that in the turn after. */
+const SOUND_ALPHA = 0.45;
 const OLDER = 0.4;
-/** How strongly the ways of plans are drawn. */
-const WAYS: Record<Way["kind"], number> = { own: 0.8, team: 0.5, offered: 0.6 };
-/** Of the edge of what a move can reach: that of a step of moving in the panel. */
-const REACH_COLOR = "#4d9bf0";
-
 /**
- * What lies over the 3D scene: lines and texts, which keep their size at every zoom and are
+ * What lies over the 3D scene: marks and texts, which keep their size at every zoom and are
  * never hidden by a block.
  */
 export function drawOverlay(
@@ -44,25 +34,21 @@ export function drawOverlay(
   context.textAlign = "center";
   context.textBaseline = "middle";
 
-  const { look } = scene;
-  if (look) {
-    drawKnown(context, eye, scene, look.known);
-  } else {
-    drawReach(context, eye, scene.reach);
-    for (const trail of scene.trails) drawTrail(context, eye, trail);
-    for (const cone of scene.cones) drawCone(context, eye, cone);
-    for (const sound of scene.sounds) drawSound(context, eye, sound);
-    for (const way of scene.ways) drawWay(context, eye, way);
+  context.fillStyle = KNOWN_COLOR;
+  context.strokeStyle = KNOWN_COLOR;
+  context.globalAlpha = 0.95;
+  for (const piece of scene.trails.flatMap(({ pieces }) => pieces)) {
+    drawTrailArrows(context, eye, piece);
   }
-  for (const { really, you, side } of scene.pawns) {
-    if (!really || (look && !you && !look.matePlaces)) continue;
-    const color = you ? "#ffffff" : SIDE_COLORS[side];
-    drawPlace(context, eye, really, color, !look);
+  for (const sound of scene.sounds) drawSound(context, eye, sound);
+  const you = scene.pawns.find((pawn) => pawn.you);
+  if (you?.really) {
+    context.globalAlpha = 0.5;
+    context.fillStyle = "#ffffff";
+    circle(context, eye, you.really, PLACE);
+    context.fill();
   }
-  if (!look) {
-    if (scene.hover) outline(context, eye, scene.hover, "#ffffff", 2);
-    if (scene.spot) outline(context, eye, scene.spot, "#ffe14d", 4);
-  }
+  context.globalAlpha = 1;
 
   for (const { tile, label } of scene.bodies) {
     write(context, label, middle(eye, tile), "#999999");
@@ -97,51 +83,6 @@ function middle(eye: Eye, [x, y]: Tile, height = 0): Point {
   return eye.project(x + 0.5, y + 0.5, height);
 }
 
-/** What is known of enemies, on tiles that the stage has filled: which way they went, and shots. */
-function drawKnown(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  { trails, sounds }: Scene,
-  color: string,
-): void {
-  context.fillStyle = color;
-  context.globalAlpha = 0.95;
-  for (const piece of trails.flatMap(({ pieces }) => pieces)) {
-    drawTrailArrows(context, eye, piece);
-  }
-  context.globalAlpha = 1;
-  for (const sound of sounds) {
-    if (sound.spread === null) fillSound(context, eye, sound, color);
-    else drawSound(context, eye, sound, color);
-  }
-}
-
-/** A band on the ground, with arrows on it that point the way somebody went. */
-function drawTrail(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  trail: { side: Side; pieces: Tile[][] },
-): void {
-  const color = SIDE_COLORS[trail.side];
-  context.lineCap = "round";
-  for (const piece of trail.pieces) {
-    context.globalAlpha = 0.4;
-    context.strokeStyle = color;
-    context.lineWidth = TRAIL_WIDTH * eye.tileSize;
-    context.beginPath();
-    for (const tile of piece) {
-      const { x, y } = middle(eye, tile);
-      context.lineTo(x, y);
-    }
-    context.stroke();
-    context.globalAlpha = 0.95;
-    context.fillStyle = color;
-    drawTrailArrows(context, eye, piece);
-  }
-  context.lineCap = "butt";
-  context.globalAlpha = 1;
-}
-
 /** Counted from where it begins, so that they stay where they are as it gets longer. */
 function drawTrailArrows(
   context: CanvasRenderingContext2D,
@@ -170,82 +111,6 @@ function drawTrailArrows(
   }
 }
 
-/** A line through the middles of tiles, with a dot on each of them. */
-function line(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  tiles: Tile[],
-  dot: number,
-): void {
-  const points = tiles.map((tile) => middle(eye, tile));
-  context.beginPath();
-  for (const { x, y } of points) context.lineTo(x, y);
-  context.stroke();
-  for (const { x, y } of points) {
-    context.beginPath();
-    context.arc(x, y, dot, 0, 2 * Math.PI);
-    context.fill();
-  }
-}
-
-function drawWay(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  { tiles, color, kind }: Way,
-): void {
-  const offered = kind === "offered";
-  context.globalAlpha = WAYS[kind];
-  context.strokeStyle = color;
-  context.fillStyle = color;
-  context.lineWidth = kind === "own" ? 3 : 2;
-  if (offered) context.setLineDash([6, 5]);
-  line(context, eye, tiles, 2);
-  const end = tiles.at(-1);
-  if (offered && end) outline(context, eye, end, color, 2);
-  context.setLineDash([]);
-  context.globalAlpha = 1;
-}
-
-function drawReach(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  edges: Edge[],
-): void {
-  context.strokeStyle = REACH_COLOR;
-  context.lineWidth = 2;
-  strokeEdges(context, eye, edges);
-}
-
-function strokeEdges(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  edges: Edge[],
-): void {
-  context.beginPath();
-  for (const [start, end] of edges) {
-    const [from, to] = [eye.project(...start), eye.project(...end)];
-    context.moveTo(from.x, from.y);
-    context.lineTo(to.x, to.y);
-  }
-  context.stroke();
-}
-
-/** The edge of the tiles of a cone, heavier once it is armed. What a click would do is dashed. */
-function drawCone(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  { tiles, color, armed, alpha, flash, offered }: SceneCone,
-): void {
-  context.globalAlpha = alpha;
-  context.strokeStyle = color;
-  context.lineWidth = 1.5 + 1.5 * armed + 2 * flash;
-  const dash = eye.tileSize / 6;
-  context.setLineDash(offered ? [dash, dash] : []);
-  strokeEdges(context, eye, edgesOf(tiles));
-  context.setLineDash([]);
-  context.globalAlpha = 1;
-}
-
 /** A circle on the ground, around the middle of a tile. */
 function circle(
   context: CanvasRenderingContext2D,
@@ -265,94 +130,29 @@ function circle(
   context.closePath();
 }
 
-/** Discs that lie on each other, where the other has rings. */
-function fillSound(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  { tile, isOld }: Sound,
-  color: string,
-): void {
-  context.fillStyle = color;
-  context.globalAlpha = 0.45 * (isOld ? OLDER : 1);
-  for (const radius of [...STAYING.rings, STAYING.disc]) {
-    circle(context, eye, tile, radius);
-    context.fill();
-  }
-  context.globalAlpha = 1;
-}
-
+/** Discs that stay, or rings that spread. */
 function drawSound(
   context: CanvasRenderingContext2D,
   eye: Eye,
   { tile, spread, isOld }: Sound,
-  color = SOUND_COLOR,
 ): void {
-  context.strokeStyle = color;
-  context.fillStyle = color;
   if (spread === null) {
     context.globalAlpha = SOUND_ALPHA * (isOld ? OLDER : 1);
-    context.lineWidth = isOld ? 2 : 3.5;
-    circle(context, eye, tile, STAYING.disc);
-    context.fill();
-    for (const radius of STAYING.rings) {
+    for (const radius of STAYING) {
       circle(context, eye, tile, radius);
-      context.stroke();
+      context.fill();
     }
-  } else {
-    const { first, last } = SPREADING;
-    for (const later of LATER) {
-      const part = (spread - later) / (1 - Math.max(...LATER));
-      if (part <= 0 || part >= 1) continue;
-      context.globalAlpha = 1 - part * part;
-      context.lineWidth = 7 - 4 * part;
-      circle(context, eye, tile, first + (last - first) * Math.sqrt(part));
-      context.stroke();
-    }
+    return;
   }
-  context.globalAlpha = 1;
-}
-
-/** A disc on the ground. */
-function drawPlace(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  tile: Tile,
-  color: string,
-  hasEdge: boolean,
-): void {
-  circle(context, eye, tile, PLACE);
-  context.fillStyle = color;
-  context.strokeStyle = color;
-  context.lineWidth = 2;
-  context.globalAlpha = hasEdge ? 0.25 : 0.5;
-  context.fill();
-  if (hasEdge) {
-    context.globalAlpha = 0.6;
+  const { first, last } = SPREADING;
+  for (const later of LATER) {
+    const part = (spread - later) / (1 - Math.max(...LATER));
+    if (part <= 0 || part >= 1) continue;
+    context.globalAlpha = 1 - part * part;
+    context.lineWidth = 7 - 4 * part;
+    circle(context, eye, tile, first + (last - first) * Math.sqrt(part));
     context.stroke();
   }
-  context.globalAlpha = 1;
-}
-
-function outline(
-  context: CanvasRenderingContext2D,
-  eye: Eye,
-  [x, y]: Tile,
-  color: string,
-  width: number,
-): void {
-  context.beginPath();
-  for (const corner of [
-    eye.project(x, y),
-    eye.project(x + 1, y),
-    eye.project(x + 1, y + 1),
-    eye.project(x, y + 1),
-  ]) {
-    context.lineTo(corner.x, corner.y);
-  }
-  context.closePath();
-  context.strokeStyle = color;
-  context.lineWidth = width;
-  context.stroke();
 }
 
 /** Texts below their tiles, one under the other where a tile has several. */

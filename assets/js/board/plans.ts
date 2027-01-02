@@ -1,21 +1,21 @@
-import type { Edge } from "./edges";
 import { AIM, aimAt, DOWN, stance } from "./poses";
 import type {
   Aim,
+  Layer,
   Mark,
   Motion,
   Pawn,
+  Pointed,
   Scene,
-  SceneCone,
   Sound,
-  Way,
 } from "./scene";
-import { clamp, headingOf, smooth, Track } from "./tracks";
+import { headingOf, smooth, Track } from "./tracks";
 import type {
   GunId,
   OwnCharacter,
   PlanningEvent,
   Preview,
+  PreviewCone,
   Reply,
   Tile,
   View,
@@ -27,15 +27,8 @@ import type {
 const APPEAR = 0.3;
 /** Before the end of a step that is pointed at, so that it is not the next one yet. */
 const MOMENT = 0.01;
-/** That a cone takes to look armed. */
-export const ARMED = 0.3;
 /** Of a figure that walks its plan. */
 const GHOSTLY = 0.6;
-
-const YOUR_COLOR = "#ffe14d";
-const TEAM_COLOR = "#4de1c8";
-/** How strongly the cones of the others in the squad are drawn. */
-export const TEAM_STRENGTH = 0.55;
 
 /** What the board shows while nothing is played. */
 export interface Planned {
@@ -50,8 +43,7 @@ export interface Planned {
     team: Map<number, Preview>;
     /** The step that is pointed at in the panel. The plans stand still at it. */
     step: number | null;
-    /** Around what a move can reach, if the next click is one. */
-    reach: Edge[];
+    layer: Layer;
   } | null;
   hover: Tile | null;
 }
@@ -85,22 +77,26 @@ export class Plans {
     if (!plans) {
       for (const { id, alive, tile, cone } of view.own) {
         if (!alive || !cone) continue;
-        const { tiles, progress, armed } = cone;
-        const look = coneLook(id === planning.you, progress);
-        const isArmed = armed ? 1 : 0;
-        scene.cones.push({ ...look, from: tile, tiles, armed: isArmed });
+        scene.cones.push({
+          from: tile,
+          tiles: cone.tiles,
+          filled: cone.progress,
+          armed: cone.armed ? 1 : 0,
+          alpha: 1,
+          flash: 0,
+          yours: id === planning.you,
+        });
       }
       return scene;
     }
 
-    const { own, probe, step } = plans;
+    const { own, probe, step, layer } = plans;
     const previews = new Map(plans.team);
     if (own && planning.you !== null) previews.set(planning.you, own);
     const turn = planning.constants.steps_per_turn;
 
     for (const [id, preview] of previews) {
       const act = this.actOf(preview, turn);
-      const you = id === planning.you;
       const { since, aimedSince } = this.playedOf(id, preview, view.turn, now);
       const walked = Math.min(turn, (now - since) / planning.step_ms);
       // With a new aim it is back at where the move ends, if it got that far.
@@ -115,21 +111,28 @@ export class Plans {
           : pawn,
       );
       if (aimed < act.lasts) scene.playing = true;
-      scene.ways.push(...wayOf(preview, you ? "own" : "team"));
       const { cone, end } = preview;
       if (!cone) continue;
-      const { filled, armed } = act.coneAt(moment ?? aimed);
-      const look = coneLook(you, filled);
-      const armsInTurn = cone.from_step <= turn;
-      const { tiles } = cone;
-      scene.cones.push({ ...look, from: end.tile, tiles, armed, armsInTurn });
+      // As the turn will end, and not as far as the ghost has walked.
+      scene.cones.push({
+        from: end.tile,
+        tiles: cone.tiles,
+        filled: 1,
+        armed: cone.from_step <= turn ? 1 : 0,
+        alpha: 1,
+        flash: 0,
+        yours: id === planning.you,
+      });
     }
 
-    scene.reach = plans.reach;
+    scene.layer = layer;
+    scene.way = own?.move?.path ?? [];
+    if (layer === "move") scene.reach = planning.reach;
+    if (layer === "aim") scene.offer = offerOf(plans);
+    scene.pointed = pointedOf(planned);
     scene.hover = hover;
     scene.spot = own?.steps.find((other) => other.step === step)?.tile ?? null;
     scene.sounds = soundsOf(view);
-    addProbe(scene, planned);
     const shown = shownOf(own, probe?.reply);
     if (shown && hover) scene.marks.push(...chanceAt(hover, shown));
     return scene;
@@ -203,7 +206,7 @@ class Act {
     const walks = this.arrives > 0;
     const turned = cone?.kept ? 1 : smooth((time - this.arrives) / AIM);
     const aim = {
-      weight: this.aim.weight * this.armedAt(aimed, AIM),
+      weight: this.aim.weight * this.raisedAt(aimed),
       twist: this.aim.twist * turned,
     };
     const motion: Motion = {
@@ -217,15 +220,9 @@ class Act {
     return { ...pawn, at, motion, ...(walks && { really: start.tile }) };
   }
 
-  coneAt(time: number): Pick<SceneCone, "filled" | "armed"> {
-    const { arm } = this.preview.gun;
-    const filled = clamp((time - this.armed + arm) / arm);
-    return { filled, armed: this.armedAt(time, ARMED) };
-  }
-
-  /** From 0 to 1, in the time that it takes to show. */
-  private armedAt(time: number, over: number): number {
-    return this.armed <= 0 ? 1 : smooth((time - this.armed) / over);
+  /** How far the gun has come up, from 0 to 1. */
+  private raisedAt(time: number): number {
+    return this.armed <= 0 ? 1 : smooth((time - this.armed) / AIM);
   }
 }
 
@@ -243,29 +240,6 @@ export function enemyName(
   return `${nameOf(planning, id)}, ${name}`;
 }
 
-/** Of the cone and the way of somebody of the squad. */
-function squadColor(you: boolean): string {
-  return you ? YOUR_COLOR : TEAM_COLOR;
-}
-
-/** Those of the others in the squad are outlines only. */
-export function coneLook(
-  you: boolean,
-  filled: number,
-): Pick<
-  SceneCone,
-  "color" | "alpha" | "flash" | "offered" | "filled" | "yours"
-> {
-  return {
-    yours: you,
-    color: squadColor(you),
-    alpha: you ? 1 : TEAM_STRENGTH,
-    flash: 0,
-    offered: false,
-    filled: you ? filled : 0,
-  };
-}
-
 /** One for each tile, of the latest shot that was heard from there. */
 export function soundsOf({ heard, turn }: View): Sound[] {
   const sounds = new Map<string, Sound>();
@@ -277,30 +251,42 @@ export function soundsOf({ heard, turn }: View): Sound[] {
   return [...sounds.values()];
 }
 
-/** What a click would change, beside the plan as it is. What is refused, the pointer shows. */
-function addProbe(scene: Scene, { plans }: Planned): void {
-  if (!plans?.probe?.reply.ok) return;
-  const { own, probe } = plans;
-  const { preview } = plans.probe.reply;
-  const { move, cone, end } = preview;
-  if (move && move.path.join() !== own?.move?.path.join()) {
-    scene.ways.push(...wayOf(preview, "offered"));
+/** The cone that a click would set, if the plan has another one. */
+function offerOf({ own, probe }: NonNullable<Planned["plans"]>): Tile[] {
+  const cone = probe?.reply.ok ? probe.reply.preview.cone : null;
+  if (!cone || cone.kept || isSameCone(cone, own?.cone)) return [];
+  return cone.tiles;
+}
+
+function isSameCone(
+  one: PreviewCone,
+  other: PreviewCone | null | undefined,
+): boolean {
+  return (
+    one.target.join() === other?.target.join() &&
+    one.tiles.join() === other.tiles.join()
+  );
+}
+
+/** What a click on the tile under the mouse would do. What is refused, the pointer shows. */
+function pointedOf({ planning, plans, hover }: Planned): Pointed[] {
+  if (!plans?.layer || !hover) return [];
+  const { own, probe, layer } = plans;
+  if (probe?.reply.ok === false) return [];
+  const preview = probe?.reply.preview;
+  if (layer === "aim") {
+    // The last answer counts until the next one is there. After a click it is the plan.
+    const isPlanned = own?.cone?.target.join() === hover.join();
+    const cone = preview?.cone ?? (isPlanned ? own?.cone : null);
+    return cone ? [{ tile: hover, works: cone.tiles.length > 0 }] : [];
   }
-  const same =
-    cone?.target.join() === own?.cone?.target.join() &&
-    cone?.tiles.join() === own?.cone?.tiles.join();
-  if (!probe || !cone || cone.kept || same) return;
-  scene.cones.push({
-    from: end.tile,
-    tiles: cone.tiles,
-    yours: true,
-    color: YOUR_COLOR,
-    filled: 0,
-    armed: 0,
-    alpha: 0.6,
-    flash: 0,
-    offered: true,
-  });
+  const isNear = planning.reach.some((tile) => tile.join() === hover.join());
+  const pointed = [{ tile: hover, works: isNear }];
+  // A move that is too long is cut short.
+  if (!isNear && preview?.move && probe?.tile.join() === hover.join()) {
+    pointed.push({ tile: preview.end.tile, works: true });
+  }
+  return pointed;
 }
 
 /**
@@ -322,12 +308,6 @@ function shownOf(
 function chanceAt(tile: Tile, { end }: Preview): Mark[] {
   const chance = end.chances.find(([x, y]) => x === tile[0] && y === tile[1]);
   return chance ? [{ tile, text: `${chance[2]}%`, color: "#ffffff" }] : [];
-}
-
-function wayOf({ start, move }: Preview, kind: Way["kind"]): Way[] {
-  if (!move || move.path.length === 0) return [];
-  const color = squadColor(kind !== "team");
-  return [{ tiles: [start.tile, ...move.path], color, kind }];
 }
 
 /** The view as it is, without plans and cones. */
@@ -392,8 +372,11 @@ function sceneOf(view: View, planning: PlanningEvent): Scene {
       label: enemyName(planning, ghost.id, ghost.gun),
     })),
     trails: view.trails,
-    ways: [],
+    layer: null,
+    way: [],
     reach: [],
+    offer: [],
+    pointed: [],
     shots: [],
     sounds: [],
     marks: [],

@@ -1,4 +1,4 @@
-import { ARMED, coneLook, enemyName, nameOf, soundsOf } from "./plans";
+import { enemyName, nameOf, soundsOf } from "./plans";
 import { AIM, aimAt, aimBetween, blend, DOWN, stance, swell } from "./poses";
 import type {
   Aim,
@@ -40,6 +40,8 @@ const RECOIL = 0.6;
 const REACTION = 0.5;
 const FALL = 1.3;
 const FLASH = 0.35;
+/** That a cone takes to look armed. */
+const ARMED = 0.3;
 /** That a cone takes to calm down after it fired. */
 const FIRED = 0.7;
 /** That a health bar takes to go down. */
@@ -195,8 +197,11 @@ export class Playback {
         label: enemyName(before, ghost.id, ghost.gun),
       })),
       trails: this.trails(time, step.ghosts),
-      ways: [],
+      layer: null,
+      way: [],
       reach: [],
+      offer: [],
+      pointed: [],
       shots: this.flights(time),
       sounds: this.sounds(time),
       marks: this.marks(time),
@@ -549,7 +554,7 @@ function conesOf(
   return step.own.flatMap(({ id, tile, alive, cone, did }) => {
     const was = last.own.find((other) => other.id === id);
     const before = was?.cone ?? null;
-    const look = (filled: number) => coneLook(id === you, filled);
+    const yours = id === you;
     // That of somebody who dies stays until the shot lands.
     const change = smooth((alive ? into : into - HURT) / CHANGE);
     const fires = step.shots.some(({ shooter }) => shooter === id);
@@ -558,13 +563,13 @@ function conesOf(
     const stays = cone !== null && before?.target.join() === cone.target.join();
     const shown: SceneCone[] = [];
     if (was && before && !stays && change < 1) {
-      const faded = look(before.progress);
       shown.push({
-        ...faded,
+        yours,
+        filled: before.progress,
         from: was.tile,
         tiles: before.tiles,
         armed: before.armed ? 1 : 0,
-        alpha: faded.alpha * (1 - change),
+        alpha: 1 - change,
         flash,
       });
     }
@@ -575,13 +580,13 @@ function conesOf(
       const filled = goesOn ? before.progress : 0;
       const wasArmed = goesOn && before.armed ? 1 : 0;
       const part = smooth(into / ARMED);
-      const own = look(filled + (cone.progress - filled) * clamp(into));
       shown.push({
-        ...own,
+        yours,
+        filled: filled + (cone.progress - filled) * clamp(into),
         from: tile,
         tiles: cone.tiles,
         armed: wasArmed + ((cone.armed ? 1 : 0) - wasArmed) * part,
-        alpha: own.alpha * (stays ? 1 : change),
+        alpha: stays ? 1 : change,
         flash,
       });
     }

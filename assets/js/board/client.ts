@@ -1,4 +1,3 @@
-import { type Edge, outerEdgesOf } from "./edges";
 import { Eye, type Point } from "./eye";
 import { Minimap } from "./minimap";
 import { drawOverlay } from "./overlay";
@@ -6,7 +5,6 @@ import { Plans } from "./plans";
 import { Playback, type Recording } from "./playback";
 import type { Scene } from "./scene";
 import { Stage } from "./stage";
-import { dress, type StyleName, styleOf } from "./styles";
 import type {
   ActionEvent,
   Draft,
@@ -61,10 +59,6 @@ declare global {
       isStill(): boolean;
       /** Where the plan of each teammate ends, by its id, as it is drawn. */
       mateEnds(): Record<string, Tile>;
-      /** Temporary, see styles.ts. A name that is not there is that of today. */
-      setStyle(name: string): void;
-      /** How many floor tiles the last picture filled with a colour. Temporary too. */
-      filledTiles(): number;
     };
   }
 }
@@ -101,8 +95,6 @@ export class BoardClient {
 
   private phase: Phase = "waiting";
   private planning: PlanningEvent | null = null;
-  /** Around the tiles that a move can end on. */
-  private reach: Edge[] = [];
   private ended: EndedEvent | null = null;
   private recording: Recording | null = null;
   private playback: Playback | null = null;
@@ -113,7 +105,6 @@ export class BoardClient {
   private team = new Map<number, Preview>();
   private readonly plans = new Plans();
   private locked = false;
-  private style: StyleName = "now";
 
   private tool: Tool = "move";
   private hover: Tile | null = null;
@@ -217,8 +208,6 @@ export class BoardClient {
         Object.fromEntries(
           [...this.team].map(([id, { end }]) => [id, end.tile]),
         ),
-      setStyle: (name) => this.setStyle(name),
-      filledTiles: () => this.stage.filledTiles,
     };
 
     this.refresh();
@@ -243,11 +232,6 @@ export class BoardClient {
     delete window.__board;
   }
 
-  setStyle(name: string | null): void {
-    this.style = styleOf(name);
-    this.requestDraw();
-  }
-
   // Events of the server
 
   onPlanning(event: PlanningEvent): void {
@@ -258,7 +242,6 @@ export class BoardClient {
     this.sending = false;
     this.phase = "planning";
     this.planning = event;
-    this.reach = outerEdgesOf(event.reach);
     this.ended = null;
     this.playback = null;
     this.probe = null;
@@ -692,10 +675,10 @@ export class BoardClient {
     if (this.playback) return this.playback.scene(now);
     if (!this.planning) return null;
     const { planning, hover, preview: own, probe, team, pointedStep } = this;
-    const reach = this.tool === "move" && this.canPlan() ? this.reach : [];
+    const layer = this.canPlan() ? this.tool : null;
     const plans =
       this.phase === "planning"
-        ? { own, probe, team, step: pointedStep, reach }
+        ? { own, probe, team, step: pointedStep, layer }
         : null;
     const view = this.ended?.view ?? planning.view;
     return this.plans.scene({ planning, view, plans, hover }, now);
@@ -725,14 +708,8 @@ export class BoardClient {
       if (!over) this.requestDraw();
     }
 
-    const plain = this.scene(now);
-    if (!plain) return;
-    const layer = this.canPlan() ? this.tool : null;
-    const scene = dress(plain, this.style, {
-      layer,
-      reach: layer === "move" ? (this.planning?.reach ?? []) : [],
-      refused: this.probe?.reply.ok === false,
-    });
+    const scene = this.scene(now);
+    if (!scene) return;
     this.viewMoves = false;
     if (this.eye.advance(now, scene.follow ?? null)) this.viewMoved();
     this.stage.draw(scene, this.eye);

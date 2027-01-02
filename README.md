@@ -45,6 +45,15 @@ Pick a gun in the lobby: it decides how wide and how far you aim, and how fast y
 | `Q`, `E` | Turn the view by a quarter |
 | `Space` | Bring the view back to your character |
 
+On the tiles, blue is movement, yellow is firing, and red is what your squad knows of enemies:
+
+- **With Move chosen:** the tiles that you can reach, and your way in a stronger blue.
+- **With Aim chosen:** your cone, and the tile where your way ends. A cone that is not armed before the turn ends is much paler. The cone that a click would set is pale too, around the bright tile under the pointer. A grey tile under the pointer means that a click would do nothing useful there: the cone would cover nothing, or with Move chosen, the way would end sooner.
+- **After Ready:** your way and your cone together.
+- **Your squad:** everybody stands where their plan ends, with a short yellow wedge for the way they will aim. The wedges are not there while Move is chosen.
+- **Enemies:** a red tile under each that is in sight and under the ghost of each that was seen before, and red arrows along the way that one was seen to walk.
+- **Dark floor** is what nobody of your squad sees.
+
 The board fills the window, with three boxes over it:
 
 - **Top left, the round:** two bars while you plan and a triangle while the turn plays, the turn, and the seconds left.
@@ -53,7 +62,7 @@ The board fills the window, with three boxes over it:
 
 The bar of steps has a cell for each step of the turn, coloured by what your character does in it: moving, opening a door, arming, armed, or standing. Point at a cell to see where you are after that step, and at a tile to see what a click would do. A pointer with a cross means that the click would do nothing. Your plan is walked once when it changes, and your character then stands where it ends.
 
-`Loud` of a gun is how many tiles away its shots are heard. A ring on a tile is a shot that your squad heard and whose shooter it did not see. It stays for two turns.
+`Loud` of a gun is how many tiles away its shots are heard. A red disc on the floor is a shot that your squad heard and whose shooter it did not see. It stays for two turns.
 
 Glass stops a shot and breaks. After that, people and shots go through.
 

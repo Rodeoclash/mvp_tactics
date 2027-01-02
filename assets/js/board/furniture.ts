@@ -2,7 +2,6 @@ import {
   Box3,
   BoxGeometry,
   type BufferGeometry,
-  EdgesGeometry,
   type Group,
   Mesh,
   MeshBasicMaterial,
@@ -25,30 +24,23 @@ const SIDES = [
   [0, -1],
 ] as const;
 
-/** Something that can stand on a tile, as a box of size 1 around the origin would. */
-export interface Shape {
-  geometry: BufferGeometry;
-  /** Of a plain box it depends on what stands beside it. */
-  outline: BufferGeometry | null;
-}
-
-/** A shape, and how far it is turned around the axis that points up. */
+/**
+ * Something that can stand on a tile, as a box of size 1 around the origin would, and how far it
+ * is turned around the axis that points up.
+ */
 export interface Piece {
-  shape: Shape;
+  shape: BufferGeometry;
   turn: number;
 }
 
-export const PLAIN: Piece = {
-  shape: { geometry: new BoxGeometry(), outline: null },
-  turn: 0,
-};
+export const PLAIN: Piece = { shape: new BoxGeometry(), turn: 0 };
 
 /** Shapes for the types of a map that have a model. */
 export class Furniture {
   /** By the name of the model. Null is one that is not there, and is drawn as a box. */
-  private readonly models = new Map<string, Shape | null>();
-  private readonly partitions = new Map<string, Shape>();
-  private readonly rack = shapeOf(rackGeometry());
+  private readonly models = new Map<string, BufferGeometry | null>();
+  private readonly partitions = new Map<string, BufferGeometry>();
+  private readonly rack = rackGeometry();
 
   constructor(
     /** Something that was drawn as a box has its model now. */
@@ -72,7 +64,7 @@ export class Furniture {
         loadMaterial: async () => PAINT,
       }));
       const { scene } = await loader.loadAsync(url);
-      this.models.set(name, shapeOf(fitted(scene)));
+      this.models.set(name, fitted(scene));
     });
     // The boxes stay for those that did not come.
     void Promise.allSettled(loads).then(this.onLoaded);
@@ -161,11 +153,6 @@ function turnOf(map: GameMap, x: number, y: number): number {
   return Math.atan2(dx, dy);
 }
 
-/** While it is clear it has the edges of a box, because its own are too many lines. */
-function shapeOf(geometry: BufferGeometry): Shape {
-  return { geometry, outline: new EdgesGeometry(PLAIN.shape.geometry) };
-}
-
 /** All of a model as one geometry with flat sides, stretched to a box of size 1. */
 function fitted(scene: Group): BufferGeometry {
   scene.updateMatrixWorld(true);
@@ -194,18 +181,12 @@ function fitted(scene: Group): BufferGeometry {
 }
 
 /** A wall from the middle of the tile to each side that it joins, with a rail on top. */
-function partitionOf(arms: boolean[]): Shape {
+function partitionOf(arms: boolean[]): BufferGeometry {
   const top = 0.5 - RAIL.high;
-  const parts = [
+  return mergeGeometries([
     ...barsOf(arms, THIN, -0.5, top),
     ...barsOf(arms, RAIL.wide, top, 0.5),
-  ];
-  // Without the rail, which would only be more lines.
-  const outline = mergeGeometries(barsOf(arms, THIN, -0.5, 0.5));
-  return {
-    geometry: mergeGeometries(parts),
-    outline: new EdgesGeometry(outline),
-  };
+  ]);
 }
 
 /** A box along each axis that has an arm. */
