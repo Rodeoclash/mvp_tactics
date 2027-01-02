@@ -20,7 +20,7 @@ export async function tileCenter(page: Page, x: number, y: number) {
   return at;
 }
 
-/** Once the view has come to rest: it swings when it is turned, and glides to a character. */
+/** Once the view has come to rest: it swings when it is turned, and goes softly to a character. */
 export async function clickTile(
   page: Page,
   x: number,

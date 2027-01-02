@@ -28,18 +28,10 @@ const TURNING = 330;
 const SPEED = 0.9;
 /** Milliseconds in which most of a change is done: of the speed, and of the place. */
 const GATHER = 70;
-const GLIDE = 110;
+const SETTLE = 110;
 const FOLLOW = 400;
-/** Milliseconds that it takes to get to where a shot was heard. */
-const LOOKING = 700;
 /** Part of the canvas at each edge that counts as out of view for whom it follows. */
 const EDGE = 0.12;
-
-/** A shot that was heard, and until when the view stays there if it goes. */
-export interface Heard {
-  tile: Tile;
-  until: number;
-}
 
 /**
  * The camera: where it looks, how close, and from which side. Tile [x, y] spans from
@@ -61,17 +53,8 @@ export class Eye {
   /** Which way the keys push, and how fast that moves the view now. */
   private push: Point = { x: 0, y: 0 };
   private speed: Point = { x: 0, y: 0 };
-  /** Where it glides to, and how close it gets on the way. Null keeps the scale. */
+  /** Where it goes softly, and how close it gets on the way. Null keeps the scale. */
   private goal: (Point & { scale: number | null }) | null = null;
-  /** Whether it may still go to a shot that is heard. */
-  private listening = false;
-  /** The shot that it has gone to, or is on the way to, from where it was. */
-  private look: {
-    from: Point;
-    to: Point;
-    since: number;
-    until: number;
-  } | null = null;
   private following: "not yet" | "since then" | "never" = "not yet";
   private followedSince = 0;
   private advancedAt: number | null = null;
@@ -94,7 +77,6 @@ export class Eye {
 
   /** Swings round the middle of the view. */
   setSide(quarter: number): void {
-    this.stopListening();
     this.quarter = quarter;
     this.turning = { from: this.turned, since: null };
   }
@@ -113,33 +95,25 @@ export class Eye {
 
   /** Goes there softly, while `advance` is called. */
   moveTo(x: number, y: number): void {
-    this.look = null;
     this.goal = { x, y, scale: null };
   }
 
   /** The same by hand, and back to the scale that it began with. */
   bringTo(x: number, y: number): void {
-    this.look = null;
-    this.listening = false;
     this.goal = { x, y, scale: CLOSE };
-  }
-
-  /** Whether it goes to the first shot out of view from now on, once, if nobody moves it before. */
-  listen(listening: boolean): void {
-    this.listening = listening;
   }
 
   /**
    * Moves on to this time. The view goes after `follow` from when it is out of view, until
-   * there is nobody to follow or somebody moves the view. Going to a shot of `heard` comes
-   * first. Answers whether anything moved or still has to.
+   * there is nobody to follow or somebody moves the view. Answers whether anything moved
+   * or still has to.
    */
-  advance(now: number, follow: Tile | null, heard: Heard[]): boolean {
+  advance(now: number, follow: Tile | null): boolean {
     const elapsed = Math.min(100, now - (this.advancedAt ?? now));
     const moves = [
       this.turnOn(now),
       this.scrollOn(elapsed),
-      this.lookOn(now, follow, heard) || this.glideOn(now, elapsed, follow),
+      this.moveOn(now, elapsed, follow),
     ];
     const moving = moves.includes(true);
     this.advancedAt = moving ? now : null;
@@ -161,7 +135,6 @@ export class Eye {
 
   /** What is under the point stays there. */
   zoom(factor: number, at: Point): void {
-    this.stopListening();
     if (this.goal) this.goal.scale = null;
     this.keep(at, () => {
       this.scale *= factor;
@@ -243,42 +216,9 @@ export class Eye {
     return true;
   }
 
-  /** To a shot, and then back. */
-  private lookOn(now: number, follow: Tile | null, heard: Heard[]): boolean {
-    if (this.listening && !this.look) {
-      const shot = heard.find(({ tile }) => !this.isInView(tile, 0));
-      if (shot) {
-        const [x, y] = shot.tile;
-        this.listening = false;
-        this.goal = null;
-        this.look = {
-          from: { x: this.target.x, y: this.target.z },
-          to: { x: x + 0.5, y: y + 0.5 },
-          since: now,
-          until: shot.until,
-        };
-      }
-    }
-    if (!this.look) return false;
-    const { from, to, since, until } = this.look;
-    if (now >= until) {
-      this.look = null;
-      if (follow) {
-        this.following = "since then";
-        this.followedSince = now;
-      } else this.goal = { ...from, scale: null };
-      return false;
-    }
-    const part = smooth((now - since) / LOOKING);
-    this.target.x = from.x + (to.x - from.x) * part;
-    this.target.z = from.y + (to.y - from.y) * part;
-    this.update();
-    return true;
-  }
-
-  private glideOn(now: number, elapsed: number, follow: Tile | null): boolean {
+  private moveOn(now: number, elapsed: number, follow: Tile | null): boolean {
     if (!follow) this.following = "not yet";
-    else if (this.following === "not yet" && !this.isInView(follow, EDGE)) {
+    else if (this.following === "not yet" && !this.isInView(follow)) {
       this.following = "since then";
       this.followedSince = now;
     }
@@ -293,7 +233,7 @@ export class Eye {
     if (!this.goal) return false;
     const before = this.target.clone();
     const zoomed = this.scale;
-    const part = 1 - Math.exp(-elapsed / GLIDE);
+    const part = 1 - Math.exp(-elapsed / SETTLE);
     if (this.goal.scale !== null) {
       this.scale += (this.goal.scale - this.scale) * part;
     }
@@ -313,27 +253,17 @@ export class Eye {
     this.update();
   }
 
-  /** And no closer to an edge than this part of the canvas. */
-  private isInView([x, y]: Tile, edge: number): boolean {
+  private isInView([x, y]: Tile): boolean {
     const { width, height, covered } = this.area;
     const at = this.project(x + 0.5, y + 0.5);
     const across = at.x / width;
     const down = at.y / (height - covered);
-    return Math.min(across, 1 - across, down, 1 - down) > edge;
+    return Math.min(across, 1 - across, down, 1 - down) > EDGE;
   }
 
   /** Somebody moves the view by hand. */
   private letGo(): void {
     this.goal = null;
-    this.following = "never";
-    this.stopListening();
-  }
-
-  /** Somebody who has the view at a shot in hand keeps it there. */
-  private stopListening(): void {
-    this.listening = false;
-    if (!this.look) return;
-    this.look = null;
     this.following = "never";
   }
 
