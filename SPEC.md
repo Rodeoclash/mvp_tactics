@@ -233,7 +233,14 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
   - **Top left: the round.** The phase, the turn, and the time that is left.
 - **A state is never told in words.** It is shown by a shape, a colour, or the pointer of the mouse: a tile that cannot be walked to gives a pointer with a cross, not a line of text. Words are for labels and for the lobby.
 - A cone that is not armed yet is an outline that fills from the character outwards as it arms. An armed one is filled. A character holds its gun low until its cone is armed.
-- Since build 6 less is drawn on the tiles while planning: the player's way and cone, the ways of squadmates with their cones as outlines only, and the chance to hit only for the tile under the pointer. What the plan would leave in sight is not tinted any more.
+- Since build 8 what lies on the tiles follows one convention, chosen by Samuel from pictures of his own matches in four styles (`docs/playtests/renders/`): **blue is movement, yellow is firing, red is what is known of enemies.** Each is a see-through fill on the floor tiles with no outline, and scenery carries no lines.
+  - Only the layer of what the player is doing is drawn. While Move is chosen: the tiles that a move can reach, faintly, and the planned way stronger. While Aim is chosen: the cone, and of the way only its end. After Ready: way and cone together.
+  - A cone that will not be armed by the end of the turn is clearly paler than one that will.
+  - While aiming, the cone that a click would set is shown under the pointer as a pale fill, so that a cone which covers nothing is seen before it is set.
+  - A squadmate or a bot shows its figure where its plan ends and a short wedge for the way it will aim, not its way and its whole cone.
+  - Every enemy in sight stands on a red tile. Ghosts, trails, and heard shots are red.
+  - Floor that the squad has no line of sight to is dimmed.
+  - The chance to hit is shown only for the tile under the pointer.
 - Moving the pointer to the edge of the window scrolls the view.
 - The hand in the box shows the gun as a picture only. Its numbers are in a tooltip.
 - The office is drawn in black and dark greys with amber, flat, without textures, after Deus Ex: Human Revolution. Furniture is free models under a public-domain licence. Glass is a pane that one sees through, and is seen to break.
@@ -382,6 +389,8 @@ What has been kept open for these so far:
 |The name asked for on the front page and again in the lobby|Asked once|
 |A bot that stood still until its player had planned|Samuel could not see what the bots were planning. They plan ahead and then react|
 |The walk of a plan played again when only the aim changed|Samuel: aiming after a move should not start the walk again|
+|Outlines: the edge of the reach, cones as outlines, dashed outlines for what a click would do, white wireframes on see-through walls|Samuel: lots of lines everywhere, hard to tell where one can go from what is scenery. One moment of his match drew 306 line segments. Fills in three colours instead|
+|Ways and whole cones of squadmates and bots on the board|Too much at once. Where each ends and which way it aims|
 
 ### 13.2 Measured
 
@@ -495,6 +504,13 @@ Build 7:
 - Bots that go ahead head for the posts of hostiles, which shows a player where posts are, though not whether anybody holds one.
 - **The large shapes that Samuel saw in build 6** were the gun of a character found dead, drawn at the raw size of its model: the server does not say which gun a body carried, and the board scaled the gun only once it knew. A gun that nobody saw is not drawn now. It was reproduced from his demo (`docs/playtests/`), where it starts in turn 13, and a browser test guards it. The same hunt found that every figure removed left 9 textures behind; over his 19 turns they grew from 27 to 234. That is fixed too.
 - Six browser tests now: the five of build 6, and the body.
+
+Build 8:
+
+- Samuel chose style C of the study. Four changes that the study itself recommended are built with it: the cone under the pointer while aiming, a red tile under every enemy in sight, stronger wedges for squadmates, and unseen floor a little lighter. He was shown them with the recommendation and answered "go with C".
+- One colour for each tile: where two fills meet, the later one replaces the earlier, because blue and yellow mixed to grey.
+- The yellow of cones is a lemon, away from the amber of doors.
+- The other three styles and the switch between them are deleted.
 
 Facing, in build 2:
 
