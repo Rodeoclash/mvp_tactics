@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { clickTile, enterRoom, type Tile } from "./board";
 
-/** In the reception, where squad A starts, two tiles from the first start tile. */
-const MOVE: Tile = [2, 9];
+/** In the corner where squad A starts, two tiles from the first start tile. */
+const MOVE: Tile = [5, 3];
 
 test("a player changes the name, picks the office, and plays a turn in it", async ({
   page,
@@ -31,7 +31,7 @@ test("a player changes the name, picks the office, and plays a turn in it", asyn
     "true",
   );
   await page.locator("#join-a").click();
-  await page.locator("#add-sentry").click();
+  await page.locator("#add-patrol").click();
   await expect(page.locator("#side-hostile li")).toHaveCount(1);
   await page.locator("#lobby-ready").click();
 

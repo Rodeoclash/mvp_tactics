@@ -2,6 +2,7 @@ import {
   Box3,
   BoxGeometry,
   type BufferGeometry,
+  Color,
   Float32BufferAttribute,
   type Group,
   Mesh,
@@ -11,11 +12,6 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { GameMap, TileType } from "./wire";
-
-/** In tiles. Of the wall of a cubicle, and of the rail on top of it. */
-const THIN = 0.14;
-const RAIL = { wide: 0.22, high: 0.08 };
-const PAINT = new MeshBasicMaterial();
 
 /** To the right, down, to the left, and up: a quarter turn each. */
 const SIDES = [
@@ -34,73 +30,116 @@ export interface Piece {
   turn: number;
 }
 
-export const PLAIN: Piece = { shape: tinted(new BoxGeometry(), 1), turn: 0 };
+/**
+ * Of a model, whose front is towards +z. All are stretched to `size` around `at`, in a box of
+ * size 1 around the origin that is as high as the type of the object.
+ */
+interface Part {
+  /** In `/models/office`. A plain box if left out. */
+  file?: string;
+  size: [number, number, number];
+  at: [number, number, number];
+  /** Turned right round, for a file whose front is its back here. */
+  isReversed?: boolean;
+  /**
+   * What does not have the colour of the type: all of the part, or what has some materials of
+   * the file, by their names.
+   */
+  colour?: string | Record<string, string>;
+}
+
+const DARK = "#1b1d22";
+const AMBER = "#e39a1f";
+
+/** Of the models that are not just one file of their name. */
+const MODELS: Record<string, Part[]> = {
+  desk_computer: [
+    { file: "desk", size: [1, 1, 1], at: [0, 0, 0] },
+    {
+      file: "screen",
+      isReversed: true,
+      size: [0.56, 0.62, 0.18],
+      at: [0, 0.81, -0.16],
+      colour: { metalDark: DARK, metal: "#c3cbc9" },
+    },
+    { size: [0.42, 0.04, 0.14], at: [0, 0.52, 0.16], colour: DARK },
+  ],
+  plant: [
+    {
+      file: "plant",
+      size: [0.96, 1.5, 0.96],
+      at: [0, 0.25, 0],
+      colour: { Black: "#3a3c43", Brown: DARK },
+    },
+  ],
+  printer: [
+    { size: [0.8, 0.5, 0.7], at: [0, -0.25, 0], colour: "#3a3c43" },
+    { file: "printer", size: [0.76, 0.6, 0.86], at: [0, 0.3, 0] },
+    { size: [0.3, 0.02, 0.2], at: [0, 0.37, 0], colour: AMBER },
+  ],
+  server_rack: [
+    { size: [0.94, 1, 0.8], at: [0, 0, -0.06] },
+    ...Array.from(
+      { length: 6 },
+      (_, unit): Part => ({
+        size: [0.78, 0.1, 0.1],
+        at: [0, -0.38 + unit * 0.15, 0.39],
+      }),
+    ),
+  ],
+  table: [
+    { size: [1, 0.16, 1], at: [0, 0.42, 0] },
+    { size: [0.4, 0.84, 0.4], at: [0, -0.08, 0], colour: DARK },
+  ],
+  whiteboard: [
+    { size: [1, 0.62, 0.08], at: [0, 0.16, 0], colour: DARK },
+    { size: [0.94, 0.54, 0.04], at: [0, 0.16, 0.04] },
+    { size: [0.9, 0.03, 0.1], at: [0, -0.16, 0.08], colour: AMBER },
+    { size: [0.06, 0.4, 0.06], at: [-0.4, -0.3, 0], colour: DARK },
+    { size: [0.06, 0.4, 0.06], at: [0.4, -0.3, 0], colour: DARK },
+    { size: [0.06, 0.04, 0.6], at: [-0.4, -0.48, 0], colour: DARK },
+    { size: [0.06, 0.04, 0.6], at: [0.4, -0.48, 0], colour: DARK },
+  ],
+};
+
+export const PLAIN: Piece = {
+  shape: painted(new BoxGeometry(), [1, 1, 1]),
+  turn: 0,
+};
 
 /** Shapes for the types of a map that have a model. */
 export class Furniture {
   /** By the name of the model. Null is one that is not there, and is drawn as a box. */
-  private readonly models = new Map<string, BufferGeometry | null>();
-  private readonly partitions = new Map<string, BufferGeometry>();
-  private readonly rack = rackGeometry();
+  private readonly shapes = new Map<string, BufferGeometry | null>();
 
   constructor(
     /** Something that was drawn as a box has its model now. */
     private readonly onLoaded: () => void,
   ) {}
 
-  /** Fetches the models of a map that were not asked for before. */
+  /** Makes the models of a map that were not asked for before. */
   load(map: GameMap): void {
-    const names = Object.values(map.types).flatMap(({ model, breaks }) =>
-      model === null || breaks || model in this.built ? [] : [model],
+    const loads = Object.values(map.types).flatMap(
+      ({ model, breaks, colour }) => {
+        if (model === null || breaks || this.shapes.has(model)) return [];
+        this.shapes.set(model, null);
+        return [
+          shapeOf(model, new Color(colour)).then((shape) => {
+            this.shapes.set(model, shape);
+          }),
+        ];
+      },
     );
-    const missing = new Set(names.filter((name) => !this.models.has(name)));
-    if (missing.size === 0) return;
-    for (const name of missing) this.models.set(name, null);
-    const loads = [...missing].map(async (name) => {
-      const url = `/models/office/${name}.glb`;
-      const loader = new GLTFLoader();
-      // The type gives the colour, so the textures of the file are not even unpacked.
-      loader.register(() => ({
-        name: "plain",
-        loadMaterial: async () => PAINT,
-      }));
-      const { scene } = await loader.loadAsync(url);
-      this.models.set(name, fitted(scene));
-    });
+    if (loads.length === 0) return;
     // The boxes stay for those that did not come.
     void Promise.allSettled(loads).then(this.onLoaded);
   }
 
   pieceOf(map: GameMap, x: number, y: number, type: TileType): Piece {
-    const { model } = type;
-    if (model === null) return PLAIN;
-    const built = this.built[model];
-    if (built) return built(map, x, y);
-    const shape = this.models.get(model);
-    return shape ? { shape, turn: turnOf(map, x, y) } : PLAIN;
-  }
-
-  /** Those that no free model fits. */
-  private readonly built: Record<
-    string,
-    (map: GameMap, x: number, y: number) => Piece
-  > = {
-    partition: (map, x, y) => this.partition(armsOf(map, x, y)),
-    server_rack: (map, x, y) => ({ shape: this.rack, turn: turnOf(map, x, y) }),
-  };
-
-  /** Each way that it can join is made once, for one of the four ways that it can be turned. */
-  private partition(arms: boolean[]): Piece {
-    const turned = SIDES.map((_, turns) =>
-      SIDES.map((_, side) => (arms[(side + turns) % 4] ? 1 : 0)).join(""),
-    );
-    const key = [...turned].sort()[0];
-    let shape = this.partitions.get(key);
-    if (!shape) {
-      shape = partitionOf([...key].map((arm) => arm === "1"));
-      this.partitions.set(key, shape);
-    }
-    return { shape, turn: (-turned.indexOf(key) * Math.PI) / 2 };
+    const shape = type.model === null ? null : this.shapes.get(type.model);
+    if (!shape) return PLAIN;
+    const { turn } = map.palette[map.levels[0][y][x]];
+    return { shape, turn: (-turn * Math.PI) / 2 };
   }
 }
 
@@ -132,104 +171,83 @@ export function armsOf(map: GameMap, x: number, y: number): boolean[] {
   return [!isDown, isDown, !isDown, isDown];
 }
 
-/**
- * Of a model whose front is towards +z: with its back to something, its front to where one can
- * stand, and others like it at its sides.
- */
-function turnOf(map: GameMap, x: number, y: number): number {
-  const own = blockAt(map, x, y);
-  const scores = SIDES.map(([dx, dy]) => {
-    const isLike = (right: number, down: number) =>
-      blockAt(map, x + right, y + down) === own;
-    const front = blockAt(map, x + dx, y + dy);
-    const back = blockAt(map, x - dx, y - dy);
-    return (
-      (front === null ? 2 : 0) +
-      (back !== null && back !== own ? 2 : 0) +
-      (isLike(dy, dx) ? 1 : 0) +
-      (isLike(-dy, -dx) ? 1 : 0)
-    );
+/** All parts of a model as one geometry with flat sides. */
+async function shapeOf(model: string, own: Color): Promise<BufferGeometry> {
+  const parts = MODELS[model] ?? [
+    { file: model, size: [1, 1, 1], at: [0, 0, 0] },
+  ];
+  const shapes = parts.map(async (part) => {
+    const shape = part.file
+      ? fileShape(await fetched(part.file), part.colour, own)
+      : painted(new BoxGeometry(), tintOf(part.colour, "", own));
+    if (part.isReversed) shape.rotateY(Math.PI);
+    return shape.scale(...part.size).translate(...part.at);
   });
-  const [dx, dy] = SIDES[scores.indexOf(Math.max(...scores))];
-  return Math.atan2(dx, dy);
+  const all = mergeGeometries(await Promise.all(shapes));
+  all.computeVertexNormals();
+  return all;
 }
 
-/** With the colour of its type times this, for each of red, green, and blue if they differ. */
-function tinted(
-  geometry: BufferGeometry,
-  ...tint: [number] | [number, number, number]
+async function fetched(file: string): Promise<Group> {
+  const loader = new GLTFLoader();
+  // The colours are given here, so the textures of the file are not even unpacked.
+  loader.register((parser) => ({
+    name: "plain",
+    loadMaterial: async (index) => {
+      const { name } = parser.json.materials[index];
+      return new MeshBasicMaterial({ name });
+    },
+  }));
+  return (await loader.loadAsync(`/models/office/${file}.glb`)).scene;
+}
+
+/** Of a file, stretched to a box of size 1. */
+function fileShape(
+  scene: Group,
+  colour: Part["colour"],
+  own: Color,
 ): BufferGeometry {
-  const [red, green = red, blue = red] = tint;
-  const { count } = geometry.getAttribute("position");
-  const colors = Array.from({ length: count }, () => [red, green, blue]);
-  return geometry.setAttribute(
-    "color",
-    new Float32BufferAttribute(colors.flat(), 3),
-  );
-}
-
-/** All of a model as one geometry with flat sides, stretched to a box of size 1. */
-function fitted(scene: Group): BufferGeometry {
   scene.updateMatrixWorld(true);
-  const parts: BufferGeometry[] = [];
-  scene.traverse((part) => {
-    if (!(part instanceof Mesh)) return;
-    const own: BufferGeometry = part.geometry;
-    const geometry = own.index ? own.toNonIndexed() : own.clone();
-    for (const name of Object.keys(geometry.attributes)) {
-      if (name !== "position") geometry.deleteAttribute(name);
-    }
-    parts.push(geometry.applyMatrix4(part.matrixWorld));
+  const shapes: BufferGeometry[] = [];
+  scene.traverse((mesh) => {
+    if (!(mesh instanceof Mesh)) return;
+    const tint = tintOf(colour, mesh.material.name, own);
+    shapes.push(painted(mesh.geometry, tint).applyMatrix4(mesh.matrixWorld));
   });
-  const all = mergeGeometries(parts);
-  const box = new Box3().setFromBufferAttribute(
-    all.getAttribute("position") as Parameters<
-      Box3["setFromBufferAttribute"]
-    >[0],
-  );
+  const all = mergeGeometries(shapes);
+  all.computeBoundingBox();
+  const box = all.boundingBox ?? new Box3();
   const middle = box.getCenter(new Vector3());
   const size = box.getSize(new Vector3());
-  all.translate(-middle.x, -middle.y, -middle.z);
-  all.scale(1 / size.x, 1 / size.y, 1 / size.z);
-  all.computeVertexNormals();
-  return tinted(all, 1);
+  return all
+    .translate(-middle.x, -middle.y, -middle.z)
+    .scale(1 / size.x, 1 / size.y, 1 / size.z);
 }
 
-/** A wall from the middle of the tile to each side that it joins, with a rail on top. */
-function partitionOf(arms: boolean[]): BufferGeometry {
-  const top = 0.5 - RAIL.high;
-  const bars = [
-    ...barsOf(arms, THIN, -0.5, top),
-    ...barsOf(arms, RAIL.wide, top, 0.5),
-  ];
-  return tinted(mergeGeometries(bars), 1);
+/** What the colour of a type is multiplied with to get that of a part. */
+function tintOf(
+  colour: Part["colour"],
+  material: string,
+  own: Color,
+): [number, number, number] {
+  const wanted = typeof colour === "object" ? colour[material] : colour;
+  if (!wanted) return [1, 1, 1];
+  const { r, g, b } = new Color(wanted);
+  return [r / own.r, g / own.g, b / own.b];
 }
 
-/** A box along each axis that has an arm. */
-function barsOf(
-  [right, down, left, up]: boolean[],
-  wide: number,
-  bottom: number,
-  top: number,
-): BufferGeometry[] {
-  const bars = [
-    { from: left, to: right, isAcross: true },
-    { from: up, to: down, isAcross: false },
-  ];
-  return bars.flatMap(({ from, to, isAcross }) => {
-    if (!from && !to) return [];
-    const [start, end] = [from ? -0.5 : -wide / 2, to ? 0.5 : wide / 2];
-    const bar = new BoxGeometry(end - start, top - bottom, wide);
-    bar.translate((start + end) / 2, (bottom + top) / 2, 0);
-    return [isAcross ? bar : bar.rotateY(-Math.PI / 2)];
-  });
-}
-
-/** A cabinet with a row of drawers at its front. */
-function rackGeometry(): BufferGeometry {
-  const body = new BoxGeometry(0.94, 1, 0.8).translate(0, 0, -0.06);
-  const units = Array.from({ length: 6 }, (_, unit) =>
-    new BoxGeometry(0.78, 0.1, 0.1).translate(0, -0.38 + unit * 0.15, 0.39),
-  );
-  return tinted(mergeGeometries([body, ...units]), 1);
+/** A copy with a corner of its own for each triangle, so that its sides can be flat. */
+function painted(
+  geometry: BufferGeometry,
+  tint: [number, number, number],
+): BufferGeometry {
+  const copy = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  for (const name of Object.keys(copy.attributes)) {
+    if (name !== "position") copy.deleteAttribute(name);
+  }
+  const { count } = copy.getAttribute("position");
+  const colors = Array.from({ length: count }, () => tint).flat();
+  copy.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  copy.computeVertexNormals();
+  return copy;
 }

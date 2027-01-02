@@ -13,11 +13,15 @@
     "office_door": { "height": 4, "colour": "#e39a1f", "model": null, "walk": true, "see": false, "cover": false, "opens": true },
     "glass": { "height": 4, "colour": "#cdbb94", "model": "glass", "walk": false, "see": true, "cover": false, "breaks": true },
     "desk": { "height": 2, "colour": "#8f6c35", "model": "desk", "walk": false, "see": true, "cover": true },
+    "desk_computer": { "height": 2, "colour": "#8f6c35", "model": "desk_computer", "walk": false, "see": true, "cover": true },
+    "table": { "height": 2, "colour": "#7a5a2c", "model": "table", "walk": false, "see": true, "cover": true },
+    "plant": { "height": 2, "colour": "#66794a", "model": "plant", "walk": false, "see": true, "cover": true },
+    "printer": { "height": 2, "colour": "#8a8d96", "model": "printer", "walk": false, "see": true, "cover": true },
     "counter": { "height": 2, "colour": "#a8741f", "model": "counter", "walk": false, "see": true, "cover": true },
     "sofa": { "height": 2, "colour": "#9a6c26", "model": "sofa", "walk": false, "see": true, "cover": true },
-    "partition": { "height": 2, "colour": "#7d6137", "model": "partition", "walk": false, "see": true, "cover": true },
     "cabinet": { "height": 4, "colour": "#686a73", "model": "cabinet", "walk": false, "see": false, "cover": false },
     "pillar": { "height": 4, "colour": "#73757e", "model": "pillar", "walk": false, "see": false, "cover": false },
+    "whiteboard": { "height": 4, "colour": "#d4d8d6", "model": "whiteboard", "walk": false, "see": false, "cover": false },
     "server_rack": { "height": 4, "colour": "#4a5561", "model": "server_rack", "walk": false, "see": false, "cover": false }
   }
 }

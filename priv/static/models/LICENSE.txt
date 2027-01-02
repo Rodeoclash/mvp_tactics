@@ -47,6 +47,30 @@ Source:
 https://poly.pizza/m/X9msj0gtb5
 https://static.poly.pizza/ebb719a8-7b5d-418a-a5d2-0cb102f86c1f.glb
 
+office/screen.glb, on the desks with a computer
+
+"Computer Screen", by Kenney (https://kenney.nl).
+
+Source:
+https://poly.pizza/m/V5Qo141OcB
+https://static.poly.pizza/2af0158d-c560-4b1a-92e3-b50a51149b16.glb
+
+office/plant.glb
+
+"Houseplant", by Quaternius (https://quaternius.com).
+
+Source:
+https://poly.pizza/m/bfLOqIV5uP
+https://static.poly.pizza/1683c0b1-4dd9-4d45-910e-cf3e46f163f5.glb
+
+office/printer.glb
+
+"Printer", by CreativeTrio (https://poly.pizza/u/CreativeTrio).
+
+Source:
+https://poly.pizza/m/77K2TCL5Lz
+https://static.poly.pizza/d113dfe6-cda8-4153-b95e-e33bb54e6171.glb
+
 office/cabinet.glb
 
 "Drawer", by Quaternius (https://quaternius.com).
@@ -71,5 +95,5 @@ and a part of the gun take the colour of the squad, and the hostiles are dark wi
 Furniture is stretched to fill its tile, in the one colour that its type has in
 priv/types.json.
 
-There is no file for the walls of cubicles, server racks, and glass. The game builds them from
-plain boxes (assets/js/board/furniture.ts and glass.ts).
+There is no file for whiteboards, tables, server racks, the cabinet under a printer, the
+keyboard of a computer, and glass. The game builds them from plain boxes (assets/js/board/furniture.ts and glass.ts).
