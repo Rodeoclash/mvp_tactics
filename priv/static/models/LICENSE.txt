@@ -6,6 +6,15 @@ Source:
 https://poly.pizza/m/Btfn3G5Xv4
 https://static.poly.pizza/713f6535-f4f3-4367-a4c6-ced126ae0936.glb
 
+drone.glb
+
+"Robot Enemy", by Quaternius (https://quaternius.com), a robot on two legs with a skeleton and
+7 clips. The hostiles.
+
+Source:
+https://poly.pizza/m/1gNo5ezvmr
+https://static.poly.pizza/9c45ab2b-c46a-4319-bc2a-88d6dbbc8e42.glb
+
 gun.glb
 
 "Scifi Smg", by Quaternius (https://quaternius.com).
@@ -58,8 +67,9 @@ Licence of all of them, as their pages say: CC0 1.0 Universal (public domain ded
 https://creativecommons.org/publicdomain/zero/1.0/
 
 The files are unchanged. The game colours them when it draws them: the clothes, the visor,
-and a part of the gun take the colour of the side. Furniture is stretched to fill its tile, in
-the one colour that its type has in priv/types.json.
+and a part of the gun take the colour of the squad, and the hostiles are dark with a red eye.
+Furniture is stretched to fill its tile, in the one colour that its type has in
+priv/types.json.
 
 There is no file for the walls of cubicles, server racks, and glass. The game builds them from
 plain boxes (assets/js/board/furniture.ts and glass.ts).
