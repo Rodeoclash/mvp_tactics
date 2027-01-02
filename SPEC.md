@@ -43,6 +43,7 @@ Since build 4. Before it a plan was a list of orders paid for with action points
 - Every tile that anyone on the team has a line of sight to, and the enemies on them.
 - For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined. A ghost lasts through the turn in which its enemy was last seen. From the next turn on it goes as soon as the team sees its tile empty, or sees that enemy again.
 - Their own plan, as the server previews it (section 6). The character walks the planned way as a ghost, once whenever the plan changes, with the cone coming up in the step in which it is armed, and then stands where the plan ends. When the turn is played, everyone is back where they started.
+- How far a move can go in this turn: the edge of the tiles that it can end on, by the doors that the team knows, drawn while Move is chosen (since build 7).
 - Where a shot was heard in the last turn whose shooter nobody of the team saw (section 5.1).
 - The plans of teammates in the same way. Nothing of any other team's plan.
 - The last action phase again, on request.
@@ -199,7 +200,7 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 | Sentry (rifle) | A turret, and it looks like one. Never moves. Aims the way its post faces. Once it has seen an enemy, it aims at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing or hearing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
 | Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. **In a fight it falls back:** once it has seen an enemy, it walks to the nearest tile from which the place where it saw that enemy cannot be seen, and aims at the corner that it went round. There it holds. If there is no such tile within reach, it stands and aims at the enemy. After `HOSTILE_FORGET_TURNS` without seeing or hearing anybody, it walks on. | Reading a route, being where it does not look, and not walking round the corner that it watches |
 | Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. **Otherwise it comes round:** it runs up to 6 tiles towards where it saw one last, by a way that keeps out of sight of that place as long as there is one, stops a tile short, and aims there. Having got there and seen or heard nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait, and watching one's back |
-| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes straight towards where the squad saw it last, stops at the first tile from which it has a line to that place within range, and aims there. Otherwise it goes with its squad: it keeps within 2 tiles of where the plan of the nearest living player of its squad ends, and aims a way that neither that player nor a bot before it covers. Its plan is made anew whenever a player of its squad changes a plan. A squad without a living player goes on as if it had one: its first bot leads towards the start of the other squad, or of the nearest post of a hostile if there is no other squad, and the others go with it. | Nothing. Bots are there to test the game with, and will change: capable teammates, and a squad to play against alone |
+| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes straight towards where the squad saw it last, stops at the first tile from which it has a line to that place within range, and aims there. Otherwise it goes with its squad: it keeps within 2 tiles of where the plan of the nearest living player of its squad ends, and aims a way that neither that player nor a bot before it covers. Its plan is made anew whenever a player of its squad changes a plan. Before a player has planned anything in a turn, a bot does not wait: it plans as if the squad had no player, so that it is seen to go ahead from the first moment, and falls in with the player as soon as there is a plan. A squad without a living player goes on as if it had one: its first bot leads towards the start of the other squad, or of the nearest post of a hostile if there is no other squad, and the others go with it. | Nothing. Bots are there to test the game with, and will change: capable teammates, and a squad to play against alone |
 
 All of them keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
 
@@ -379,6 +380,8 @@ What has been kept open for these so far:
 |Words for states: the plan as a sentence, "Holding your aim", refusals|Samuel: a state is shown, not told|
 |A bot's plan fixed as planning begins|Samuel: bots should react to what he does|
 |The name asked for on the front page and again in the lobby|Asked once|
+|A bot that stood still until its player had planned|Samuel could not see what the bots were planning. They plan ahead and then react|
+|The walk of a plan played again when only the aim changed|Samuel: aiming after a move should not start the walk again|
 
 ### 13.2 Measured
 
@@ -481,6 +484,12 @@ Build 6:
 - The office has wall and door types of its own, so that the yard keeps its colours.
 - A squad's own cones are drawn from the doors and panes that the squad knows, not from their true state. In 16 of 560 turns replayed on `yard01` that changed what a squad was shown.
 - In `office01` a tile sees 64 others on average with the doors open, against 114 in `yard01`.
+
+Build 7:
+
+- Before its player has planned, a bot goes where a squad without a player would go (towards the other squad's start, then round the posts). Samuel asked that bots plan and move ahead of him and then react; where "ahead" is was not said.
+- As soon as a player's plan has a move or an aim, the bots go with it as in build 6. A plan that is cleared again puts them back to going ahead.
+- The reach of a move is drawn as an edge, not as a fill, and only while Move is chosen, so that the tiles stay clear.
 
 Facing, in build 2:
 

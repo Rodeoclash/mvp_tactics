@@ -42,7 +42,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 | Event | Payload | When |
 | --- | --- | --- |
 | `:lobby` | `%{room_id, you: token's player id, players: [%{id, name, side: :a \| :b \| nil, gun: gun_id, ready, connected}], bots: [%{id, side: :a \| :b, gun: gun_id}], hostiles: [%{id, kind, gun: gun_id}], guns: [gun], map: map_id, maps: [%{id, name}], can_start: boolean, last_outcome: nil \| :draw \| {:won, side}}` | on join in the lobby, and whenever it changes |
-| `:planning` | `%{turn, max_turns, max_health, constants, guns: [gun], you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil, step_ms: integer}` | as each planning phase begins, and on a join during one |
+| `:planning` | `%{turn, max_turns, max_health, constants, guns: [gun], you: char_id \| nil, alive: boolean, names: %{char_id => label}, view, draft, preview, team: [%{id, preview}], ready: [char_id], seconds_left: integer \| nil, step_ms: integer, reach: [tile]}` | as each planning phase begins, and on a join during one |
 | `:team_draft` | `%{id, preview}` | a teammate's draft changed |
 | `:ready` | `%{ready: [char_id]}` | somebody of the squad pressed or took back Ready |
 | `:action` | `%{turn, names, steps: [step_view], step_ms}` | as each action phase begins, and on a join during one, after the `:planning` of that turn |
@@ -54,6 +54,7 @@ All are `{:room, event, payload}`. A room sends to each player separately, and a
 - `draft` and `preview` are the player's own, as the room holds them: an empty draft (`%{"move" => nil, "aim" => nil}`) as a turn begins.
 - `team` has the previews of the living teammates, never of anybody else. A bot of the squad is a teammate: its plan is made as the planning phase begins, and its preview is in `team` from the first `:planning` of the turn. It is always in `ready`.
 - Since build 6 the plans of a squad's bots are made anew whenever a player of that squad has a `draft` taken, from where the plans of its players end. A `:team_draft` goes to every player of the squad for each bot whose preview changed by it, also to the player whose draft it was. A `probe` changes nothing.
+- Since build 7 `:planning` also has `reach: [tile]`: every tile that a move of the player's character can end on in this turn, by the layout and the doors and panes that the squad knows, its own tile not included. It is empty for a dead player. Before any player of a squad has a draft with a move or an aim, the bots of the squad plan as a squad without a player does (SPEC.md 8.3), and those previews are in `team`.
 - `maps` are those of the config, in its order. `map_id` is the name of a file in `priv/maps/` without its ending.
 - A bot is labelled `Bot <id>` in `names`. A match needs at least one player; bots alone do not make `can_start` true. A player who joins a full squad of players and bots is refused like in a full squad.
 - `seconds_left` is nil when `planning_seconds` is 0, and on a join during an action phase. The `:planning` sent then has the view that the turn began with.
