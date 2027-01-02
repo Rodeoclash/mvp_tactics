@@ -391,6 +391,8 @@ What has been kept open for these so far:
 | A hostile's plan | 2.3 µs | 113 µs | 6 kB |
 | A squad's view of a turn, with its playback | 2.3 ms | 5.5 ms | 5.5 MB |
 
+On `office01` with 16 characters, in build 6: resolving a turn 0.60 ms, a preview 0.31 ms, the plans of a squad's bots 0.86 ms (made again on every change of a player's plan), a squad's view with its playback 1.79 ms, all medians.
+
 A preview on every change of a plan is therefore no load to speak of: one core answers about 6,000 a second. Not measured: the round trip over a real network, and larger maps, whose cost grows with the number of tiles in sight.
 
 ## 14. Decisions made while writing this spec
@@ -471,6 +473,14 @@ Build 6:
 - A bot aims a way that its player does not cover, and not the way the player faces, as in build 5.
 - A heard shot stays for two planning phases, not one.
 - The pointer at the edge of the window scrolls, but not while it is over one of the boxes.
+- A leading bot that has reached the other squad's start and knows of no enemy goes on: to each post of a hostile, nearest first, then to its own start, and round again. In a scripted match it had stayed there, and the last two characters never met.
+- Whoever breaks a pane knows that it is broken, also when its tile is out of its line of sight. A shot that breaks glass shows a chance of 0.
+- A bot aims the uncovered way that shows it the most tiles it does not see yet, and keeps out of the cones of every player of its squad. It keeps its move out of the planned steps of its squad, so that it never stops a player.
+- If a player disconnects with a plan drafted, the bots go by that plan for the turn.
+- A blank new name keeps the old one. Picking the map that is picked already takes back nobody's Ready.
+- The office has wall and door types of its own, so that the yard keeps its colours.
+- A squad's own cones are drawn from the doors and panes that the squad knows, not from their true state. In 16 of 560 turns replayed on `yard01` that changed what a squad was shown.
+- In `office01` a tile sees 64 others on average with the doors open, against 114 in `yard01`.
 
 Facing, in build 2:
 
