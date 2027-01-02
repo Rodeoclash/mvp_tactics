@@ -42,7 +42,7 @@ Since build 4. Before it a plan was a list of orders paid for with action points
 - The whole layout of the map. Only characters and the state of doors are hidden.
 - Every tile that anyone on the team has a line of sight to, and the enemies on them.
 - For each enemy that was seen and is not in sight now: a ghost on the tile where it was last seen, and the steps of its way that the team saw, as a trail. Steps that were not seen are not shown, and pieces are never joined. A ghost lasts through the turn in which its enemy was last seen. From the next turn on it goes as soon as the team sees its tile empty, or sees that enemy again.
-- Their own plan, as the server previews it (section 6). The character walks the planned way as a ghost, again and again, with the cone coming up in the step in which it is armed. When the turn is played, everyone is back where they started.
+- Their own plan, as the server previews it (section 6). The character walks the planned way as a ghost, once whenever the plan changes, with the cone coming up in the step in which it is armed, and then stands where the plan ends. When the turn is played, everyone is back where they started.
 - Where a shot was heard in the last turn whose shooter nobody of the team saw (section 5.1).
 - The plans of teammates in the same way. Nothing of any other team's plan.
 - The last action phase again, on request.
@@ -91,7 +91,7 @@ All rolls come from one generator that is seeded per match and is part of the ma
 
 ### 4.2 What shots do not do yet
 
-- Nothing can be hurt but characters: walls and doors take no damage yet, though that is intended (section 12).
+- Nothing can be hurt but characters and glass (section 8.2): walls and doors take no damage yet, though that is intended (section 12).
 - There are no grenades and no weapons with a splash yet. Grenades are the likely answer to an angle that is held (section 13).
 - Characters never hide each other and never stop a shot. Shots never hit one's own team.
 
@@ -118,7 +118,7 @@ Since build 5. It is there so that firing is a decision, and so that a fight wak
 - Every shot is heard by every living character within the `loud` tiles of its gun, measured like the range of a gun. Walls, doors, and the way somebody faces make no difference.
 - Whoever hears a shot learns the tile from which it was fired, and nothing else: not who fired, not with what, not at whom.
 - A team hears what any of its living members hears. Hostiles hear each for itself, as they see each for itself.
-- A player is shown a heard shot only if nobody of the team saw the shooter in that step: a ring on the tile, in the playback as it is fired, and faintly while planning the turn after. Then it is gone.
+- A player is shown a heard shot only if nobody of the team saw the shooter in that step: a ring on the tile, in the playback as it is fired, and while planning the two turns after, fainter in the second. Then it is gone. Samuel did not notice the rings of build 5, so they are drawn to be seen.
 - Hostiles and bots get the same and no more (section 8.3).
 
 ## 6. Preview
@@ -152,7 +152,8 @@ Moving at once:
 
 ### 8.1 Rooms
 
-- A room is created on the front page and shared by its link, `/r/<id>`. No accounts: a player enters a name.
+- A room is created on the front page and shared by its link, `/r/<id>`. No accounts: a player is asked for a name once, on entering the first room, and the browser remembers it. The lobby shows it with a way to change it.
+- The lobby picks the map, from `MAPS`.
 - In the lobby each player joins Squad A or Squad B, each of up to `TEAM_SIZE` (4). Anyone can add and remove hostiles, up to `MAX_HOSTILES` (8), each with an archetype.
 - Hostiles are a third side. They are enemies of both squads, and do not fight each other.
 - So a room can be one person against hostiles, a squad against hostiles, two squads against each other, or two squads and hostiles.
@@ -163,7 +164,7 @@ Moving at once:
 
 ### 8.2 The map
 
-One hand-made map, `yard01`, about 36 x 24 tiles: open ground with low cover, a building of a few rooms with doors, and two or three ways between the ends.
+Two hand-made maps. `yard01`, about 36 x 24 tiles: open ground with low cover, a building of a few rooms with doors, and two or three ways between the ends. And since build 6 `office01`, of about the same size: one floor of a corporate office, with a reception, an open plan of cubicles, meeting rooms behind glass, corridors, and a server room. Its lines of sight are shorter, which is meant: it is there to be compared with the yard.
 
 A map is a data file of tiles, so that maps can later be generated or built by players:
 
@@ -174,6 +175,12 @@ A map is a data file of tiles, so that maps can later be generated or built by p
 | Low cover | no | yes | yes (section 4.1) |
 | Door, closed | opens when walked into | no | hides everything |
 | Door, open | yes | yes | no |
+| Glass, whole | no | yes | stops every shot |
+| Glass, broken | yes | yes | no |
+
+**Glass** is the first thing on a map that can be destroyed. A shot whose line to its target crosses a whole pane breaks the first such pane instead and goes no further: it rolls nothing and hurts nobody. From the next step on the pane is open floor, for walking and for shots. A cone covers the tiles behind glass, since they are seen, so a gun fires at somebody behind a pane and breaks it. A squad knows a pane as it last saw it, like a door.
+
+The office is furnished with things that each have a rule, and with nothing else: desks, counters, sofas, and the walls of cubicles are low cover; cabinets, pillars, and server racks are walls. Whatever is on the board means something.
 
 It also holds the start tiles of each squad with the direction they face, and `MAX_HOSTILES` posts for hostiles, each with a tile, a direction to face, and a route to patrol. Doors are closed when a match starts, and stay open once opened.
 
@@ -192,7 +199,7 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 | Sentry (rifle) | A turret, and it looks like one. Never moves. Aims the way its post faces. Once it has seen an enemy, it aims at where it saw that one last. After `HOSTILE_FORGET_TURNS` (2) without seeing or hearing anybody, it turns back. | Crossing a watched line: by timing, or by another way |
 | Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. **In a fight it falls back:** once it has seen an enemy, it walks to the nearest tile from which the place where it saw that enemy cannot be seen, and aims at the corner that it went round. There it holds. If there is no such tile within reach, it stands and aims at the enemy. After `HOSTILE_FORGET_TURNS` without seeing or hearing anybody, it walks on. | Reading a route, being where it does not look, and not walking round the corner that it watches |
 | Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. **Otherwise it comes round:** it runs up to 6 tiles towards where it saw one last, by a way that keeps out of sight of that place as long as there is one, stops a tile short, and aims there. Having got there and seen or heard nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait, and watching one's back |
-| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes straight towards where the squad saw it last, stops at the first tile from which it has a line to that place within range, and aims there. Otherwise it keeps within 2 tiles of the nearest living player of its squad and aims the way that player faces. | Nothing: it is there so that a flank can be tried with somebody holding the front |
+| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes straight towards where the squad saw it last, stops at the first tile from which it has a line to that place within range, and aims there. Otherwise it goes with its squad: it keeps within 2 tiles of where the plan of the nearest living player of its squad ends, and aims a way that neither that player nor a bot before it covers. Its plan is made anew whenever a player of its squad changes a plan. A squad without a living player goes on as if it had one: its first bot leads towards the start of the other squad, or of the nearest post of a hostile if there is no other squad, and the others go with it. | Nothing. Bots are there to test the game with, and will change: capable teammates, and a squad to play against alone |
 
 All of them keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
 
@@ -225,6 +232,10 @@ From build 2 on. Still flat colours and plain boxes: the view is there to read t
   - **Top left: the round.** The phase, the turn, and the time that is left.
 - **A state is never told in words.** It is shown by a shape, a colour, or the pointer of the mouse: a tile that cannot be walked to gives a pointer with a cross, not a line of text. Words are for labels and for the lobby.
 - A cone that is not armed yet is an outline that fills from the character outwards as it arms. An armed one is filled. A character holds its gun low until its cone is armed.
+- Since build 6 less is drawn on the tiles while planning: the player's way and cone, the ways of squadmates with their cones as outlines only, and the chance to hit only for the tile under the pointer. What the plan would leave in sight is not tinted any more.
+- Moving the pointer to the edge of the window scrolls the view.
+- The hand in the box shows the gun as a picture only. Its numbers are in a tooltip.
+- The office is drawn in black and dark greys with amber, flat, without textures, after Deus Ex: Human Revolution. Furniture is free models under a public-domain licence. Glass is a pane that one sees through, and is seen to break.
 - A sentry is drawn as a turret, not as a person. So what kind a character is, is shown to whoever sees it.
 - A click on a tile is the move; the click after it is the aim.
 - A wall that would hide something turns see-through. It is not cut down.
@@ -272,7 +283,7 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | `MAX_HOSTILES` | 8 | Hostiles in a room |
 | `MAX_TURNS` | 40 | Turns after which a match is a draw |
 | `EMPTY_ROOM_TTL_SECONDS` | 300 | How long a room stays open with nobody connected |
-| `MAP` | `yard01` | The map that rooms play |
+| `MAPS` | `yard01`, `office01` | The maps that a lobby can pick. The first is picked to start with |
 
 ## 10. The first playable, and the order it is built in
 
@@ -336,6 +347,8 @@ What has been kept open for these so far:
 - **A character alone is blind behind.** It turns only by moving or aiming. Whether 180 degrees is the right arc is for play to show. `SIGHT_ARC_DEG` is the lever, and 360 sees all round.
 - **Standing still is strong.** Since build 4 whoever stays is armed first and for nothing, and nothing pulls anybody out. Extraction as an objective and grenades are agreed as the answers, and come later. Until then expect standoffs.
 - **The core is not nailed yet.** Samuel after build 3: it needs more iterating. One move and one aim is the second try at it. After build 4: he planned by a rough idea of where the enemy was, not by a guess about what it would do, and a flank that he tried did not work.
+- **The bots did the fighting.** In Samuel's match on build 5 his two bots killed a patrol and two hunters in three turns, and he fired three shots in twelve. He wants them capable; whether a player still has anything to decide beside them is for play to show.
+- **Art has begun.** The brief ruled out art beyond what reads the board. Samuel asked for an office after build 5. The line drawn: only things with a rule, flat colours, free models.
 - **Hostiles were turrets.** In his first match on build 4 three of four never left their posts. Build 5 answers with hearing and with what a patrol and a hunter do in a fight. Whether they read as opponents now is for play to show.
 - **A hostile does not show what it believes,** and there is nothing to distract it with. Both were offered after build 4 and put off.
 - **Cover and a moving target already lower the chance to hit** (section 4.1). Samuel expects more of both later.
@@ -361,6 +374,11 @@ What has been kept open for these so far:
 |Three widths of cone to choose from, each with its price|The gun decides the cone|
 |Upkeep for a cone, and a switch to hold it|Confusing. A cone stays up until its owner moves or aims anew|
 |Walls that are cut down to a rim in front of what they hide|Samuel did not like them moving. They turn see-through|
+|A plan that walks again and again while planning|Confusing: Samuel could not tell what it said. It walks once when it changes|
+|A tint on what the plan would leave in sight, cones of squadmates filled, and chances on every tile of a cone|Too much lay on the tiles at once|
+|Words for states: the plan as a sentence, "Holding your aim", refusals|Samuel: a state is shown, not told|
+|A bot's plan fixed as planning begins|Samuel: bots should react to what he does|
+|The name asked for on the front page and again in the lobby|Asked once|
 
 ### 13.2 Measured
 
@@ -443,6 +461,16 @@ Build 5:
 - On the board: the plans of the squad loop together over the length of a whole turn, so a short plan stands for a while before it starts again. Pointing at a step in the bar holds them at that step. A ghost of an enemy gets fainter with each turn since it was seen. A bot has a lime band round its helmet. A heard shot is a pink ring.
 - The squad's own shots still show their chance as a number. It is a number and not a state, and stays until Samuel says otherwise.
 - There are four browser tests: one turn, a match of two players over several turns with a reload, the race of Ready against an order, and two turns with a bot. After a reload in the middle of a turn the match test takes the page coming back in the next turn as right.
+
+Build 6:
+
+- Glass stops a shot and breaks; a broken pane is open floor. Samuel chose this over glass that shots pass and over no glass.
+- `office01` is a second map, and `yard01` stays to compare. The lobby picks.
+- Furniture is only what has a rule. No plants, screens, or lights.
+- A squad of bots without a player is led by its first bot towards the start of the other squad.
+- A bot aims a way that its player does not cover, and not the way the player faces, as in build 5.
+- A heard shot stays for two planning phases, not one.
+- The pointer at the edge of the window scrolls, but not while it is over one of the boxes.
 
 Facing, in build 2:
 
