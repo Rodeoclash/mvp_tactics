@@ -490,6 +490,11 @@ Build 7:
 - Before its player has planned, a bot goes where a squad without a player would go (towards the other squad's start, then round the posts). Samuel asked that bots plan and move ahead of him and then react; where "ahead" is was not said.
 - As soon as a player's plan has a move or an aim, the bots go with it as in build 6. A plan that is cleared again puts them back to going ahead.
 - The reach of a move is drawn as an edge, not as a fill, and only while Move is chosen, so that the tiles stay clear.
+- The reach is only the outer edge, in the blue of a moving step, and is not on the small map, where it tangled with the frame of the view.
+- A move to one's own tile counts as no plan, so the bots go on ahead. With several players, one plan is enough for the bots to follow. Ready without a plan leaves them going ahead.
+- Bots that go ahead head for the posts of hostiles, which shows a player where posts are, though not whether anybody holds one.
+- **The large shapes that Samuel saw in build 6** were the gun of a character found dead, drawn at the raw size of its model: the server does not say which gun a body carried, and the board scaled the gun only once it knew. A gun that nobody saw is not drawn now. It was reproduced from his demo (`docs/playtests/`), where it starts in turn 13, and a browser test guards it. The same hunt found that every figure removed left 9 textures behind; over his 19 turns they grew from 27 to 234. That is fixed too.
+- Six browser tests now: the five of build 6, and the body.
 
 Facing, in build 2:
 
