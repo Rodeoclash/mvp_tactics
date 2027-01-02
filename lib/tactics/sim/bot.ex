@@ -190,7 +190,7 @@ defmodule Tactics.Sim.Bot do
   end
 
   # To the goal, or to the next one if it has got there. After the last one the round begins again.
-  # Empty only if all of them can be seen from here.
+  # Empty only if all of them can be seen from here, or cannot be walked to.
   defp next_way(percept, memory, tour, round) do
     on_its_way? = memory.goal != nil and memory.goal in [tour.own | tour.others ++ tour.posts]
     goal = if on_its_way?, do: memory.goal, else: next_goal(percept, memory, tour)

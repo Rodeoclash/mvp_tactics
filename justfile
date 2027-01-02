@@ -51,6 +51,10 @@ test-all: test e2e
 bench:
     {{ app }} mix run --no-start bench/sim.exs
 
+# Play matches of bots, and print who won and what the guns did; explains itself without arguments
+sim *args:
+    {{ app }} mix run --no-start -e 'Tactics.Simulations.main(System.argv())' -- {{ args }}
+
 # The runtime cycles leave out the router: every page links through it, and it names every
 # page, which is a cycle that Phoenix makes. Any other cycle is ours.
 

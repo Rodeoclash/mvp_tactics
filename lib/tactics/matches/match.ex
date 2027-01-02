@@ -93,8 +93,7 @@ defmodule Tactics.Matches.Match do
 
   # Of a row, like the other atoms.
   # sobelow_skip ["DOS.StringToAtom"]
-  defp record_outcome("draw"), do: :draw
-  defp record_outcome(side), do: {:won, String.to_atom(side)}
+  defp record_outcome(name), do: if(name == "draw", do: :draw, else: {:won, String.to_atom(name)})
 
   @spec to_demo(t) :: json :: String.t()
   def to_demo(%__MODULE__{} = match) do

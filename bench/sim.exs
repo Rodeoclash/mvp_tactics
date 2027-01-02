@@ -1,38 +1,38 @@
-# Times the rules on office01 with 16 characters, in the middle of a match. Run it with
-# `just bench`.
+# Times the rules on office01 in the largest match that there can be, four squads of four and
+# eight hostiles, in the middle of it. Run it with `just bench`.
 
 alias Tactics.Sim
 
 :rand.seed(:exsss, 1)
 
-{:ok, map} = Sim.load_map(File.read!("priv/maps/office01.json"), File.read!("priv/types.json"))
+rules = Application.fetch_env!(:tactics, Sim)
+squads = Keyword.fetch!(rules, :squads)
+{:ok, map} = Sim.load_map(File.read!("priv/maps/office01.json"), File.read!("priv/types.json"), squads)
 
-# Nobody dies, so that every turn has 16 characters who act.
-constants = :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants) |> Keyword.put(:health, 1_000_000)
+# Nobody dies, so that every turn has 24 characters who act.
+constants = rules |> Keyword.fetch!(:constants) |> Keyword.put(:health, 1_000_000)
 
 guns = Enum.map(Sim.guns(constants), & &1.id)
-kinds = [:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol]
 
 # Each squad has three players and a bot.
-bots = [4, 8]
-players = [1, 2, 3, 5, 6, 7]
+seats = for side <- squads, kind <- [:player, :player, :player, :bot], do: {side, kind}
+kinds = [:patrol, :hunter, :hunter, :patrol, :patrol, :hunter, :hunter, :patrol]
 
 roster =
-  for id <- 1..8 do
-    kind = if id in bots, do: :bot, else: :player
-    gun = if id in bots, do: Sim.default_gun(constants, :bot), else: Enum.at(guns, rem(id, 3))
-    %{id: id, side: if(id <= 4, do: :a, else: :b), kind: kind, gun: gun}
-  end ++
-    for {kind, id} <- Enum.with_index(kinds, 9) do
-      %{id: id, side: :hostile, kind: kind, gun: Sim.default_gun(constants, kind)}
-    end
+  for {{side, kind}, id} <- Enum.with_index(seats ++ Enum.map(kinds, &{:hostile, &1}), 1) do
+    gun = if kind == :player, do: Enum.at(guns, rem(id, 3)), else: Sim.default_gun(constants, kind)
+    %{id: id, side: side, kind: kind, gun: gun}
+  end
+
+players = for %{id: id, kind: :player} <- roster, do: id
+hostiles = for %{id: id, side: :hostile} <- roster, do: id
 
 # A move of at least three tiles towards the middle of the map and then an aim, drawn again
 # until the rules allow it.
 draft = fn draft, state, id ->
   candidate = %{
-    "move" => [Enum.random(8..27), Enum.random(1..22)],
-    "aim" => [Enum.random(0..35), Enum.random(0..23)]
+    "move" => [Enum.random(8..(map.width - 9)), Enum.random(1..(map.height - 2))],
+    "aim" => [Enum.random(0..(map.width - 1)), Enum.random(0..(map.height - 1))]
   }
 
   case Sim.plan(state, id, candidate) do
@@ -43,14 +43,14 @@ end
 
 plan_bots = fn state, memories, drafts ->
   drafts = Map.new(drafts, fn {id, {draft, _plan}} -> {id, draft} end)
-  Map.merge(Sim.bot_plans(state, :a, memories, drafts), Sim.bot_plans(state, :b, memories, drafts))
+  for side <- squads, planned <- Sim.bot_plans(state, side, memories, drafts), into: %{}, do: planned
 end
 
 turn = fn _, {state, memories} ->
   drafts = Map.new(players, &{&1, draft.(draft, state, &1)})
   planned = plan_bots.(state, memories, drafts)
   bots = Map.new(planned, fn {id, %{plan: plan, memory: memory}} -> {id, {plan, memory}} end)
-  ruled = Map.merge(bots, Map.new(9..16, &{&1, Sim.hostile_plan(state, &1, memories[&1])}))
+  ruled = Map.merge(bots, Map.new(hostiles, &{&1, Sim.hostile_plan(state, &1, memories[&1])}))
 
   plans =
     Map.merge(
@@ -103,7 +103,7 @@ Benchee.run(
   before_each: fn _ ->
     scene = Enum.random(scenes)
     id = Enum.random(players)
-    hostile = Enum.random(9..16)
+    hostile = Enum.random(hostiles)
     {draft, _plan} = scene.drafts[id]
 
     Map.merge(scene, %{
@@ -113,7 +113,7 @@ Benchee.run(
       alone: alone.(scene.state),
       hostile: hostile,
       memory: scene.memories[hostile],
-      side: Enum.random([:a, :b])
+      side: Enum.random(squads)
     })
   end,
   warmup: 2,

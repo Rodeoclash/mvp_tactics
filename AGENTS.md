@@ -4,7 +4,7 @@
 
 ## Project Overview
 
-An exploration of a simultaneous-turn tactics game on a grid, drawn in an isometric view, played in a browser. Players each control one character, plan a turn of 8 steps at the same time, and all plans resolve together step by step. The first playable is a combat harness: one map, rooms joined by link, and three kinds of computer-controlled hostiles.
+An exploration of a simultaneous-turn tactics game on a grid, drawn in an isometric view, played in a browser. Players each control one character, plan a turn of 8 steps at the same time, and all plans resolve together step by step. The first playable is a combat harness: two maps, rooms of up to four squads joined by link, and two kinds of computer-controlled hostiles.
 
 `SPEC.md` is the source of truth for rules, constants, scope, and build order. Read it before any gameplay work. Section 11 lists what is out of scope; do not build those things. Section 10 gives the build order. Section 14 lists decisions that were made without asking the owner; add to it whenever you make one.
 
@@ -85,6 +85,8 @@ just deploy <sha>   # for GitHub Actions only, see "Deployment"
 ```
 
 `just bench` times a turn, a preview, a hostile's plan, and a squad's view (`SPEC.md` section 13.2 has the last numbers).
+
+`just sim` plays whole matches of bots on every core, without a room or the database, and prints as Markdown who won and what each gun did (`SPEC.md` section 8.6). Without arguments it explains itself. Match `n` of a run always has the seed `n`, so a run repeats exactly on the same rules and maps; name the commit of both when you quote numbers. For example `just sim --map office01 --a smg,smg,rifle --b shotgun,shotgun,shotgun`, with `--hostiles patrol,hunter` and `--matches 2000` if wanted.
 
 `just check` runs the checks listed under "Code quality", the cheap ones first, and stops at the first that fails. The audits need the network, and can fail without a change here when an advisory is published. The first run takes longer, because Dialyzer builds its cache.
 
