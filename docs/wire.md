@@ -171,7 +171,7 @@ View:
  visible: [tile]}
 ```
 
-`kind` is `"player"`, `"bot"`, `"sentry"`, `"patrol"`, or `"hunter"`. A sentry is drawn as a turret.
+`kind` is `"player"`, `"bot"`, `"patrol"`, or `"hunter"`.
 
 Terrains and objects share the `types`, which come from `priv/types.json`. A door is an object type, and its entry is that of a closed one. Every door is in `doors`, which says whether it is open; an open one is drawn flat.
 
@@ -226,14 +226,14 @@ A room records a match once, when it ends. `build` is the full git commit, from 
 `GET /demos` is a page with the last 100 matches. `GET /demos/:id` sends one as an attachment, `tactics-<id>-<map>-<date>.json`, or is a 404. Neither needs a session or a password.
 
 ```
-{format: 3,                 // the version of this shape
+{format: 4,                 // the version of this shape
  build: string,             // the full git commit, "dev" outside the image, or "unknown" for
                             // a match from before builds were recorded
  map: string,               // a file in priv/maps/ of that build, without its ending
  seed: int,
  outcome: "draw" | "a" | "b" | "hostile",
  constants: {name: int | gun_id | [object]},   // those of the rules, the guns as in config/config.exs
- roster: [{id, side: "a" | "b" | "hostile", kind: "player" | "bot" | "sentry" | "patrol" | "hunter",
+ roster: [{id, side: "a" | "b" | "c" | "d" | "hostile", kind: "player" | "bot" | "patrol" | "hunter",
           gun: gun_id}],
  turns: [{plans: {id: plan}, hash: string}]}   // the hash of the state after the turn
 ```
