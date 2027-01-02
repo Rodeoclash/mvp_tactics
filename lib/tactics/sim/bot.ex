@@ -9,10 +9,11 @@ defmodule Tactics.Sim.Bot do
   #   it could shoot there, and aims.
   # - Otherwise it goes with its squad: near to where the nearest player will be, or without a
   #   player the first bot, and aims a way that nobody else covers. The first bot of a squad without
-  #   a player leads it towards a goal.
+  #   a player leads it round the places where others may be.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Conduct
+  alias Tactics.Sim.Knowledge
   alias Tactics.Sim.Pathfinder
   alias Tactics.Sim.Percept
   alias Tactics.Sim.Planner
@@ -26,7 +27,10 @@ defmodule Tactics.Sim.Bot do
           # Where the last shot came from that the squad heard, until the bot forgets
           heard: Board.tile() | nil,
           # Turns since then
-          quiet: non_neg_integer
+          quiet: non_neg_integer,
+          # Where it leads the squad, and where it has led it in this round. Nothing for who follows
+          goal: Board.tile() | nil,
+          been: [Board.tile()]
         }
 
   @typedoc "Somebody of the squad who has planned the turn already"
@@ -40,21 +44,18 @@ defmodule Tactics.Sim.Bot do
         }
 
   @doc """
-  `before` are the players of the squad and then the bots that planned before this one. `goal` is
-  where to lead a squad that has no player.
+  `before` are the players of the squad and then the bots that planned before this one. `tour` has
+  the places to lead a squad to that has no player.
   """
-  @spec plan(Percept.t(), memory | nil, before :: [mate], goal :: Board.tile() | nil) :: {Planner.run(), memory}
-  def plan(percept, memory, before, goal) do
-    memory = recall(percept, memory || %{heard: nil, quiet: 0})
+  @spec plan(Percept.t(), memory | nil, before :: [mate], tour :: Knowledge.tour() | nil) :: {Planner.run(), memory}
+  def plan(percept, memory, before, tour) do
+    memory = recall(percept, memory || %{heard: nil, quiet: 0, goal: nil, been: []})
 
-    run =
-      case {in_reach(percept), last_known(percept, memory)} do
-        {nil, nil} -> go_along(percept, before, goal)
-        {nil, tile} -> approach(percept, tile, before)
-        {tile, _} -> Conduct.watch(percept, tile)
-      end
-
-    {run, memory}
+    case {in_reach(percept), last_known(percept, memory)} do
+      {nil, nil} -> go_along(percept, memory, before, tour)
+      {nil, tile} -> {approach(percept, tile, before), memory}
+      {tile, _} -> {Conduct.watch(percept, tile), memory}
+    end
   end
 
   # A shot counts only if the squad sees nobody.
@@ -67,7 +68,7 @@ defmodule Tactics.Sim.Bot do
 
       heard != [] ->
         %{tile: tile} = Enum.min_by(heard, &{-&1.step, Board.distance_squared(self.tile, &1.tile), &1.tile})
-        %{heard: tile, quiet: 0}
+        %{memory | heard: tile, quiet: 0}
 
       memory.heard != nil and memory.quiet + 1 < constants.hostile_forget_turns ->
         %{memory | quiet: memory.quiet + 1}
@@ -170,23 +171,67 @@ defmodule Tactics.Sim.Bot do
       else: [tile | until_clear(rest, percept, target, open)]
   end
 
-  defp go_along(percept, before, goal) do
+  defp go_along(percept, memory, before, tour) do
     players = Enum.filter(before, &(&1.kind == :player))
 
     case nearest_one(players, percept.self) || List.first(before) do
-      nil -> lead(percept, goal)
-      leader -> look_around(percept, way_near(percept, leader.run, before), before)
+      nil -> lead(percept, memory, tour)
+      leader -> {look_around(percept, way_near(percept, leader.run, before), before), memory}
     end
   end
 
-  # As far as a move goes, and aims along the way that is left. Once it is there it stays.
-  defp lead(percept, nil), do: look_around(percept, [], [])
+  # As far as a move goes, and aims along the way that is left.
+  defp lead(percept, memory, tour) do
+    case next_way(percept, memory, tour, :first_round) do
+      {[], memory} -> {look_around(percept, [], []), memory}
+      {path, memory} -> {Conduct.go(percept, path, &along(percept, path, &1)), memory}
+    end
+  end
 
-  defp lead(percept, goal) do
-    case Planner.path(percept, percept.open, percept.self.tile, goal) do
-      {:ok, [_ | _] = path} -> Conduct.go(percept, path, &along(percept, path, &1))
-      {:ok, []} -> look_around(percept, [], [])
-      {:error, :no_path} -> look_around(percept, [], [])
+  # To the goal, or to the next one if it has got there. After the last one the round begins again.
+  # Empty only if all of them can be seen from here.
+  defp next_way(percept, memory, tour, round) do
+    on_its_way? = memory.goal != nil and memory.goal in [tour.other, tour.own | tour.posts]
+    goal = if on_its_way?, do: memory.goal, else: next_goal(percept, memory, tour)
+
+    case {goal, round} do
+      {nil, :first_round} ->
+        next_way(percept, %{memory | goal: nil, been: []}, tour, :second_round)
+
+      {nil, :second_round} ->
+        {[], %{memory | goal: nil, been: []}}
+
+      _ ->
+        case way_to(percept, goal) do
+          [] -> next_way(percept, %{memory | goal: nil, been: [goal | memory.been]}, tour, round)
+          path -> {path, %{memory | goal: goal}}
+        end
+    end
+  end
+
+  # The start of the other squad, then the posts, the nearest first, and then its own start.
+  defp next_goal(percept, memory, tour) do
+    posts = tour.posts -- memory.been
+
+    cond do
+      tour.other != nil and tour.other not in memory.been -> tour.other
+      posts != [] -> Enum.min_by(posts, &{Board.distance_squared(percept.self.tile, &1), &1})
+      tour.own not in memory.been -> tour.own
+      true -> nil
+    end
+  end
+
+  # Empty if it has got there, for which it is enough to see the tile, or if there is no way.
+  defp way_to(percept, goal) do
+    %{self: %{tile: tile}, board: board, open: open, constants: constants} = percept
+
+    if Board.within?(tile, goal, @near) or Board.sees?(board, open, tile, goal, constants.sight_range) do
+      []
+    else
+      case Planner.path(percept, open, tile, goal) do
+        {:ok, path} -> path
+        {:error, :no_path} -> []
+      end
     end
   end
 

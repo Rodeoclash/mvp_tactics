@@ -5,6 +5,7 @@ import {
   EdgesGeometry,
   type Group,
   Mesh,
+  MeshBasicMaterial,
   Vector3,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -14,6 +15,7 @@ import type { GameMap, TileType } from "./wire";
 /** In tiles. Of the wall of a cubicle, and of the rail on top of it. */
 const THIN = 0.14;
 const RAIL = { wide: 0.22, high: 0.08 };
+const PAINT = new MeshBasicMaterial();
 
 /** To the right, down, to the left, and up: a quarter turn each. */
 const SIDES = [
@@ -63,7 +65,13 @@ export class Furniture {
     for (const name of missing) this.models.set(name, null);
     const loads = [...missing].map(async (name) => {
       const url = `/models/office/${name}.glb`;
-      const { scene } = await new GLTFLoader().loadAsync(url);
+      const loader = new GLTFLoader();
+      // The type gives the colour, so the textures of the file are not even unpacked.
+      loader.register(() => ({
+        name: "plain",
+        loadMaterial: async () => PAINT,
+      }));
+      const { scene } = await loader.loadAsync(url);
       this.models.set(name, shapeOf(fitted(scene)));
     });
     // The boxes stay for those that did not come.

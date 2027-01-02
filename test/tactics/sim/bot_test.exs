@@ -5,7 +5,6 @@ defmodule Tactics.Sim.BotTest do
 
   alias Tactics.Sim
   alias Tactics.Sim.Board
-  alias Tactics.Sim.Knowledge
   alias Tactics.Sim.Pathfinder
 
   @tough [constants: [health: 100_000]]
@@ -130,19 +129,42 @@ defmodule Tactics.Sim.BotTest do
       end
     end
 
-    test "goes for the post of a hostile if there is no other squad, and for the next once it has seen that one dead" do
+    test "goes for the posts if there is no other squad, but for those whose hostile it has seen dead" do
       rows = ["..........", ".1........", "2.....3...", "####.#####", "####.#####", ".........4"]
       people = %{1 => :a, 2 => {:bot, :a}, 3 => :sentry, 4 => :sentry}
       state = start(rows, people, constants: [sight_range: 2])
       state = put_in(state.characters[1].health, 0)
-      assert Knowledge.goal(state, :a) == {6, 2}
       assert %{2 => %{preview: %{end: %{tile: [6, 2]}}}} = Sim.bot_plans(state, :a, %{}, %{})
 
       state = put_in(state.knowledge[:a].bodies, %{3 => {6, 2}})
-      assert Knowledge.goal(state, :a) == {9, 5}
+      assert %{2 => %{preview: %{end: %{tile: [5, 5]}}}} = Sim.bot_plans(state, :a, %{}, %{})
       state = put_in(state.knowledge[:a].bodies, %{3 => {6, 2}, 4 => {9, 5}})
-      assert Knowledge.goal(state, :a) == nil
+      # What is left is its own start, where it is.
       assert %{2 => %{preview: %{move: nil}}} = Sim.bot_plans(state, :a, %{}, %{})
+    end
+
+    test "moves on from the other start when it finds nobody, round the posts and back to its own" do
+      {:ok, state} = Sim.new(constants(), office01(), 1, squads([{1, :a, :player}, {2, :b, :bot}]))
+      [there, home] = for side <- [:a, :b], do: hd(state.board.starts[side]).tile
+      # Nobody is left to be found.
+      state = put_in(state.characters[1].health, 0)
+      state = put_in(state.characters[2].tile, there)
+
+      assert [first | _] = turns = play_turns(state, List.duplicate(%{}, 30))
+      assert {%{2 => {tiles, _}}, _} = first
+      assert tiles > 0
+
+      # It never stands still, and gets to every post, and home.
+      assert Enum.all?(turns, &match?({%{2 => {tiles, _}}, _} when tiles > 0, &1))
+
+      been_to? = fn place ->
+        Enum.any?(turns, fn {_, %{board: board, open: open} = state} ->
+          tile = state.characters[2].tile
+          Board.within?(tile, place, 2) or Board.sees?(board, open, tile, place, 18)
+        end)
+      end
+
+      assert Enum.reject([home | Enum.map(state.board.posts, & &1.tile)], been_to?) == []
     end
   end
 

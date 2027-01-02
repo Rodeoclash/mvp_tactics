@@ -405,12 +405,12 @@ defmodule Tactics.Sim do
             mate(percept, run)
           end
 
-        goal = if players == [], do: Knowledge.goal(state, side)
+        tour = if players == [], do: Knowledge.tour(state, side)
 
         {planned, _} =
           Enum.map_reduce(bots, ahead, fn %{id: id}, before ->
             percept = Knowledge.percept(state, id)
-            {run, memory} = Bot.plan(percept, memories[id], before, goal)
+            {run, memory} = Bot.plan(percept, memories[id], before, tour)
             planned = %{plan: run.plan, preview: Planner.preview(percept, run), memory: memory}
             {{id, planned}, before ++ [mate(percept, run)]}
           end)

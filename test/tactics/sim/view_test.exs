@@ -398,10 +398,12 @@ defmodule Tactics.Sim.ViewTest do
     )
   end
 
-  # A squad without a player is told where hostiles had their posts, see `Knowledge.goal/2`.
+  # A squad without a player knows whose post it has cleared, see `Knowledge.tour/2`.
   defp scramble_characters(state, characters, doors, observer) when observer in [:a, :b] do
+    bodies = state.knowledge[observer].bodies
+
     Map.new(scrambled(state, characters, doors, observer), fn {id, character} ->
-      {id, %{character | post: characters[id].post}}
+      {id, if(is_map_key(bodies, id), do: %{character | post: characters[id].post}, else: character)}
     end)
   end
 

@@ -37,6 +37,7 @@ defmodule Tactics.Sim.Knowledge do
           bodies: %{id => Board.tile()}
         }
   @type t :: %{observer => known}
+  @type tour :: %{other: Board.tile() | nil, posts: [Board.tile()], own: Board.tile()}
 
   def observer(%{side: :hostile, id: id}), do: id
   def observer(%{side: side}), do: side
@@ -182,29 +183,25 @@ defmodule Tactics.Sim.Knowledge do
   end
 
   @doc """
-  Where a squad without a player goes: the start of the other squad, or if there is none the post
-  of a hostile, the nearest to its own start. Whoever the squad knows to be dead does not count. It
-  is nil if nobody is left.
+  The places that a squad without a player goes round: the start of the other squad if there is one,
+  the posts of the map but for those whose hostile the squad knows to be dead, and its own start.
 
-  This is the one thing that bots get which their squad has not seen. It says where others began,
-  and nothing of where they are.
+  All of it follows from the map, which everybody has, and from what the squad has seen. Which posts
+  were taken at all it is not told.
   """
-  @spec goal(state :: map, side :: :a | :b) :: Board.tile() | nil
-  def goal(state, side) do
+  @spec tour(state :: map, side :: :a | :b) :: tour
+  def tour(state, side) do
     %{board: board, characters: characters, knowledge: knowledge} = state
     bodies = Map.fetch!(knowledge, side).bodies
-    enemies = for {id, enemy} <- characters, enemy.side != side, not is_map_key(bodies, id), do: enemy
     other = if side == :a, do: :b, else: :a
+    other? = Enum.any?(characters, fn {_, character} -> character.side == other end)
+    cleared = for {id, _} <- bodies, %{post: %{tile: tile}} <- [characters[id]], do: tile
 
-    if Enum.any?(enemies, &(&1.side == other)) do
-      hd(board.starts[other]).tile
-    else
-      home = hd(board.starts[side]).tile
-
-      enemies
-      |> Enum.map(& &1.post.tile)
-      |> Enum.min_by(&{Board.distance_squared(home, &1), &1}, fn -> nil end)
-    end
+    %{
+      other: if(other?, do: hd(board.starts[other]).tile),
+      posts: Enum.map(board.posts, & &1.tile) -- cleared,
+      own: hd(board.starts[side]).tile
+    }
   end
 
   @doc "All that a character may plan from: what its observer knows, and nothing else."

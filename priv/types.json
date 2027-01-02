@@ -1,23 +1,23 @@
 {
   "terrains": {
     "floor": { "height": 0, "colour": "#59606c", "model": null, "walk": true, "see": true, "cover": false },
-    "marble": { "height": 0, "colour": "#3c3e44", "model": null, "walk": true, "see": true, "cover": false },
-    "carpet": { "height": 0, "colour": "#2b2c31", "model": null, "walk": true, "see": true, "cover": false },
-    "server_floor": { "height": 0, "colour": "#222a32", "model": null, "walk": true, "see": true, "cover": false }
+    "marble": { "height": 0, "colour": "#42444b", "model": null, "walk": true, "see": true, "cover": false },
+    "carpet": { "height": 0, "colour": "#303137", "model": null, "walk": true, "see": true, "cover": false },
+    "server_floor": { "height": 0, "colour": "#26303a", "model": null, "walk": true, "see": true, "cover": false }
   },
   "objects": {
     "wall": { "height": 4, "colour": "#8d96a5", "model": null, "walk": false, "see": false, "cover": false },
     "low_cover": { "height": 2, "colour": "#7fa37a", "model": null, "walk": false, "see": true, "cover": true },
     "door": { "height": 4, "colour": "#c98a4b", "model": null, "walk": true, "see": false, "cover": false, "opens": true },
-    "office_wall": { "height": 4, "colour": "#54565d", "model": null, "walk": false, "see": false, "cover": false },
+    "office_wall": { "height": 4, "colour": "#5c5e66", "model": null, "walk": false, "see": false, "cover": false },
     "office_door": { "height": 4, "colour": "#e39a1f", "model": null, "walk": true, "see": false, "cover": false, "opens": true },
     "glass": { "height": 4, "colour": "#cdbb94", "model": "glass", "walk": false, "see": true, "cover": false, "breaks": true },
     "desk": { "height": 2, "colour": "#8f6c35", "model": "desk", "walk": false, "see": true, "cover": true },
     "counter": { "height": 2, "colour": "#a8741f", "model": "counter", "walk": false, "see": true, "cover": true },
     "sofa": { "height": 2, "colour": "#9a6c26", "model": "sofa", "walk": false, "see": true, "cover": true },
     "partition": { "height": 2, "colour": "#7d6137", "model": "partition", "walk": false, "see": true, "cover": true },
-    "cabinet": { "height": 4, "colour": "#62646c", "model": "cabinet", "walk": false, "see": false, "cover": false },
-    "pillar": { "height": 4, "colour": "#6c6e76", "model": "pillar", "walk": false, "see": false, "cover": false },
+    "cabinet": { "height": 4, "colour": "#686a73", "model": "cabinet", "walk": false, "see": false, "cover": false },
+    "pillar": { "height": 4, "colour": "#73757e", "model": "pillar", "walk": false, "see": false, "cover": false },
     "server_rack": { "height": 4, "colour": "#4a5561", "model": "server_rack", "walk": false, "see": false, "cover": false }
   }
 }

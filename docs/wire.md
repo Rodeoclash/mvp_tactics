@@ -23,7 +23,7 @@ Actions:
 | `{:side, :a \| :b}` | lobby | `:ok`, or `{:error, :full}` |
 | `{:gun, gun_id}` | lobby | `:ok`, or `{:error, :no_such_gun}`. Nobody's Ready is taken back |
 | `{:map, map_id}` | lobby | `:ok`, or `{:error, :no_such_map}`. Everyone's Ready is taken back |
-| `{:name, name}` | lobby | `:ok`. The name is trimmed and cut like the one given to `join/4` |
+| `{:name, name}` | lobby | `:ok`. The name is trimmed and cut like the one given to `join/4`. A blank one keeps the old name |
 | `{:ready, boolean}` | lobby: ready to start. Planning: the plan is locked in | `:ok` |
 | `{:add_hostile, :sentry \| :patrol \| :hunter}` | lobby | `:ok`, or `{:error, :full}` |
 | `{:remove_hostile, char_id}` | lobby | `:ok` |
@@ -196,12 +196,13 @@ Step view, one for each step of an action phase:
 ```
 
 - `enemies.from` is the tile of the step before, or null if the enemy was not seen then: do not animate from it.
-- In `shots`, `from`, `shooter`, and `gun` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only.
+- In `shots`, `from`, `shooter`, and `gun` are null if that end was not seen, and so are `to`, `target`, and `hit`. `pct` is there for the squad's own shots only. It is 0 for one that breaks a pane, because nothing is rolled.
 - An enemy who dies in a step is still listed in it, with health 0.
 - Sight works one way: an enemy who sees the squad from behind is in nothing that the squad is sent. If it shoots, the squad gets the end that lands, with `from`, `shooter`, and `gun` null. If the squad hears that shot, its tile is in `heard` all the same: hearing is a second way to learn it, and says nothing of where the shot went.
 - In a preview's `steps`, `cone.from_step` and the gun's `arm` say when a planned cone is armed; the hook fills the outline from them. `progress` is for cones that are up already.
 - A pane is an object type with `breaks: true`. A whole one is drawn by its type; a broken one is open floor. The model ids of the office are `desk`, `counter`, `sofa`, `partition`, `cabinet`, `pillar`, `server_rack`, and `glass`; a type with a model that the client does not have is drawn as a box of its height and colour.
 - In a preview, `end.chances` has 0 for a tile behind a whole pane.
+- A squad knows a pane as it last saw it. It also knows each one that it broke itself, even if the tile of the pane is not in its sight.
 
 ## 4. `Tactics.Matches`, called by a room and by the demos page
 
