@@ -172,14 +172,15 @@ defmodule Tactics.Sim.Bot do
     end
   end
 
-  # As far as a move goes, and aims along the way that is left.
+  # As far as a move goes, and aims along the way that is left. Once it is there it stays.
   defp lead(percept, goal) do
     case goal && Planner.path(percept, percept.open, percept.self.tile, goal) do
       {:ok, [_ | _] = path} ->
         Conduct.go(percept, path, fn walked ->
-          next = Enum.at(path, length(walked.path))
-          facing = if next, do: Board.direction(walked.tile, next), else: walked.facing
-          Board.ahead(percept.board, walked.tile, facing, percept.gun.range)
+          case Enum.at(path, length(walked.path)) do
+            nil -> widest_view(percept, walked, [])
+            next -> Board.ahead(percept.board, walked.tile, Board.direction(walked.tile, next), percept.gun.range)
+          end
         end)
 
       _ ->
@@ -231,26 +232,30 @@ defmodule Tactics.Sim.Bot do
   # Goes along a path, and aims the way in which its cone covers most that no other cone covers.
   # Who stays keeps its cone as long as nobody else covers that way.
   defp look_around(percept, path, before) do
-    %{self: self, board: board, gun: gun} = percept
+    %{self: self} = percept
     cones = for %{run: %{cone: %{} = cone}} = mate <- before, do: {mate.gun, mate.run.tile, cone.target}
 
-    if path == [] and self.cone != nil and not watched?(cones, self.tile, self.cone.target) do
-      Conduct.keep(percept)
-    else
-      Conduct.go(percept, path, fn walked ->
-        targets =
-          for direction <- Board.directions(),
-              target = Board.ahead(board, walked.tile, direction, gun.range),
-              target != nil,
-              do: target
+    if path == [] and self.cone != nil and not watched?(cones, self.tile, self.cone.target),
+      do: Conduct.keep(percept),
+      else: Conduct.go(percept, path, &widest_view(percept, &1, cones))
+  end
 
-        targets
-        |> Enum.reject(&watched?(cones, walked.tile, &1))
-        # With a cone every way there is nothing left to choose by but the view.
-        |> then(&if(&1 == [], do: targets, else: &1))
-        |> Enum.max_by(&new_tiles(percept, walked, &1, cones), fn -> nil end)
-      end)
-    end
+  # Of the 8 ways, apart from those that cones point already, the one in which a cone would cover
+  # most that is new.
+  defp widest_view(percept, walked, cones) do
+    %{board: board, gun: gun} = percept
+
+    targets =
+      for direction <- Board.directions(),
+          target = Board.ahead(board, walked.tile, direction, gun.range),
+          target != nil,
+          do: target
+
+    targets
+    |> Enum.reject(&watched?(cones, walked.tile, &1))
+    # With a cone every way there is nothing left to choose by but the view.
+    |> then(&if(&1 == [], do: targets, else: &1))
+    |> Enum.max_by(&new_tiles(percept, walked, &1, cones), fn -> nil end)
   end
 
   # Whether a cone points the way from one tile to another, wherever its owner stands.
