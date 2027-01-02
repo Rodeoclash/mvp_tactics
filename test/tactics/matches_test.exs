@@ -1,15 +1,16 @@
 defmodule Tactics.MatchesTest do
   use Tactics.DataCase, async: true
 
-  import Tactics.SimHelpers, only: [constants: 0, full_roster: 0, random_plans: 2, yard01: 0]
+  import Tactics.SimHelpers, only: [constants: 0, full_roster: 0, random_plans: 2, office01: 0, yard01: 0]
 
   alias Tactics.Matches
   alias Tactics.Matches.Match
   alias Tactics.Sim
 
-  defp played(turns) do
+  defp played(turns, name \\ "yard01") do
+    map = Map.fetch!(%{"yard01" => yard01(), "office01" => office01()}, name)
     :rand.seed(:exsss, 7)
-    {:ok, state} = Sim.new(constants(), yard01(), 42, full_roster())
+    {:ok, state} = Sim.new(constants(), map, 42, full_roster())
 
     {turns, _} =
       Enum.map_reduce(1..turns, {state, %{}}, fn _, {state, memories} ->
@@ -21,7 +22,7 @@ defmodule Tactics.MatchesTest do
     %{
       build: "0123456789abcdef0123456789abcdef01234567",
       constants: constants(),
-      map: "yard01",
+      map: name,
       seed: 42,
       roster: full_roster(),
       turns: turns,
@@ -43,6 +44,26 @@ defmodule Tactics.MatchesTest do
     {:ok, state} = Sim.new(fetched.constants, yard01(), fetched.seed, fetched.roster)
     states = Enum.scan(fetched.turns, state, fn %{plans: plans}, state -> Sim.resolve(state, plans).state end)
     assert Enum.any?(states, fn state -> Enum.any?([:a, :b], &(Sim.view(state, &1).heard != [])) end)
+  end
+
+  test "a match in the office plays again the same, with the glass that broke in it" do
+    record = played(12, "office01")
+    {:ok, id} = Matches.record(record)
+    {:ok, %{json: json}} = Matches.fetch_demo(id)
+    replayed = Matches.read_demo!(json)
+    assert replayed.map == "office01"
+    assert :ok = Matches.verify(replayed)
+
+    # Panes broke, bots walked, and shots were heard without the shooter being seen.
+    {:ok, state} = Sim.new(replayed.constants, office01(), replayed.seed, replayed.roster)
+    states = Enum.scan(replayed.turns, state, fn %{plans: plans}, state -> Sim.resolve(state, plans).state end)
+    last = List.last(states)
+    assert Enum.any?(office01().panes, &(&1 in last.open))
+    assert Enum.any?(replayed.turns, &(&1.plans[4]["move"] != []))
+    assert Enum.any?(states, fn state -> Sim.view(state, :a).heard != [] end)
+
+    # A pane is part of the state, and so of its hash.
+    assert Sim.hash(last) != Sim.hash(%{last | open: MapSet.difference(last.open, MapSet.new(office01().panes))})
   end
 
   test "a demo has all of the record, and plays again the same" do

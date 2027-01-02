@@ -113,7 +113,7 @@ defmodule Tactics.Sim.MovementTest do
       assert [[0, 0], [1, 0], [2, 0] | _] = tiles(trace, 1)
       assert hd(trace).moves[1] == %{path: [], opened: {1, 0}, stopped: false}
       assert ["open", "move", "move", "arm" | _] = actions(trace, 1)
-      assert MapSet.member?(play(state).doors, {1, 0})
+      assert MapSet.member?(play(state).open, {1, 0})
     end
 
     test "opening one turns the character to it" do
@@ -126,7 +126,7 @@ defmodule Tactics.Sim.MovementTest do
       assert preview!(state, 1, [5, 0]).move.steps == 6
       plans = %{1 => plan!(state, 1, [5, 0], [6, 0])}
       # It opened out of sight.
-      %{trace: trace} = Sim.resolve(%{state | doors: MapSet.new([{3, 0}])}, plans)
+      %{trace: trace} = Sim.resolve(%{state | open: MapSet.new([{3, 0}])}, plans)
       assert actions(trace, 1) == ~w(move move move move move arm armed armed)
     end
 
@@ -134,7 +134,7 @@ defmodule Tactics.Sim.MovementTest do
       state = start(["1+2"], @people)
       %{state: state, trace: trace} = Sim.resolve(state, %{1 => way([@east]), 2 => way([@west])})
       assert [%{1 => "open", 2 => "open"}, %{1 => "move", 2 => "move"} | _] = Enum.map(trace, & &1.actions)
-      assert MapSet.member?(state.doors, {1, 0})
+      assert MapSet.member?(state.open, {1, 0})
       assert {tile(state, 1), tile(state, 2)} == {[0, 0], [2, 0]}
     end
   end

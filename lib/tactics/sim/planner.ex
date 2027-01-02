@@ -13,7 +13,7 @@ defmodule Tactics.Sim.Planner do
   @type walked :: %{
           tile: Board.tile(),
           facing: Board.direction(),
-          doors: Board.open(),
+          open: Board.open(),
           steps: [step],
           path: [Board.tile()],
           # A direction for each tile that the character goes for
@@ -23,7 +23,7 @@ defmodule Tactics.Sim.Planner do
         }
   @type run :: %{
           plan: Plan.t(),
-          # `path` has the tiles entered, and `steps` counts those for doors too
+          # `path` has the tiles entered, and `steps` counts those that open doors too
           move: %{path: [Board.tile()], steps: pos_integer, complete: boolean} | nil,
           # One for every step of the turn, as it is after it
           steps: [step],
@@ -33,7 +33,7 @@ defmodule Tactics.Sim.Planner do
           # Where and how the turn ends
           tile: Board.tile(),
           facing: Board.direction(),
-          doors: Board.open()
+          open: Board.open()
         }
 
   @doc "The plan for a draft. One with a move and no aim aims ahead."
@@ -57,8 +57,8 @@ defmodule Tactics.Sim.Planner do
   # Where one stands already is no move.
   defp find_way(percept, target) do
     with {:ok, tile} <- parse_tile(percept, target) do
-      if Board.walkable?(percept.board, tile),
-        do: path(percept, percept.doors, percept.self.tile, tile),
+      if Board.walkable?(percept.board, percept.open, tile),
+        do: path(percept, percept.open, percept.self.tile, tile),
         else: {:error, :not_walkable}
     end
   end
@@ -72,8 +72,8 @@ defmodule Tactics.Sim.Planner do
   """
   @spec walk(Percept.t(), [Board.tile()], tile_limit :: pos_integer | :infinity) :: walked
   def walk(percept, path, tile_limit \\ :infinity) do
-    %{constants: constants, self: self, doors: doors} = percept
-    start = %{tile: self.tile, facing: self.facing, doors: doors, steps: [], path: [], way: [], goal: List.last(path)}
+    %{constants: constants, self: self, open: open} = percept
+    start = %{tile: self.tile, facing: self.facing, open: open, steps: [], path: [], way: [], goal: List.last(path)}
     walk_on(path, percept, start, min(constants.move_max, tile_limit))
   end
 
@@ -93,7 +93,7 @@ defmodule Tactics.Sim.Planner do
       cone: cone,
       tile: run.tile,
       facing: run.facing,
-      doors: run.doors
+      open: run.open
     }
   end
 
@@ -115,9 +115,9 @@ defmodule Tactics.Sim.Planner do
   stands in the only way may well be gone by then, so that one leads through.
   """
   @spec path(Percept.t(), Board.open(), Board.tile(), Board.tile()) :: {:ok, [Board.tile()]} | {:error, :no_path}
-  def path(percept, doors, from, to) do
-    with :error <- Pathfinder.path(percept.board, doors, percept.occupied, from, to),
-         :error <- Pathfinder.path(percept.board, doors, MapSet.new(), from, to) do
+  def path(percept, open, from, to) do
+    with :error <- Pathfinder.path(percept.board, open, percept.occupied, from, to),
+         :error <- Pathfinder.path(percept.board, open, MapSet.new(), from, to) do
       {:error, :no_path}
     end
   end
@@ -132,8 +132,8 @@ defmodule Tactics.Sim.Planner do
       length(run.steps) == percept.constants.steps_per_turn ->
         run
 
-      Board.closed_door?(percept.board, run.doors, tile) ->
-        run = put_step(%{run | facing: facing, doors: MapSet.put(run.doors, tile)}, "open")
+      Board.closed_door?(percept.board, run.open, tile) ->
+        run = put_step(%{run | facing: facing, open: MapSet.put(run.open, tile)}, "open")
         # A plan that can only open it says so by going for its tile all the same.
         if length(run.steps) == percept.constants.steps_per_turn,
           do: %{run | way: [facing | run.way]},
@@ -198,7 +198,7 @@ defmodule Tactics.Sim.Planner do
   def preview(percept, run) do
     %{constants: constants, board: board, self: self, gun: gun} = percept
     %{move: move, cone: cone} = run
-    tiles = if cone, do: Rules.cone_tiles(constants, board, run.doors, gun, run.tile, cone.target), else: []
+    tiles = if cone, do: Rules.cone_tiles(constants, board, run.open, gun, run.tile, cone.target), else: []
 
     %{
       start: %{tile: to_list(self.tile), facing: to_list(self.facing)},
@@ -221,10 +221,11 @@ defmodule Tactics.Sim.Planner do
       end: %{
         tile: to_list(run.tile),
         facing: to_list(run.facing),
-        sees: constants |> Rules.tiles_in_sight(board, run.doors, run) |> Enum.map(&to_list/1),
+        sees: constants |> Rules.tiles_in_sight(board, run.open, run) |> Enum.map(&to_list/1),
         chances:
           for {x, y} = tile <- tiles do
-            [x, y, Rules.hit_chance(constants, board, gun, run.tile, tile, false)]
+            stopped? = Board.pane(board, run.open, run.tile, tile) != nil
+            [x, y, if(stopped?, do: 0, else: Rules.hit_chance(constants, board, gun, run.tile, tile, false))]
           end
       }
     }

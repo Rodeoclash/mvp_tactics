@@ -95,6 +95,47 @@ defmodule Tactics.RoomsTest do
       assert {:error, :not_now} = act(room, "ann", {:gun, "smg"})
     end
 
+    test "lets anybody pick one of the maps, which takes back Ready, and plays that one" do
+      room = room(max_turns: 1)
+      {_, [lobby: lobby]} = connect(room, "ann")
+      assert %{map: "yard01", maps: [%{id: "yard01", name: "Yard"}, %{id: "office01", name: "Office"}]} = lobby
+      connect(room, "bob")
+      for token <- ["ann", "bob"], do: :ok = act(room, token, {:side, :a})
+      :ok = act(room, "ann", {:add_hostile, :sentry})
+      :ok = act(room, "bob", {:ready, true})
+
+      for map <- ["../types", "yard02", nil], do: assert({:error, :no_such_map} = act(room, "ann", {:map, map}))
+      assert :ok = act(room, "ann", {:map, "office01"})
+      assert_receive {"bob", :lobby, %{map: "office01", players: [_, %{ready: false}]}}
+
+      for token <- ["ann", "bob"], do: :ok = act(room, token, {:ready, true})
+      assert_receive {"ann", :planning, %{view: %{map: map, glass: [_ | _]}}}
+      assert map.levels == Sim.view(office_state(), :a).map.levels
+      assert {:error, :not_now} = act(room, "ann", {:map, "yard01"})
+
+      for token <- ["ann", "bob"], do: :ok = act(room, token, {:ready, true})
+      assert_receive {"ann", :ended, _}
+      assert %Match{id: id, map: "office01"} = Repo.one!(Match)
+      assert {:ok, record} = Matches.fetch(id)
+      assert :ok = Matches.verify(record)
+      # The room keeps its map.
+      assert_receive {"ann", :lobby, %{map: "office01", last_outcome: :draw}}
+    end
+
+    test "takes a new name, trimmed and cut, and keeps the old one for a blank" do
+      room = room()
+      connect(room, "ann")
+      assert :ok = act(room, "ann", {:name, "  Annabel the Second of Her Name "})
+      assert_receive {"ann", :lobby, %{players: [%{name: "Annabel the Second o"}]}}
+      assert :ok = act(room, "ann", {:name, "   "})
+      assert_receive {"ann", :lobby, %{players: [%{name: "Annabel the Second o"}]}}
+
+      :ok = act(room, "ann", {:side, :a})
+      :ok = act(room, "ann", {:add_hostile, :sentry})
+      :ok = act(room, "ann", {:ready, true})
+      assert {:error, :not_now} = act(room, "ann", {:name, "Bea"})
+    end
+
     test "starts when everybody is ready and two sides have somebody" do
       room = room()
       connect(room, "ann")
@@ -241,11 +282,45 @@ defmodule Tactics.RoomsTest do
       assert :ok = Matches.verify(record)
     end
 
+    test "has them plan anew with every draft of their player, and tells their squad alone" do
+      room = room(playback_step_ms: @long)
+      start_match(room, [{"ann", :a}, {"bea", :a}, {"bob", :b}], [:patrol], [:a, :b])
+      assert_receive {"ann", :planning, %{you: 1, team: [_, %{id: 3, preview: first}]}}
+
+      assert {:ok, _} = act(room, "ann", {:probe, draft([5, 15])})
+      refute_received {_, :team_draft, _}
+
+      assert {:ok, %{end: %{tile: [5, 15]}}} = act(room, "ann", {:draft, draft([5, 15])})
+      # The player whose draft it was gets it too.
+      for token <- ["ann", "bea"] do
+        assert_receive {^token, :team_draft, %{id: 3, preview: preview}}
+        assert preview != first
+      end
+
+      assert {:ok, _} = act(room, "ann", {:draft, draft([5, 7])})
+      assert_receive {"ann", :team_draft, %{id: 3, preview: last}}
+      refute_received {"bob", :team_draft, _}
+
+      # A page that is opened now has the same.
+      assert {_, [planning: %{team: [_, %{id: 3, preview: ^last}]}]} = connect(room, "ann")
+
+      for token <- ["ann", "bea", "bob"], do: :ok = act(room, token, {:ready, true})
+      assert_receive {"ann", :action, %{steps: steps}}
+      assert %{own: [_, _, %{id: 3, tile: tile}]} = List.last(steps)
+      assert tile == last.end.tile
+    end
+
     test "plays on by itself once no player is alive" do
       room = room(max_turns: 3)
       start_match(room, [{"ann", :a}], [:sentry], [:a])
       assert_receive {"ann", :planning, %{turn: 1, alive: true}}
-      :sys.replace_state(room_pid(room), &put_in(&1.match.state.characters[1].health, 0))
+
+      :sys.replace_state(room_pid(room), fn room ->
+        # The others last until the end.
+        update_in(room.match.state.characters, fn characters ->
+          Map.new(characters, fn {id, character} -> {id, %{character | health: if(id == 1, do: 0, else: 100_000)}} end)
+        end)
+      end)
 
       :ok = act(room, "ann", {:ready, true})
       for turn <- 2..3, do: assert_receive({"ann", :planning, %{turn: ^turn, alive: false, team: [%{id: 2}]}})
@@ -349,6 +424,11 @@ defmodule Tactics.RoomsTest do
 
     assert ended == %{outcome: :draw, view: Sim.view(last, :a)}
     assert ids_told("ann") == [1, 2]
+  end
+
+  defp office_state do
+    {:ok, state} = Sim.new(constants(), Matches.load_map!("office01"), 1, [%{id: 1, side: :a, kind: :player, gun: "smg"}])
+    state
   end
 
   # Of whoever the smaller messages to a player name.

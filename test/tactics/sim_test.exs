@@ -31,6 +31,7 @@ defmodule Tactics.SimTest do
       assert Sim.load_map("{}", types) == {:error, :invalid_map}
       assert load.(%{"levels" => [["..", "."]]}) == {:error, :invalid_levels}
       assert load.(%{"levels" => map["levels"] ++ map["levels"]}) == {:error, :invalid_levels}
+      assert load.(%{"name" => nil}) == {:error, :invalid_map}
       assert load.(%{"levels" => [["?"]]}) == {:error, :unknown_tile}
       assert load.(%{"palette" => %{"." => %{"terrain" => "lava", "object" => nil}}}) == {:error, :invalid_palette}
       assert load.(%{"palette" => %{"." => %{"terrain" => "wall", "object" => nil}}}) == {:error, :invalid_palette}
@@ -49,6 +50,8 @@ defmodule Tactics.SimTest do
       assert load.(%{}) == {:error, :invalid_types}
       assert load.(put_in(types["objects"]["wall"]["colour"], "grey")) == {:error, :invalid_types}
       assert load.(put_in(types["objects"]["wall"]["see"], nil)) == {:error, :invalid_types}
+      assert load.(put_in(types["objects"]["glass"]["breaks"], "yes")) == {:error, :invalid_types}
+      assert load.(put_in(types["objects"]["desk"]["model"], "../desk")) == {:error, :invalid_types}
       assert load.(put_in(types["objects"]["floor"], types["terrains"]["floor"])) == {:error, :invalid_types}
     end
 
@@ -86,11 +89,12 @@ defmodule Tactics.SimTest do
       assert palette["."] == %{terrain: "floor", object: nil}
 
       for {_, type} <- types do
-        assert type |> Map.keys() |> Enum.sort() == [:colour, :cover, :height, :see, :walk]
+        assert type |> Map.keys() |> Enum.sort() == [:breaks, :colour, :cover, :height, :model, :see, :walk]
       end
 
-      assert Map.new(types, fn {id, type} -> {id, type.height} end) ==
-               %{"floor" => 0, "low_cover" => 2, "wall" => 4, "door" => 4}
+      heights = %{"floor" => 0, "low_cover" => 2, "wall" => 4, "door" => 4}
+      assert types |> Map.take(Map.keys(heights)) |> Map.new(fn {id, type} -> {id, type.height} end) == heights
+      assert %{walk: false, see: true, breaks: true, model: "glass"} = types["glass"]
     end
   end
 
@@ -191,7 +195,7 @@ defmodule Tactics.SimTest do
       assert %{path: [[1, 0]], steps: 2, complete: false} = preview!(state, 1, [5, 0]).move
       state = play(state, %{1 => plan})
       assert tile(state, 1) == [1, 0]
-      assert MapSet.member?(state.doors, {2, 0})
+      assert MapSet.member?(state.open, {2, 0})
     end
   end
 
@@ -468,20 +472,22 @@ defmodule Tactics.SimTest do
 
   describe "determinism" do
     test "the same seed and plans give the same hashes, also from plans that were stored" do
-      {hashes, record} = play_match(3, 12)
-      assert hashes == Enum.uniq(hashes)
-      assert {^hashes, _} = play_match(3, 12)
+      for map <- [yard01(), office01()] do
+        {hashes, record} = play_match(map, 3, 12)
+        assert hashes == Enum.uniq(hashes)
+        assert {^hashes, _} = play_match(map, 3, 12)
 
-      {:ok, state} = Sim.new(constants(), yard01(), 3, full_roster())
-      record = record |> Jason.encode!() |> Jason.decode!()
+        {:ok, state} = Sim.new(constants(), map, 3, full_roster())
+        record = record |> Jason.encode!() |> Jason.decode!()
 
-      {replayed, _} =
-        Enum.map_reduce(record, state, fn plans, state ->
-          state = play(state, Map.new(plans, fn {id, plan} -> {String.to_integer(id), plan} end))
-          {Sim.hash(state), state}
-        end)
+        {replayed, _} =
+          Enum.map_reduce(record, state, fn plans, state ->
+            state = play(state, Map.new(plans, fn {id, plan} -> {String.to_integer(id), plan} end))
+            {Sim.hash(state), state}
+          end)
 
-      assert replayed == hashes
+        assert replayed == hashes
+      end
     end
 
     test "the hash covers the generator" do
@@ -491,9 +497,9 @@ defmodule Tactics.SimTest do
     end
   end
 
-  defp play_match(seed, turns) do
+  defp play_match(map, seed, turns) do
     :rand.seed(:exsss, seed)
-    {:ok, state} = Sim.new(constants(), yard01(), seed, full_roster())
+    {:ok, state} = Sim.new(constants(), map, seed, full_roster())
 
     {played, _} =
       Enum.map_reduce(1..turns, {state, %{}}, fn _, {state, memories} ->

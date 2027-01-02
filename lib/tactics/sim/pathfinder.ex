@@ -20,6 +20,10 @@ defmodule Tactics.Sim.Pathfinder do
     if is_map_key(costs, from), do: {:ok, descend({board, open, &steps/1}, costs, from, to)}, else: :error
   end
 
+  @doc "How many steps it takes to get to a tile, from every tile that is no further away than `from`."
+  @spec costs(Board.t(), Board.open(), from :: Board.tile(), to :: Board.tile()) :: %{Board.tile() => non_neg_integer}
+  def costs(board, open, from, to), do: flood({board, open, MapSet.new(), from}, 0, [to], [], [], %{})
+
   @doc """
   The way with the fewest steps, where entering a tile of `exposed` counts as `extra` steps more.
   So it goes round them for as long as that is worth it.
@@ -152,7 +156,7 @@ defmodule Tactics.Sim.Pathfinder do
     for {dx, dy} <- Board.directions(),
         neighbour = {x - dx, y - dy},
         not is_map_key(costs, neighbour),
-        Board.walkable?(board, neighbour),
+        Board.walkable?(board, open, neighbour),
         not MapSet.member?(avoid, neighbour),
         Board.step(board, open, neighbour, {dx, dy}) != :blocked,
         do: neighbour

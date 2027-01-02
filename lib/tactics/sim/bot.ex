@@ -1,19 +1,25 @@
 defmodule Tactics.Sim.Bot do
   @moduledoc false
   # A bot on a squad. It plans from the percept of its squad, which is what a player in its
-  # place would plan from, and from its memory of a shot that the squad heard.
+  # place would plan from, from its memory of a shot that the squad heard, and from what those of
+  # the squad who plan before it are going to do: the players, and the bots with lower numbers.
   #
   # - With an enemy in sight that it could shoot at from where it stands, it stands and aims.
   # - With one that the squad knows of, or a shot that it heard, it goes towards that place until
   #   it could shoot there, and aims.
-  # - Otherwise it keeps near the nearest player of the squad and aims the way that one faces.
+  # - Otherwise it goes with its squad: near to where the nearest player will be, or without a
+  #   player the first bot, and aims a way that nobody else covers. The first bot of a squad without
+  #   a player leads it towards a goal.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Conduct
+  alias Tactics.Sim.Pathfinder
   alias Tactics.Sim.Percept
   alias Tactics.Sim.Planner
+  alias Tactics.Sim.Rules
+  alias Tactics.Sim.Traffic
 
-  # How far away from its player it stays.
+  # How far away from whom it follows it stays, in tiles.
   @near 2
 
   @type memory :: %{
@@ -23,14 +29,28 @@ defmodule Tactics.Sim.Bot do
           quiet: non_neg_integer
         }
 
-  @spec plan(Percept.t(), memory | nil) :: {Planner.run(), memory}
-  def plan(percept, memory) do
+  @typedoc "Somebody of the squad who has planned the turn already"
+  @type mate :: %{
+          id: pos_integer,
+          kind: :player | :bot,
+          # Where it stands now
+          tile: Board.tile(),
+          gun: Rules.gun(),
+          run: Planner.run()
+        }
+
+  @doc """
+  `before` are the players of the squad and then the bots that planned before this one. `goal` is
+  where to lead a squad that has no player.
+  """
+  @spec plan(Percept.t(), memory | nil, before :: [mate], goal :: Board.tile() | nil) :: {Planner.run(), memory}
+  def plan(percept, memory, before, goal) do
     memory = recall(percept, memory || %{heard: nil, quiet: 0})
 
     run =
       case {in_reach(percept), last_known(percept, memory)} do
-        {nil, nil} -> follow(percept)
-        {nil, tile} -> approach(percept, tile)
+        {nil, nil} -> go_along(percept, before, goal)
+        {nil, tile} -> approach(percept, tile, before)
         {tile, _} -> Conduct.watch(percept, tile)
       end
 
@@ -65,10 +85,10 @@ defmodule Tactics.Sim.Bot do
   # The nearest enemy whom it could shoot at if it turned. That the squad sees somebody is not
   # enough: there may be a wall between that one and the bot.
   defp in_reach(percept) do
-    %{self: self, board: board, doors: doors, gun: gun, enemies: enemies} = percept
+    %{self: self, board: board, open: open, gun: gun, enemies: enemies} = percept
 
     enemies
-    |> Enum.filter(&Board.sees?(board, doors, self.tile, &1.tile, gun.range))
+    |> Enum.filter(&Board.sees?(board, open, self.tile, &1.tile, gun.range))
     |> nearest(self)
   end
 
@@ -107,17 +127,26 @@ defmodule Tactics.Sim.Bot do
   end
 
   # To the first tile of the way from which it could shoot at the place. The last tile before it
-  # is always one.
-  defp approach(percept, target) do
-    %{self: self, board: board, doors: doors, gun: gun} = percept
+  # is always one. If that way gets in the way of somebody, to another tile from which it could.
+  defp approach(percept, target, before) do
+    %{self: self, board: board, open: open, gun: gun, occupied: occupied} = percept
+    shoots_from? = &Board.sees?(board, &1, &2, target, gun.range)
 
-    if Board.sees?(board, doors, self.tile, target, gun.range) do
+    if shoots_from?.(open, self.tile) do
       Conduct.watch(percept, target)
     else
-      case Planner.path(percept, doors, self.tile, target) do
+      ends = for mate <- before, into: occupied, do: mate.run.tile
+
+      case Planner.path(%{percept | occupied: ends}, open, self.tile, target) do
         {:ok, path} ->
-          way = until_clear(path, percept, target, doors)
-          Conduct.go(percept, way, &Conduct.towards(&1.tile, target, gun.range))
+          way = until_clear(path, percept, target, open)
+
+          clear? = before |> Traffic.new(percept.constants.steps_per_turn) |> Traffic.clear?(percept, way)
+          way = if clear?, do: way, else: way_round(percept, before, target, shoots_from?)
+
+          if way == [],
+            do: Conduct.watch(percept, target),
+            else: Conduct.go(percept, way, &Conduct.towards(&1.tile, target, gun.range))
 
         {:error, :no_path} ->
           Conduct.watch(percept, target)
@@ -126,45 +155,118 @@ defmodule Tactics.Sim.Bot do
   end
 
   # A door on the way is open once the bot has come to it.
-  defp until_clear([tile | rest], percept, target, doors) do
-    doors = MapSet.put(doors, tile)
+  defp until_clear([tile | rest], percept, target, open) do
+    open = MapSet.put(open, tile)
 
-    if Board.sees?(percept.board, doors, tile, target, percept.gun.range),
+    if Board.sees?(percept.board, open, tile, target, percept.gun.range),
       do: [tile],
-      else: [tile | until_clear(rest, percept, target, doors)]
+      else: [tile | until_clear(rest, percept, target, open)]
   end
 
-  # Without a player left it stays where it is.
-  defp follow(percept) do
-    %{self: self, mates: mates} = percept
+  defp go_along(percept, before, goal) do
+    players = Enum.filter(before, &(&1.kind == :player))
 
-    case mates |> Enum.filter(&(&1.kind == :player)) |> nearest_one(self) do
-      nil -> look(percept, [], self.facing)
-      %{tile: tile, facing: facing} -> look(percept, way_to(percept, tile), facing)
+    case nearest_one(players, percept.self) || List.first(before) do
+      nil -> lead(percept, goal)
+      leader -> look_around(percept, way_near(percept, leader.run, before), before)
     end
   end
 
-  # As far as it takes to be near. Empty if it is, or if there is no way.
-  defp way_to(percept, tile) do
-    near? = &Board.within?(&1, tile, @near)
+  # As far as a move goes, and aims along the way that is left.
+  defp lead(percept, goal) do
+    case goal && Planner.path(percept, percept.open, percept.self.tile, goal) do
+      {:ok, [_ | _] = path} ->
+        Conduct.go(percept, path, fn walked ->
+          next = Enum.at(path, length(walked.path))
+          facing = if next, do: Board.direction(walked.tile, next), else: walked.facing
+          Board.ahead(percept.board, walked.tile, facing, percept.gun.range)
+        end)
 
-    if near?.(percept.self.tile) do
-      []
+      _ ->
+        look_around(percept, [], [])
+    end
+  end
+
+  # To the nearest tile that is near to where somebody will be, or as far that way as a turn allows.
+  # Empty if it is on one that it can stay on.
+  defp way_near(percept, run, before) do
+    near = near(percept.board, run)
+    way_round(percept, before, run.tile, fn _, tile -> tile != run.tile and MapSet.member?(near, tile) end)
+  end
+
+  # The way to the nearest tile that `fits?`, or else as far towards `target` as a turn allows,
+  # that gets in the way of nobody who has planned already.
+  defp way_round(percept, before, target, fits?) do
+    %{self: self, board: board, open: open, occupied: occupied, constants: constants} = percept
+    # Of those who have planned it knows where they are in each step.
+    avoid = MapSet.difference(occupied, MapSet.new(before, & &1.tile))
+
+    case before |> Traffic.new(constants.steps_per_turn) |> Traffic.ways(percept, avoid, fits?) do
+      {:fit, ways} ->
+        Enum.min_by(ways, fn way ->
+          tile = List.last(way, self.tile)
+          {Board.distance_squared(tile, target), tile}
+        end)
+
+      {:others, places} ->
+        costs = Pathfinder.costs(board, open, self.tile, target)
+        # An atom is more than any number: of places that are further away the nearest will do.
+        {_, way} = Enum.min_by(places, fn {tile, _} -> Map.get(costs, tile, :further) end, fn -> {nil, []} end)
+        way
+    end
+  end
+
+  # By the tiles that one walks, so not behind a wall, and no further in a straight line either.
+  defp near(board, run) do
+    Enum.reduce(1..@near//1, MapSet.new([run.tile]), fn _, tiles ->
+      for from <- tiles,
+          direction <- Board.directions(),
+          {:enter, tile} <- [Board.step(board, run.open, from, direction)],
+          Board.within?(tile, run.tile, @near),
+          into: tiles,
+          do: tile
+    end)
+  end
+
+  # Goes along a path, and aims the way in which its cone covers most that no other cone covers.
+  # Who stays keeps its cone as long as nobody else covers that way.
+  defp look_around(percept, path, before) do
+    %{self: self, board: board, gun: gun} = percept
+    cones = for %{run: %{cone: %{} = cone}} = mate <- before, do: {mate.gun, mate.run.tile, cone.target}
+
+    if path == [] and self.cone != nil and not watched?(cones, self.tile, self.cone.target) do
+      Conduct.keep(percept)
     else
-      case Planner.path(percept, percept.doors, percept.self.tile, tile) do
-        {:ok, path} -> Enum.take(path, Enum.find_index(path, near?) + 1)
-        {:error, :no_path} -> []
-      end
+      Conduct.go(percept, path, fn walked ->
+        targets =
+          for direction <- Board.directions(),
+              target = Board.ahead(board, walked.tile, direction, gun.range),
+              target != nil,
+              do: target
+
+        targets
+        |> Enum.reject(&watched?(cones, walked.tile, &1))
+        # With a cone every way there is nothing left to choose by but the view.
+        |> then(&if(&1 == [], do: targets, else: &1))
+        |> Enum.max_by(&new_tiles(percept, walked, &1, cones), fn -> nil end)
+      end)
     end
   end
 
-  # Goes along a path and aims in a direction, or keeps the cone if it stays and has that one.
-  defp look(percept, path, direction) do
-    %{self: %{cone: cone}, board: board, gun: gun} = percept
-    ahead = &Board.ahead(board, &1.tile, direction, gun.range)
+  # Whether a cone points the way from one tile to another, wherever its owner stands.
+  defp watched?(cones, {x, y}, {tx, ty}) do
+    Enum.any?(cones, fn {gun, {ox, oy} = from, target} ->
+      Rules.in_wedge?(gun.cone, from, target, {ox + tx - x, oy + ty - y})
+    end)
+  end
 
-    if path == [] and cone != nil and cone.target == ahead.(percept.self),
-      do: Conduct.keep(percept),
-      else: Conduct.go(percept, path, ahead)
+  defp new_tiles(percept, walked, target, cones) do
+    %{constants: constants, board: board, gun: gun} = percept
+
+    constants
+    |> Rules.cone_tiles(board, walked.open, gun, walked.tile, target)
+    |> Enum.count(fn tile ->
+      not Enum.any?(cones, fn {gun, from, aim} -> Rules.in_wedge?(gun.cone, from, aim, tile) end)
+    end)
   end
 end

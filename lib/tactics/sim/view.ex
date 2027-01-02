@@ -4,7 +4,6 @@ defmodule Tactics.Sim.View do
   # about an enemy comes from the squad's knowledge, or from an enemy it has in sight.
   @moduledoc false
 
-  alias Tactics.Sim.Board
   alias Tactics.Sim.Knowledge
   alias Tactics.Sim.Rules
   alias Tactics.Sim.State
@@ -14,7 +13,7 @@ defmodule Tactics.Sim.View do
     %{board: board, characters: characters} = state
     known = known(state.knowledge, side)
     own = own(characters, side)
-    {[visible], _} = visible(state, [{eyes(own, []), state.doors}])
+    {[visible], _} = visible(state, [{eyes(own, []), state.open}])
 
     Map.merge(
       %{
@@ -24,14 +23,14 @@ defmodule Tactics.Sim.View do
         own:
           for character <- own do
             progress = progress(state.constants, character, 0)
-            own_character(character, cone_tiles(state, state.doors, character), progress)
+            own_character(character, cone_tiles(state, known.open, character), progress)
           end,
         enemies: for(id <- known.seen, do: enemy(characters[id])),
         trails:
           for {id, pieces} <- Enum.sort(known.trails), not is_map_key(known.bodies, id) do
             %{id: id, side: characters[id].side, pieces: pieces |> Enum.reverse() |> Enum.map(&trail_piece/1)}
           end,
-        heard: for(noise <- known.heard, do: %{tile: to_list(noise.tile), step: noise.step}),
+        heard: for(noise <- known.heard, do: %{noise | tile: to_list(noise.tile)}),
         visible: visible
       },
       remembered(board, characters, known)
@@ -40,7 +39,7 @@ defmodule Tactics.Sim.View do
 
   @spec trace_view(State.t(), [map], :a | :b) :: [map]
   def trace_view(state, trace, side) do
-    {visible, _} = visible(state, Enum.map(trace, &{&1.characters |> own(side) |> eyes(&1.deaths), &1.doors}))
+    {visible, _} = visible(state, Enum.map(trace, &{&1.characters |> own(side) |> eyes(&1.deaths), &1.open}))
     start = %{characters: state.characters, seen: known(state.knowledge, side).seen}
 
     {views, _} =
@@ -57,8 +56,9 @@ defmodule Tactics.Sim.View do
     known = known(step.knowledge, side)
     own = own(characters, side)
 
-    # Most cones stay as they are for several steps, and working one out is not free.
-    cones = Map.new(own, &cone_entry(state, step.doors, &1, cones))
+    # Most cones stay as they are for several steps, and working one out is not free. Their tiles
+    # are those that the squad knows to be open: a cone may point where its owner does not look yet.
+    cones = Map.new(own, &cone_entry(state, known.open, &1, cones))
 
     view =
       Map.merge(
@@ -70,7 +70,7 @@ defmodule Tactics.Sim.View do
               move = Map.get(step.moves, id, %{path: [], stopped: false})
 
               character
-              |> own_character(cones[cone_key(character, step.doors)], progress(state.constants, character, 1))
+              |> own_character(cones[cone_key(character, known.open)], progress(state.constants, character, 1))
               |> Map.merge(%{
                 did: Map.get(step.actions, id, "idle"),
                 path: Enum.map(move.path, &to_list/1),
@@ -83,7 +83,12 @@ defmodule Tactics.Sim.View do
               characters[id] |> enemy() |> Map.put(:from, from)
             end,
           shots: Enum.flat_map(step.shots, &shot(&1, characters, side, known, visible)),
-          heard: for(%{step: number, tile: tile} <- known.heard, number == step.step, do: %{tile: to_list(tile)}),
+          heard:
+            for(
+              %{turn: turn, step: number, tile: tile} <- known.heard,
+              {turn, number} == {state.turn, step.step},
+              do: %{tile: to_list(tile)}
+            ),
           deaths:
             for id <- step.deaths, characters[id].side == side or id in known.seen do
               characters[id] |> body() |> Map.delete(:kind)
@@ -100,15 +105,20 @@ defmodule Tactics.Sim.View do
   defp shot(shot, characters, side, known, visible) do
     own? = characters[shot.shooter].side == side
     from? = own? or shot.shooter in known.seen
-    # A squad sees the tile of each of its own, so this covers shots at them too.
-    to? = to_list(shot.to) in visible
+    # A squad sees the tile of each of its own, so this covers shots at them too. It knows of the
+    # panes that it breaks itself.
+    to? = (own? and shot.broke != nil) or to_list(shot.to) in visible
 
     from =
       if from?,
         do: %{from: to_list(shot.from), shooter: shot.shooter, gun: shot.gun},
         else: %{from: nil, shooter: nil, gun: nil}
 
-    to = if to?, do: %{to: to_list(shot.to), target: shot.target, hit: shot.hit}, else: %{to: nil, target: nil, hit: nil}
+    to =
+      if to?,
+        do: %{to: to_list(shot.to), target: shot.target, hit: shot.hit, broke: shot.broke && to_list(shot.broke)},
+        else: %{to: nil, target: nil, hit: nil, broke: nil}
+
     # The chance gives away the distance, so it is only told of the squad's own shots.
     pct = if own? and to?, do: shot.pct
 
@@ -132,14 +142,9 @@ defmodule Tactics.Sim.View do
           }
         end,
       bodies: for({id, _} <- Enum.sort(known.bodies), do: body(characters[id])),
-      doors: doors(board, known.doors)
+      doors: for(tile <- board.doors, do: %{tile: to_list(tile), open: MapSet.member?(known.open, tile)}),
+      glass: for(tile <- board.panes, do: %{tile: to_list(tile), broken: MapSet.member?(known.open, tile)})
     }
-  end
-
-  defp doors(board, open) do
-    for y <- 0..(board.height - 1), x <- 0..(board.width - 1), Board.door?(board, {x, y}) do
-      %{tile: [x, y], open: MapSet.member?(open, {x, y})}
-    end
   end
 
   # A squad of which nobody is in the match knows nothing.
@@ -183,20 +188,20 @@ defmodule Tactics.Sim.View do
     %{id: id, kind: kind, side: side, tile: to_list(tile)}
   end
 
-  defp cone_key(character, doors), do: {character.tile, character.gun, character.cone && character.cone.target, doors}
+  defp cone_key(character, open), do: {character.tile, character.gun, character.cone && character.cone.target, open}
 
-  defp cone_entry(state, doors, character, cones) do
-    key = cone_key(character, doors)
-    {key, Map.get_lazy(cones, key, fn -> cone_tiles(state, doors, character) end)}
+  defp cone_entry(state, open, character, cones) do
+    key = cone_key(character, open)
+    {key, Map.get_lazy(cones, key, fn -> cone_tiles(state, open, character) end)}
   end
 
-  defp cone_tiles(_state, _doors, %{cone: nil}), do: nil
+  defp cone_tiles(_state, _open, %{cone: nil}), do: nil
 
-  defp cone_tiles(state, doors, character) do
+  defp cone_tiles(state, open, character) do
     %{constants: constants, board: board} = state
 
     tiles =
-      Rules.cone_tiles(constants, board, doors, constants.guns[character.gun], character.tile, character.cone.target)
+      Rules.cone_tiles(constants, board, open, constants.guns[character.gun], character.tile, character.cone.target)
 
     Enum.map(tiles, &to_list/1)
   end
@@ -209,16 +214,16 @@ defmodule Tactics.Sim.View do
   # The tiles in sight for each of several moments. Most characters stand still for most of
   # a turn, so what one sees from a tile is worked out once.
   defp visible(state, moments) do
-    Enum.map_reduce(moments, %{}, fn {eyes, doors}, cache ->
-      keys = Enum.map(eyes, &{&1, doors})
+    Enum.map_reduce(moments, %{}, fn {eyes, open}, cache ->
+      keys = Enum.map(eyes, &{&1, open})
       cache = Enum.reduce(keys, cache, &Map.put_new_lazy(&2, &1, fn -> visible_from(state, &1) end))
       {keys |> Enum.map(&cache[&1]) |> :ordsets.union() |> Enum.map(fn {y, x} -> [x, y] end), cache}
     end)
   end
 
   # By row and then by column, which is the order of an ordset and that of a board.
-  defp visible_from(state, {eye, doors}) do
-    for {x, y} <- Rules.tiles_in_sight(state.constants, state.board, doors, eye), do: {y, x}
+  defp visible_from(state, {eye, open}) do
+    for {x, y} <- Rules.tiles_in_sight(state.constants, state.board, open, eye), do: {y, x}
   end
 
   defp trail_piece(piece), do: piece |> Enum.reverse() |> Enum.map(&to_list/1)

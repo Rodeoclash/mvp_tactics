@@ -14,6 +14,8 @@ defmodule Tactics.Rooms.Room do
   # Long enough to reload the page without losing the place.
   @lobby_grace_ms 10_000
 
+  @name_length 20
+
   @kinds [:sentry, :patrol, :hunter]
 
   def via(room_id), do: {:via, Registry, {Tactics.Rooms.Registry, room_id}}
@@ -29,6 +31,9 @@ defmodule Tactics.Rooms.Room do
       settings: settings,
       # Of the rules
       constants: constants,
+      # `%{id, name}` of each that can be picked, and the id of the one that is
+      maps: for(id <- settings.maps, do: %{id: id, name: id |> Matches.load_map!() |> Sim.map_name()}),
+      map: hd(settings.maps),
       # By token
       players: %{},
       # `%{id, side}`
@@ -52,7 +57,7 @@ defmodule Tactics.Rooms.Room do
   def handle_call({:join, token, name, pid}, _from, state) do
     case state do
       %{players: %{^token => player}} ->
-        connect(%{player | name: name}, pid, state)
+        player |> rename(name) |> connect(pid, state)
 
       %{match: %Match{}} ->
         {:reply, {:error, :match_running}, state}
@@ -64,7 +69,7 @@ defmodule Tactics.Rooms.Room do
         player = %{
           id: id,
           token: token,
-          name: name,
+          name: nil,
           side: nil,
           gun: Sim.default_gun(state.constants, :player),
           ready: false,
@@ -75,7 +80,7 @@ defmodule Tactics.Rooms.Room do
           char_id: nil
         }
 
-        connect(player, pid, %{state | next_id: id + 1})
+        player |> rename(name) |> connect(pid, %{state | next_id: id + 1})
     end
   end
 
@@ -183,6 +188,14 @@ defmodule Tactics.Rooms.Room do
     ref
   end
 
+  # A blank name leaves the one before it.
+  defp rename(player, name) do
+    case name |> String.trim() |> String.slice(0, @name_length) do
+      "" -> %{player | name: player.name || "Player #{player.id}"}
+      name -> %{player | name: name}
+    end
+  end
+
   defp players(state), do: state.players |> Map.values() |> Enum.sort_by(& &1.id)
   defp put_player(player, state), do: put_in(state.players[player.token], player)
 
@@ -211,6 +224,20 @@ defmodule Tactics.Rooms.Room do
     else
       {{:error, :no_such_gun}, state}
     end
+  end
+
+  defp act({:map, map}, _player, %{match: nil} = state) do
+    cond do
+      map == state.map -> {:ok, state}
+      Enum.any?(state.maps, &(&1.id == map)) -> {:ok, change_setup(%{state | map: map})}
+      true -> {{:error, :no_such_map}, state}
+    end
+  end
+
+  defp act({:name, name}, player, %{match: nil} = state) when is_binary(name) do
+    state = player |> rename(name) |> put_player(state)
+    announce_lobby(state)
+    {:ok, state}
   end
 
   defp act({:add_bot, side}, _player, %{match: nil} = state) when side in [:a, :b] do
@@ -264,9 +291,10 @@ defmodule Tactics.Rooms.Room do
     %{char_id: char_id, side: side, token: token} = player
 
     if can_plan?(player, state) and not Match.ready?(match, char_id) do
-      case Match.draft(match, char_id, draft) do
-        {:ok, preview, match} ->
+      case Match.draft(match, char_id, side, draft) do
+        {:ok, preview, bots, match} ->
           send_to_squad(state, side, :team_draft, %{id: char_id, preview: preview}, token)
+          for {bot, preview} <- bots, do: send_to_squad(state, side, :team_draft, %{id: bot, preview: preview})
           {{:ok, preview}, %{state | match: match}}
 
         {:error, reason} ->
@@ -339,6 +367,8 @@ defmodule Tactics.Rooms.Room do
       bots: Enum.map(state.bots, &Map.put(&1, :gun, Sim.default_gun(state.constants, :bot))),
       hostiles: Enum.map(state.hostiles, &Map.put(&1, :gun, Sim.default_gun(state.constants, &1.kind))),
       guns: Sim.guns(state.constants),
+      map: state.map,
+      maps: state.maps,
       can_start: can_start?(state),
       last_outcome: state.last_outcome
     }
@@ -366,7 +396,7 @@ defmodule Tactics.Rooms.Room do
     match =
       Match.start(people, Enum.map(hostiles, & &1.kind),
         constants: constants,
-        map: settings.map,
+        map: state.map,
         max_turns: settings.max_turns,
         seed: :rand.uniform(0x100000000)
       )

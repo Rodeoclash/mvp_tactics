@@ -11,7 +11,8 @@ defmodule Tactics.Rooms do
 
     * `:lobby`, whenever the lobby changes, and after a match
     * `:planning`, as each planning phase begins
-    * `:team_draft`, when a teammate's draft changed
+    * `:team_draft`, when a teammate's draft changed, and for each bot of the squad whose plan changed by a
+      draft of any of its players
     * `:ready`, when somebody of the squad locked a plan in, or took that back
     * `:action`, as each action phase begins
     * `:ended`, after the last action phase. A `:lobby` follows
@@ -39,6 +40,8 @@ defmodule Tactics.Rooms do
   @type action ::
           {:side, Sim.squad()}
           | {:gun, Sim.gun_id()}
+          | {:map, map_id :: String.t()}
+          | {:name, String.t()}
           | {:ready, boolean}
           | {:add_bot, Sim.squad()}
           | {:remove_bot, bot_id :: pos_integer}
@@ -61,7 +64,7 @@ defmodule Tactics.Rooms do
                | {:max_hostiles, non_neg_integer}
                | {:max_turns, pos_integer}
                | {:empty_room_ttl_seconds, non_neg_integer}
-               | {:map, String.t()}
+               | {:maps, [String.t(), ...]}
   def create(opts \\ []) do
     settings = :tactics |> Application.fetch_env!(__MODULE__) |> Keyword.merge(opts) |> Map.new()
     room_id = Base.encode32(:crypto.strong_rand_bytes(5), case: :lower)
@@ -71,7 +74,8 @@ defmodule Tactics.Rooms do
   end
 
   @doc """
-  Makes `pid` the connection of a player, who is new to the room or comes back.
+  Makes `pid` the connection of a player, who is new to the room or comes back. The name is
+  trimmed and cut, here and in the action that changes it, and a blank one leaves the name as it was.
 
   While a match runs, only its players get in.
   """
@@ -88,7 +92,9 @@ defmodule Tactics.Rooms do
   a side. The error is `:not_found` if the room is gone or the token is not in it.
   """
   @spec act(room_id, token, action) ::
-          :ok | {:ok, Sim.preview()} | {:error, :not_now | :full | :no_such_gun | :not_found | Sim.plan_error()}
+          :ok
+          | {:ok, Sim.preview()}
+          | {:error, :not_now | :full | :no_such_gun | :no_such_map | :not_found | Sim.plan_error()}
   def act(room_id, token, action) when is_binary(room_id) and is_binary(token) do
     call(room_id, {:act, token, action})
   end

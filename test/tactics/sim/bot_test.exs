@@ -5,6 +5,8 @@ defmodule Tactics.Sim.BotTest do
 
   alias Tactics.Sim
   alias Tactics.Sim.Board
+  alias Tactics.Sim.Knowledge
+  alias Tactics.Sim.Pathfinder
 
   @tough [constants: [health: 100_000]]
 
@@ -13,7 +15,7 @@ defmodule Tactics.Sim.BotTest do
   defp play_turns(state, turns) do
     {played, _} =
       Enum.map_reduce(turns, {state, %{}}, fn plans, {state, memories} ->
-        bots = Sim.bot_plans(state, memories)
+        bots = plan_bots(state, memories)
         state = play(state, Map.merge(plans, Map.new(bots, fn {id, %{plan: plan}} -> {id, plan} end)))
         memories = Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end)
         {{Map.new(bots, fn {id, %{plan: plan}} -> {id, summary(plan)} end), state}, {state, memories}}
@@ -22,37 +24,125 @@ defmodule Tactics.Sim.BotTest do
     played
   end
 
+  defp near?(tile, other), do: Board.within?(List.to_tuple(tile), List.to_tuple(other), 2)
+
+  defp way_of(from, to), do: Board.direction(List.to_tuple(from), List.to_tuple(to))
+
   # How many tiles it walks, and what it aims at.
   defp summary(%{"move" => [], "aim" => nil}), do: :keep
   defp summary(%{"move" => move, "aim" => aim}), do: {length(move), aim}
 
   describe "with nobody to fight, a bot" do
-    test "goes to within 2 tiles of its player, aims the way that one faces, and stays" do
+    test "goes to within 2 tiles of its player, and stays with its cone" do
       rows = ["3.......1...", "............", "............", "############", "2..........."]
-      state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}}, facing: %{1 => [0, 1]})
+      state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}})
 
-      assert [{%{3 => {6, [6, 7]}}, first}, {%{3 => :keep}, _}, {%{3 => {0, [0, 0]}}, _}] =
-               play_turns(state, [%{}, %{1 => way([[1, 0], [-1, 0]])}, %{}])
-
+      assert [{%{3 => {6, _}}, first}, {%{3 => :keep}, _}] = play_turns(state, [%{}, %{}])
       assert tile(first, 3) == [6, 0]
+    end
+
+    test "goes where the plan of its player ends, and plans anew when that changes" do
+      rows = ["3.1...........", "..............", "..............", "##############", "2............."]
+      state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}})
+
+      ends =
+        for move <- [nil, [7, 0], [5, 2], [2, 2]] do
+          %{3 => %{preview: preview}} = Sim.bot_plans(state, :a, %{}, %{1 => draft(move)})
+          assert near?(preview.end.tile, preview!(state, 1, move).end.tile)
+          preview.end.tile
+        end
+
+      assert hd(ends) == [0, 0]
+      assert length(Enum.uniq(ends)) > 2
+    end
+
+    test "aims a way that neither its player nor the bots before it cover" do
+      rows = List.duplicate(".............", 5) ++ ["......1......", ".....3.4.....", "......5......"]
+      rows = rows ++ List.duplicate(".............", 5) ++ ["#############", "2............"]
+      people = %{1 => :a, 2 => :b, 3 => {:bot, :a}, 4 => {:bot, :a}, 5 => {:bot, :a}}
+      state = start(rows, people)
+
+      for aim <- [[12, 5], [6, 0], [0, 11], nil], move <- [nil, [6, 3]] do
+        plans = Sim.bot_plans(state, :a, %{}, %{1 => draft(move, aim)})
+        previews = [preview!(state, 1, move, aim) | Enum.map([3, 4, 5], &plans[&1].preview)]
+        ways = for %{cone: %{target: target}, end: %{tile: tile}} <- previews, do: way_of(tile, target)
+        assert length(ways) >= 3
+        assert {aim, move, Enum.uniq(ways)} == {aim, move, ways}
+      end
+    end
+
+    test "gets out of the way of its player" do
+      # Onto the tile of the bot, and past it where there is no way round.
+      for rows <- [["1.3.....", "........", "########", "2......."], ["1.3.....", "########", "2......."]], x <- [2, 4] do
+        state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}})
+        draft = draft([x, 0])
+        {:ok, %{plan: plan}} = Sim.plan(state, 1, draft)
+        %{3 => bot} = Sim.bot_plans(state, :a, %{}, %{1 => draft})
+        assert {rows, x, state |> play(%{1 => plan, 3 => bot.plan}) |> tile(1)} == {rows, x, [x, 0]}
+      end
     end
 
     test "follows a player who walks on, together with the others, and none of them ends up stuck" do
       rows = ["234.............", "1...............", "................", "################", "5..............."]
       people = %{1 => :a, 2 => {:bot, :a}, 3 => {:bot, :a}, 4 => {:bot, :a}, 5 => :b}
       state = start(rows, people)
-      walk = %{1 => way(List.duplicate([1, 0], 5))}
-      {_, last} = state |> play_turns([walk, walk, walk, %{}, %{}]) |> List.last()
 
-      for id <- 2..4 do
-        assert Board.within?(List.to_tuple(tile(last, id)), List.to_tuple(tile(last, 1)), 2)
+      last =
+        Enum.reduce([[5, 1], [10, 1], [15, 1], nil], state, fn move, state ->
+          bots = Sim.bot_plans(state, :a, %{}, %{1 => draft(move)})
+
+          state =
+            play(state, bots |> Map.new(fn {id, %{plan: plan}} -> {id, plan} end) |> Map.put(1, plan!(state, 1, move)))
+
+          for id <- 2..4, do: assert(near?(tile(state, id), tile(state, 1)))
+          state
+        end)
+
+      assert tile(last, 1) == [15, 1]
+    end
+  end
+
+  describe "a squad without a player" do
+    defp squads(people) do
+      for {id, side, kind} <- people, do: %{id: id, side: side, kind: kind, gun: Sim.default_gun(constants(), kind)}
+    end
+
+    defp way_to(board, from, to) do
+      {:ok, path} = Pathfinder.path(board, MapSet.new(), MapSet.new(), List.to_tuple(from), to)
+      length(path)
+    end
+
+    test "is led by its first bot towards the start of the other squad, and the others go with it" do
+      for board <- [yard01(), office01()] do
+        roster = squads([{1, :a, :player}, {2, :b, :bot}, {3, :b, :bot}, {4, :b, :bot}, {5, :hostile, :sentry}])
+        {:ok, state} = Sim.new(constants(), board, 1, roster)
+        goal = hd(board.starts.a).tile
+        plans = Sim.bot_plans(state, :b, %{}, %{})
+        before = way_to(board, tile(state, 2), goal)
+        assert length(plans[2].preview.move.path) in 5..6
+        assert way_to(board, plans[2].preview.end.tile, goal) == before - length(plans[2].preview.move.path)
+        # A door that only one can go through at a time may keep the last one a tile behind.
+        [lead | others] = for id <- 2..4, do: List.to_tuple(plans[id].preview.end.tile)
+        for tile <- others, do: assert(Board.within?(tile, lead, 3))
+
+        after_turn = play(state, Map.new(plans, fn {id, %{plan: plan}} -> {id, plan} end))
+        for id <- 2..4, do: assert(way_to(board, tile(after_turn, id), goal) < way_to(board, tile(state, id), goal))
       end
     end
 
-    test "stays where it is without a player" do
-      state = start(["3.....1", "#######", "2......"], %{1 => :a, 2 => :b, 3 => {:bot, :a}}, @tough)
+    test "goes for the post of a hostile if there is no other squad, and for the next once it has seen that one dead" do
+      rows = ["..........", ".1........", "2.....3...", "####.#####", "####.#####", ".........4"]
+      people = %{1 => :a, 2 => {:bot, :a}, 3 => :sentry, 4 => :sentry}
+      state = start(rows, people, constants: [sight_range: 2])
       state = put_in(state.characters[1].health, 0)
-      assert [{%{3 => {0, [7, 0]}}, _}, {%{3 => :keep}, _}] = play_turns(state, [%{}, %{}])
+      assert Knowledge.goal(state, :a) == {6, 2}
+      assert %{2 => %{preview: %{end: %{tile: [6, 2]}}}} = Sim.bot_plans(state, :a, %{}, %{})
+
+      state = put_in(state.knowledge[:a].bodies, %{3 => {6, 2}})
+      assert Knowledge.goal(state, :a) == {9, 5}
+      state = put_in(state.knowledge[:a].bodies, %{3 => {6, 2}, 4 => {9, 5}})
+      assert Knowledge.goal(state, :a) == nil
+      assert %{2 => %{preview: %{move: nil}}} = Sim.bot_plans(state, :a, %{}, %{})
     end
   end
 
@@ -86,7 +176,7 @@ defmodule Tactics.Sim.BotTest do
       state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}, 4 => :b}, @tough)
       state = play(state, %{2 => way([[0, 1], [0, 1]])})
       assert %{enemies: [], ghosts: [%{id: 2, tile: [11, 0]}]} = Sim.view(state, :a)
-      assert %{3 => %{preview: preview}} = Sim.bot_plans(state, %{})
+      assert %{3 => %{preview: preview}} = plan_bots(state, %{})
       assert {preview.end.tile, preview.cone.target} == {[1, 0], [11, 0]}
     end
 
@@ -96,8 +186,8 @@ defmodule Tactics.Sim.BotTest do
       state = start(rows, people, constants: certain(health: 25))
       assert [{%{3 => {0, [5, 0]}}, _}, {%{3 => plan}, last}] = play_turns(state, [%{}, %{}])
       assert health(last, 2) == 0
-      # The way that its player faces.
-      assert plan == {0, [7, 0]}
+      # Its cone covers a way that nobody else does, so it stays up.
+      assert plan == :keep
     end
   end
 
@@ -117,7 +207,7 @@ defmodule Tactics.Sim.BotTest do
         state = start(@rows, people, loud(loud))
         state = play(state, shot)
         assert %{enemies: [], ghosts: []} = Sim.view(state, :a)
-        %{3 => bot} = Sim.bot_plans(state, %{})
+        %{3 => bot} = plan_bots(state, %{})
         # Without it, the bot goes to its player, who looks east.
         assert List.last(bot.preview.move.path) == [6, 0]
         assert {loud, bot.memory.heard} == {loud, going && List.to_tuple(going)}

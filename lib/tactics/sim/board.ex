@@ -1,27 +1,32 @@
 defmodule Tactics.Sim.Board do
   @moduledoc false
   # The tiles of a map and the geometry on them. Tiles are `{x, y}` tuples inside the
-  # rules. Which doors are open is not part of a board: it is passed as `open`, a MapSet
-  # of tiles, because every side has its own idea of it.
+  # rules. Which doors are open and which panes are broken is not part of a board: it is
+  # passed as `open`, a MapSet of tiles, because every side has its own idea of it.
 
-  @enforce_keys [:width, :height, :layout, :grid, :starts, :posts, :digest]
+  @enforce_keys [:name, :width, :height, :layout, :grid, :doors, :panes, :starts, :posts, :digest]
   defstruct @enforce_keys
 
   @type tile :: {integer, integer}
   @type direction :: {-1..1, -1..1}
   @type open :: MapSet.t(tile)
   # What the terrain and the object on a tile come to. One that `opens` is a door: closed, it
-  # has to be opened to walk on, and once open it ends no line of sight.
-  @type properties :: %{walk: boolean, see: boolean, cover: boolean, opens: boolean}
+  # has to be opened to walk on, and once open it ends no line of sight. One that `breaks` is a
+  # pane of glass: whole, it stops every shot, and once broken it can be walked on.
+  @type properties :: %{walk: boolean, see: boolean, cover: boolean, opens: boolean, breaks: boolean}
   @type start :: %{tile: tile, facing: direction}
   @type post :: %{tile: tile, facing: direction, route: [tile, ...]}
   @type t :: %__MODULE__{
+          name: String.t(),
           width: pos_integer,
           height: pos_integer,
           # The map as it is shown
           layout: map,
           # The properties of every tile, row by row
           grid: tuple,
+          # In rows from the top, and so are the panes
+          doors: [tile],
+          panes: [tile],
           starts: %{a: [start], b: [start]},
           posts: [post],
           digest: binary
@@ -38,14 +43,16 @@ defmodule Tactics.Sim.Board do
 
   def inside?(board, {x, y}), do: x >= 0 and y >= 0 and x < board.width and y < board.height
 
-  def walkable?(board, tile), do: inside?(board, tile) and at(board, tile).walk
+  @doc "Whether one can get onto the tile, through a door that is still closed too."
+  @spec walkable?(t, open, tile) :: boolean
+  def walkable?(board, open, tile), do: inside?(board, tile) and passable?(at(board, tile), open, tile)
 
-  def door?(board, tile), do: at(board, tile).opens
+  defp passable?(%{walk: walk, breaks: breaks}, open, tile), do: walk or (breaks and MapSet.member?(open, tile))
 
-  def closed_door?(board, open, tile), do: door?(board, tile) and not MapSet.member?(open, tile)
+  def closed_door?(board, open, tile), do: at(board, tile).opens and not MapSet.member?(open, tile)
 
-  @doc "Whether a character can be on the tile as the doors are now."
-  def standable?(board, open, tile), do: at(board, tile).walk and not closed_door?(board, open, tile)
+  @doc "Whether a character can be on the tile as the doors and the panes are now."
+  def standable?(board, open, tile), do: walkable?(board, open, tile) and not closed_door?(board, open, tile)
 
   @doc "What walking one tile in a direction does, as far as tiles and doors decide it."
   @spec step(t, open, tile, direction) :: {:enter, tile} | {:open, tile} | :blocked
@@ -55,7 +62,7 @@ defmodule Tactics.Sim.Board do
     to = {x + dx, y + dy}
 
     cond do
-      not walkable?(board, to) -> :blocked
+      not walkable?(board, open, to) -> :blocked
       dx != 0 and dy != 0 and not passes_corner?(board, open, {x + dx, y}, {x, y + dy}) -> :blocked
       closed_door?(board, open, to) -> {:open, to}
       true -> {:enter, to}
@@ -125,35 +132,74 @@ defmodule Tactics.Sim.Board do
   def sees?(board, open, from, to, range), do: within?(from, to, range) and clear?(board, open, from, to)
 
   defp clear?(_board, _open, tile, tile), do: true
-  defp clear?(board, open, from, to), do: board |> line(open, from, to) |> follow(1, 0)
+  defp clear?(board, open, from, to), do: board |> line(open, from, to, false) |> follow(1, 0) == :clear
 
-  defp line(board, open, {x0, y0}, {x1, y1}) do
+  @doc """
+  The first whole pane that stops a shot along a line of sight, or nil if it goes through. Panes
+  stop a shot by the same geometry as walls end a line of sight.
+  """
+  @spec pane(t, open, shooter :: tile, target :: tile) :: tile | nil
+  def pane(%{panes: []}, _open, _from, _to), do: nil
+  def pane(_board, _open, tile, tile), do: nil
+
+  def pane(board, open, from, to) do
+    line = line(board, open, from, to, true)
+
+    case follow(line, 1, 0) do
+      :clear -> nil
+      i -> line |> stoppers(i) |> Enum.find(&whole_pane?(board, open, &1))
+    end
+  end
+
+  defp whole_pane?(board, open, tile) do
+    inside?(board, tile) and at(board, tile).breaks and not MapSet.member?(open, tile)
+  end
+
+  # What can have stopped a line at `i`: the tile there, and then those at the corner before it.
+  defp stoppers({_, _, _, _, _, long, short, _, _, _} = line, i) do
+    now = minors(long, short, i)
+    before = minors(long, short, i - 1)
+
+    Enum.map(now, &on_line(line, i, &1)) ++
+      Enum.map(before, &on_line(line, i, &1)) ++ Enum.map(now, &on_line(line, i - 1, &1))
+  end
+
+  defp minors(long, short, i) do
+    case line_tiles(long, short, i) do
+      {:both, minor} -> [minor, minor - 1]
+      minor -> [minor]
+    end
+  end
+
+  # With `panes?`, a whole pane stops the line too.
+  defp line(board, open, {x0, y0}, {x1, y1}, panes?) do
     dx = abs(x1 - x0)
     dy = abs(y1 - y0)
-    {x0, y0, sign(x1 - x0), sign(y1 - y0), dy > dx, max(dx, dy), min(dx, dy), board, open}
+    {x0, y0, sign(x1 - x0), sign(y1 - y0), dy > dx, max(dx, dy), min(dx, dy), board, open, panes?}
   end
 
+  # Whether the line gets to its end, or else where along the longer axis it is stopped.
   # `minor` is the offset on the shorter axis of the tile reached at `i - 1`, or
   # `{:both, minor}` if the line can go on from that tile and from `minor - 1` too.
-  defp follow({_, _, _, _, _, long, short, _, _} = line, i, minor) when i == long do
-    joined?(line, i, minor, short)
+  defp follow({_, _, _, _, _, long, short, _, _, _} = line, i, minor) when i == long do
+    if joined?(line, i, minor, short), do: :clear, else: i
   end
 
-  defp follow({_, _, _, _, _, long, short, _, _} = line, i, minor) do
+  defp follow({_, _, _, _, _, long, short, _, _, _} = line, i, minor) do
     case line_tiles(long, short, i) do
       # A line never comes to such a place from another one, so `minor` is a number here,
       # and the same as `next - 1`.
       {:both, next} -> fork(line, i, next, goes_on?(line, i, minor, next - 1), goes_on?(line, i, minor, next))
-      next -> goes_on?(line, i, minor, next) and follow(line, i + 1, next)
+      next -> if goes_on?(line, i, minor, next), do: follow(line, i + 1, next), else: i
     end
   end
 
   defp fork(line, i, next, true, true), do: follow(line, i + 1, {:both, next})
   defp fork(line, i, next, true, false), do: follow(line, i + 1, next - 1)
   defp fork(line, i, next, false, true), do: follow(line, i + 1, next)
-  defp fork(_line, _i, _next, false, false), do: false
+  defp fork(_line, i, _next, false, false), do: i
 
-  defp goes_on?(line, i, minor, next), do: not opaque?(line, i, next) and joined?(line, i, minor, next)
+  defp goes_on?(line, i, minor, next), do: not stops?(line, i, next) and joined?(line, i, minor, next)
 
   defp line_tiles(long, short, i) do
     doubled = 2 * i * short + long
@@ -163,16 +209,20 @@ defmodule Tactics.Sim.Board do
 
   defp joined?(_line, _i, {:both, minor}, minor), do: true
   defp joined?(_line, _i, minor, minor), do: true
-  defp joined?(line, i, minor, next), do: not (opaque?(line, i, minor) and opaque?(line, i - 1, next))
+  defp joined?(line, i, minor, next), do: not (stops?(line, i, minor) and stops?(line, i - 1, next))
 
-  defp opaque?({_, _, _, _, _, _, _, board, open} = line, i, minor) do
+  defp stops?({_, _, _, _, _, _, _, board, open, panes?} = line, i, minor) do
     tile = on_line(line, i, minor)
-    %{see: see, opens: opens} = at(board, tile)
-    not see and not (opens and MapSet.member?(open, tile))
+
+    case at(board, tile) do
+      %{see: false, opens: opens} -> not (opens and MapSet.member?(open, tile))
+      %{breaks: true} when panes? -> not MapSet.member?(open, tile)
+      _ -> false
+    end
   end
 
-  defp on_line({x, y, sx, sy, true, _, _, _, _}, i, minor), do: {x + sx * minor, y + sy * i}
-  defp on_line({x, y, sx, sy, false, _, _, _, _}, i, minor), do: {x + sx * i, y + sy * minor}
+  defp on_line({x, y, sx, sy, true, _, _, _, _, _}, i, minor), do: {x + sx * minor, y + sy * i}
+  defp on_line({x, y, sx, sy, false, _, _, _, _, _}, i, minor), do: {x + sx * i, y + sy * minor}
 
   @doc """
   Whether a target is behind low cover from a shooter: the tile of the line next to the
@@ -180,7 +230,7 @@ defmodule Tactics.Sim.Board do
   """
   @spec cover?(t, shooter :: tile, target :: tile) :: boolean
   def cover?(board, shooter, target) do
-    {_, _, _, _, _, long, short, _, _} = line = line(board, nil, shooter, target)
+    {_, _, _, _, _, long, short, _, _, _} = line = line(board, nil, shooter, target, false)
 
     if long < 2 do
       false
@@ -192,7 +242,7 @@ defmodule Tactics.Sim.Board do
     end
   end
 
-  defp low?({_, _, _, _, _, _, _, board, _} = line, i, minor), do: at(board, on_line(line, i, minor)).cover
+  defp low?({_, _, _, _, _, _, _, board, _, _} = line, i, minor), do: at(board, on_line(line, i, minor)).cover
 
   @doc "Every tile within `range`, in rows from the top."
   @spec around(t, tile, range :: non_neg_integer) :: [tile]

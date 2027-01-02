@@ -11,7 +11,7 @@ defmodule Tactics.Sim.Percept do
   alias Tactics.Sim.Knowledge
   alias Tactics.Sim.Rules
 
-  @enforce_keys [:constants, :board, :turn, :self, :gun, :doors, :enemies, :sightings, :heard, :mates, :occupied]
+  @enforce_keys [:constants, :board, :turn, :self, :gun, :open, :enemies, :sightings, :heard, :mates, :occupied]
   defstruct @enforce_keys
 
   @type t :: %__MODULE__{
@@ -23,13 +23,14 @@ defmodule Tactics.Sim.Percept do
           self: map,
           # The one that it carries
           gun: Rules.gun(),
-          # Doors known to be open
-          doors: Board.open(),
+          # Doors known to be open, and panes known to be broken
+          open: Board.open(),
           # Enemies in sight
           enemies: [%{id: pos_integer, tile: Board.tile()}],
           # Where each enemy was seen last
           sightings: %{pos_integer => Knowledge.sighting()},
-          # Shots of the turn just played whose shooter was not seen firing
+          # Shots of the turn just played whose shooter was not seen firing. Whoever wants to
+          # know of earlier ones has to remember them
           heard: [Knowledge.noise()],
           # The other living members of the squad. Empty for a hostile, which has none
           mates: [%{id: pos_integer, kind: atom, tile: Board.tile(), facing: Board.direction()}],

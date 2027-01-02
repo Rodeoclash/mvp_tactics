@@ -67,14 +67,14 @@ defmodule Tactics.Sim.ViewTest do
       # 1 sees only who is hit.
       state = start(["2.3", "##.", "##1"], people, opts)
       %{trace: trace} = Sim.resolve(state, shot)
-      unseen_shooter = %{from: nil, shooter: nil, gun: nil, to: [2, 0], target: 3, hit: true, pct: nil}
+      unseen_shooter = %{from: nil, shooter: nil, gun: nil, to: [2, 0], target: 3, hit: true, pct: nil, broke: nil}
       assert first_shots(state, trace, :a) == [unseen_shooter]
       assert [%{from: [0, 0], shooter: 2, gun: "smg", to: [2, 0], pct: 100}] = first_shots(state, trace, :b)
 
       # 1 sees only who shoots.
       state = start(["2.3", ".##", "1##"], people, opts)
       %{trace: trace} = Sim.resolve(state, shot)
-      unseen_target = %{from: [0, 0], shooter: 2, gun: "smg", to: nil, target: nil, hit: nil, pct: nil}
+      unseen_target = %{from: [0, 0], shooter: 2, gun: "smg", to: nil, target: nil, hit: nil, pct: nil, broke: nil}
       assert first_shots(state, trace, :a) == [unseen_target]
 
       # 1 sees neither.
@@ -102,11 +102,14 @@ defmodule Tactics.Sim.ViewTest do
         rings = [[] | List.duplicate(if(heard, do: [%{tile: [0, 0]}], else: []), 7)]
         assert {loud, Enum.map(steps, & &1.heard)} == {loud, rings}
 
-        noises = for step <- 2..8, heard, do: %{tile: [0, 0], step: step}
+        noises = for step <- 2..8, heard, do: %{tile: [0, 0], turn: 1, step: step}
         assert {loud, Sim.view(after_turn, :a).heard} == {loud, noises}
         # Its own shots are no news to a squad.
         assert Sim.view(after_turn, :b).heard == []
-        assert Sim.view(play(after_turn, %{2 => way([[1, 0]])}), :a).heard == []
+        # They stay for the next turn, and are gone in the one after.
+        after_turn = play(after_turn, %{2 => way([[1, 0]])})
+        assert {loud, Sim.view(after_turn, :a).heard} == {loud, noises}
+        assert Sim.view(play(after_turn), :a).heard == []
       end
     end
 
@@ -181,7 +184,7 @@ defmodule Tactics.Sim.ViewTest do
 
     test "is not named by the shot that the other side sees land", %{state: state} do
       %{state: after_turn, trace: trace} = Sim.resolve(state, %{1 => way([], [2, 0])})
-      shot = %{from: nil, shooter: nil, gun: nil, to: [2, 0], target: 2, hit: true, pct: nil}
+      shot = %{from: nil, shooter: nil, gun: nil, to: [2, 0], target: 2, hit: true, pct: nil, broke: nil}
       assert [%{shots: []}, %{shots: [^shot], enemies: []} | _] = Sim.trace_view(state, trace, :b)
       assert %{enemies: [], ghosts: [], own: [%{health: 825, facing: [1, 0]}]} = Sim.view(after_turn, :b)
     end
@@ -207,17 +210,20 @@ defmodule Tactics.Sim.ViewTest do
   test "nothing hidden gets through, over many random matches" do
     :rand.seed(:exsss, 42)
 
+    nothing = %{enemies: 0, ghosts: 0, half_shots: 0, watchers: 0, heard: 0, broken: 0, unknown: 0, leaderless: 0}
+
     seen =
-      for seed <- 1..25, reduce: %{enemies: 0, ghosts: 0, half_shots: 0, watchers: 0, heard: 0} do
+      for {map, seeds} <- [{yard01(), 1..25}, {office01(), 1..25}], seed <- seeds, reduce: nothing do
         seen ->
-          {:ok, state} = Sim.new(constants(), yard01(), seed, full_roster())
+          {:ok, state} = Sim.new(constants(), map, seed, full_roster())
 
           {_, _, seen} =
-            Enum.reduce(1..8, {state, %{}, seen}, fn _, {state, memories, seen} ->
+            Enum.reduce(1..10, {state, %{}, seen}, fn _, {state, memories, seen} ->
               check_planning(state, memories)
               {plans, memories} = random_plans(state, memories)
               %{state: after_turn, trace: trace} = Sim.resolve(state, plans)
               for side <- [:a, :b], do: check_heard(state, trace, after_turn, side)
+              seen = Enum.reduce([:a, :b], seen, &check_glass(state, trace, after_turn, &1, &2))
               seen = Enum.reduce([:a, :b], seen, &check_playback(state, trace, &1, &2))
               {after_turn, memories, seen}
             end)
@@ -231,6 +237,9 @@ defmodule Tactics.Sim.ViewTest do
     assert seen.half_shots > 20
     assert seen.watchers > 200
     assert seen.heard > 200
+    assert seen.broken > 50
+    assert seen.unknown > 50
+    assert seen.leaderless > 10
   end
 
   defp check_planning(state, memories) do
@@ -241,7 +250,7 @@ defmodule Tactics.Sim.ViewTest do
       assert view == Sim.view(scrambled, side)
 
       assert Enum.map(view.enemies, &{&1.id, &1.tile, &1.facing}) ==
-               in_sight(state.characters, state, state.doors, side)
+               in_sight(state.characters, state, state.open, side)
 
       for enemy <- view.enemies,
           do: assert(enemy |> Map.keys() |> Enum.sort() == [:facing, :gun, :health, :id, :kind, :side, :tile])
@@ -251,7 +260,12 @@ defmodule Tactics.Sim.ViewTest do
         assert Sim.plan(state, id, draft) == Sim.plan(scrambled, id, draft)
       end
 
-      assert bots_of(state, memories, side) == bots_of(scrambled, memories, side)
+      drafts =
+        for {id, %{side: ^side, kind: :player, health: health}} when health > 0 <- state.characters,
+            into: %{},
+            do: {id, draft(nil)}
+
+      assert Sim.bot_plans(state, side, memories, drafts) == Sim.bot_plans(scrambled, side, memories, drafts)
     end
 
     for {id, %{side: :hostile, health: health}} when health > 0 <- state.characters do
@@ -259,22 +273,47 @@ defmodule Tactics.Sim.ViewTest do
     end
   end
 
-  # Those of the other squad have nothing to plan from in a scrambled state.
-  defp bots_of(state, memories, side) do
-    characters = Map.reject(state.characters, fn {_, character} -> character.kind == :bot and character.side != side end)
-    others = Map.drop(state.characters, Map.keys(characters))
-    others = Map.new(others, fn {id, character} -> {id, %{character | kind: :player}} end)
-    Sim.bot_plans(%{state | characters: Map.merge(characters, others)}, memories)
+  # A squad knows a pane as it last saw it, also in the middle of a turn.
+  defp check_glass(state, trace, after_turn, side, seen) do
+    broken = fn view -> MapSet.new(for(%{tile: tile, broken: true} <- view.glass, do: List.to_tuple(tile))) end
+    panes = MapSet.new(state.board.panes)
+
+    known =
+      for {view, step} <- Enum.zip(Sim.trace_view(state, trace, side), trace), reduce: broken.(Sim.view(state, side)) do
+        known ->
+          known = state |> panes_learned(step, own_eyes(step, side)) |> MapSet.intersection(panes) |> MapSet.union(known)
+          assert broken.(view) == known
+          known
+      end
+
+    view = Sim.view(after_turn, side)
+    assert broken.(view) == known
+    assert length(view.glass) == MapSet.size(panes)
+    unknown = after_turn.open |> MapSet.intersection(panes) |> MapSet.difference(known) |> MapSet.size()
+    leaderless = if Enum.any?(view.own, &(&1.alive and &1.kind == :player)), do: 0, else: Enum.count(view.own, & &1.alive)
+
+    %{
+      seen
+      | broken: seen.broken + MapSet.size(known),
+        unknown: seen.unknown + unknown,
+        leaderless: seen.leaderless + leaderless
+    }
   end
 
   defp check_heard(state, trace, after_turn, side) do
     heard =
       for step <- trace, tile <- unseen_shots(state, step, own_eyes(step, side)) do
-        %{tile: Tuple.to_list(tile), step: step.step}
+        %{tile: Tuple.to_list(tile), turn: state.turn, step: step.step}
       end
 
-    assert Sim.view(after_turn, side).heard == heard
-    told = for view <- Sim.trace_view(state, trace, side), noise <- view.heard, do: Map.put(noise, :step, view.step)
+    earlier = Enum.filter(Sim.view(state, side).heard, &(&1.turn == state.turn - 1))
+    assert Sim.view(after_turn, side).heard == earlier ++ heard
+
+    told =
+      for view <- Sim.trace_view(state, trace, side),
+          noise <- view.heard,
+          do: Map.merge(noise, %{turn: state.turn, step: view.step})
+
     assert told == heard
   end
 
@@ -296,22 +335,29 @@ defmodule Tactics.Sim.ViewTest do
             {id, if(id in step.deaths, do: %{character | health: 1}, else: character)}
           end)
 
-        in_sight = in_sight(characters, state, step.doors, side)
+        in_sight = in_sight(characters, state, step.open, side)
         assert Enum.map(view.enemies, &{&1.id, &1.tile, &1.facing}) == in_sight
         keys = [:facing, :from, :gun, :health, :id, :kind, :side, :tile]
         for enemy <- view.enemies, do: assert(enemy |> Map.keys() |> Enum.sort() == keys)
 
         tiles = Enum.map(in_sight, &elem(&1, 1)) ++ view.visible ++ Enum.map(view.own, & &1.tile)
-        for shot <- view.shots, tile <- [shot.from, shot.to], do: assert(tile == nil or tile in tiles)
+        own = Enum.map(view.own, & &1.id)
 
-        %{
+        for shot <- view.shots do
+          assert shot.from == nil or shot.from in tiles
+          # Who breaks a pane knows, though it may not see the tile itself.
+          assert shot.to == nil or shot.to in tiles or (shot.broke == shot.to and shot.shooter in own)
+          if shot.broke, do: assert({shot.to, shot.target, shot.hit} == {shot.broke, nil, false})
+        end
+
+        Map.merge(seen, %{
           enemies: seen.enemies + length(view.enemies),
           ghosts: seen.ghosts + length(view.ghosts),
           heard: seen.heard + length(view.heard),
           half_shots: seen.half_shots + Enum.count(view.shots, &(&1.from == nil or &1.to == nil)),
           watchers:
-            seen.watchers + length(watchers(characters, state, step.doors, side) -- Enum.map(in_sight, &elem(&1, 0)))
-        }
+            seen.watchers + length(watchers(characters, state, step.open, side) -- Enum.map(in_sight, &elem(&1, 0)))
+        })
     end
   end
 
@@ -337,13 +383,31 @@ defmodule Tactics.Sim.ViewTest do
 
     %{
       state
-      | characters: scramble_characters(state, state.characters, state.doors, observer),
+      | characters: scramble_characters(state, state.characters, state.open, observer),
+        open: scramble_panes(state.board, state.open),
         random: nil,
         knowledge: %{observer => known}
     }
   end
 
-  defp scramble_characters(state, characters, doors, observer) do
+  # Panes end no line of sight, so not even those in sight are needed besides what is known.
+  defp scramble_panes(board, open) do
+    Enum.into(
+      Enum.filter(board.panes, fn _ -> Enum.random([true, false]) end),
+      MapSet.difference(open, MapSet.new(board.panes))
+    )
+  end
+
+  # A squad without a player is told where hostiles had their posts, see `Knowledge.goal/2`.
+  defp scramble_characters(state, characters, doors, observer) when observer in [:a, :b] do
+    Map.new(scrambled(state, characters, doors, observer), fn {id, character} ->
+      {id, %{character | post: characters[id].post}}
+    end)
+  end
+
+  defp scramble_characters(state, characters, doors, observer), do: scrambled(state, characters, doors, observer)
+
+  defp scrambled(state, characters, doors, observer) do
     known = state.knowledge[observer]
 
     Map.new(characters, fn {id, character} ->
@@ -400,17 +464,21 @@ defmodule Tactics.Sim.ViewTest do
         shot =
           if hidden?.(shot.shooter), do: %{shot | from: random_tuple(state.board), gun: "scrambled", pct: 1}, else: shot
 
-        to_seen? = Enum.any?(eyes, &looks_at?(state, step.doors, &1, shot.to))
-        if to_seen?, do: shot, else: %{shot | to: unseen_tuple(state, step.doors, eyes), hit: not shot.hit, pct: 1}
+        to_seen? =
+          (shot.broke != nil and own?.(shot.shooter)) or Enum.any?(eyes, &looks_at?(state, step.open, &1, shot.to))
+
+        unseen = unseen_tuple(state, step.open, eyes)
+        if to_seen?, do: shot, else: %{shot | to: unseen, hit: not shot.hit, pct: 1, target: 99, broke: unseen}
       end)
 
     keep = fn map -> Map.filter(map, fn {id, _} -> own?.(id) end) end
 
     %{
       step
-      | characters: scramble_characters(%{state | knowledge: step.knowledge}, step.characters, step.doors, side),
+      | characters: scramble_characters(%{state | knowledge: step.knowledge}, step.characters, step.open, side),
         actions: keep.(step.actions),
         moves: keep.(step.moves),
+        open: scramble_panes(state.board, step.open),
         shots: shots,
         deaths: Enum.reject(step.deaths, hidden?),
         knowledge: %{side => known}

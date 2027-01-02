@@ -60,7 +60,7 @@ defmodule Tactics.Sim.PerceptTest do
       state = assert_unaware(rows, people, others, turns)
 
       # There was something to learn.
-      assert MapSet.member?(state.doors, {9, 1})
+      assert MapSet.member?(state.open, {9, 1})
       assert health(state, 4) == 0
       assert is_map_key(Knowledge.percept(state, 3).sightings, 1)
     end
@@ -111,7 +111,7 @@ defmodule Tactics.Sim.PerceptTest do
         state = play(state, hd(context.turns))
         # The second shot kills.
         assert %{heard: heard, sightings: sightings, enemies: []} = Knowledge.percept(state, 2)
-        assert {heard, sightings} == {[%{tile: {4, 2}, step: 2}, %{tile: {4, 2}, step: 3}], %{}}
+        assert {heard, sightings} == {[%{tile: {4, 2}, turn: 1, step: 2}, %{tile: {4, 2}, turn: 1, step: 3}], %{}}
         # It is gone a turn later.
         assert Knowledge.percept(play(state), 2).heard == []
       end
@@ -123,15 +123,15 @@ defmodule Tactics.Sim.PerceptTest do
     :rand.seed(:exsss, 5)
 
     checked =
-      for seed <- 1..12, reduce: %{enemies: 0, sightings: 0, heard: 0, doors: 0, others: 0, unseen: 0} do
+      for seed <- 1..24, reduce: %{enemies: 0, sightings: 0, heard: 0, open: 0, panes: 0, others: 0, unseen: 0} do
         checked ->
-          {:ok, state} = Sim.new(constants(), yard01(), seed, full_roster())
+          {:ok, state} = Sim.new(constants(), if(rem(seed, 2) == 0, do: yard01(), else: office01()), seed, full_roster())
           hostiles = for {id, %{side: :hostile}} <- state.characters, do: id
-          nothing = Map.new(hostiles, &{&1, %{doors: MapSet.new(), seen: MapSet.new(), heard: []}})
+          nothing = Map.new(hostiles, &{&1, %{open: MapSet.new(), seen: MapSet.new(), heard: []}})
 
           {_, _, _, checked} =
             Enum.reduce(1..10, {state, %{}, nothing, checked}, fn _, {state, memories, history, checked} ->
-              now = %{characters: state.characters, doors: state.doors, step: 0, deaths: []}
+              now = %{characters: state.characters, open: state.open, step: 0, deaths: [], shots: []}
               history = remember(history, state, now)
               alive = Enum.filter(hostiles, &(health(state, &1) > 0))
               checked = Enum.reduce(alive, checked, &check_percept(state, &1, history[&1], &2))
@@ -160,8 +160,8 @@ defmodule Tactics.Sim.PerceptTest do
 
   defp take_in(known, state, step, eye) do
     seen = for other <- in_sight(state, step, eye), do: {other.id, other.tile, other.facing, state.turn, step.step}
-    doors = Enum.filter(step.doors, &looks_at?(state, step.doors, eye, &1))
-    %{known | doors: MapSet.union(known.doors, MapSet.new(doors)), seen: MapSet.union(known.seen, MapSet.new(seen))}
+    open = panes_learned(state, step, [eye])
+    %{known | open: MapSet.union(known.open, open), seen: MapSet.union(known.seen, MapSet.new(seen))}
   end
 
   # In the turn just played, for as long as it lived.
@@ -170,33 +170,33 @@ defmodule Tactics.Sim.PerceptTest do
         eye = step.characters[id],
         eye.health > 0 or id in step.deaths,
         tile <- unseen_shots(state, step, [eye]),
-        do: %{tile: tile, step: step.step}
+        do: %{tile: tile, turn: state.turn, step: step.step}
   end
 
   defp in_sight(state, step, eye) do
     for {id, other} <- step.characters,
         id != eye.id,
         other.health > 0 or id in step.deaths,
-        looks_at?(state, step.doors, eye, other.tile),
+        looks_at?(state, step.open, eye, other.tile),
         do: other
   end
 
   defp check_percept(state, id, history, checked) do
     percept = Knowledge.percept(state, id)
     self = state.characters[id]
-    others = in_sight(state, %{characters: state.characters, doors: state.doors, deaths: []}, self)
+    others = in_sight(state, %{characters: state.characters, open: state.open, deaths: []}, self)
     enemies = Enum.filter(others, &(&1.side != :hostile))
 
     # A new field has to be checked here too.
     assert percept |> Map.from_struct() |> Map.keys() |> Enum.sort() ==
-             [:board, :constants, :doors, :enemies, :gun, :heard, :mates, :occupied, :self, :sightings, :turn]
+             [:board, :constants, :enemies, :gun, :heard, :mates, :occupied, :open, :self, :sightings, :turn]
 
     assert {percept.self, percept.turn, percept.constants} == {self, state.turn, state.constants}
     assert percept.gun == state.constants.guns[self.gun]
     assert {percept.board.starts, percept.board.posts, percept.board.digest} == {%{a: [], b: []}, [], ""}
     assert percept.enemies == enemies |> Enum.sort_by(& &1.id) |> Enum.map(&Map.take(&1, [:id, :tile]))
     assert percept.occupied == MapSet.new(others, & &1.tile)
-    assert percept.doors == history.doors
+    assert percept.open == history.open
     assert percept.heard == history.heard
     assert percept.mates == []
 
@@ -212,7 +212,8 @@ defmodule Tactics.Sim.PerceptTest do
       enemies: checked.enemies + length(enemies),
       sightings: checked.sightings + map_size(percept.sightings),
       heard: checked.heard + length(percept.heard),
-      doors: checked.doors + MapSet.size(percept.doors),
+      open: checked.open + MapSet.size(percept.open),
+      panes: checked.panes + Enum.count(percept.open, &(&1 in state.board.panes)),
       others: checked.others + length(others) - length(enemies),
       unseen: checked.unseen + living - length(others) - 1
     }

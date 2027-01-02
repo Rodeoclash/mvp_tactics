@@ -38,8 +38,8 @@ defmodule Tactics.Sim.Conduct do
   def covers?(%{self: %{cone: nil}}, _tile), do: false
 
   def covers?(percept, tile) do
-    %{self: self, constants: constants, board: board, doors: doors, gun: gun} = percept
-    Rules.in_cone?(constants, board, doors, gun, self.tile, self.cone.target, tile)
+    %{self: self, constants: constants, board: board, open: open, gun: gun} = percept
+    Rules.in_cone?(constants, board, open, gun, self.tile, self.cone.target, tile)
   end
 
   @doc "Walks a path, at most `tile_limit` tiles of it, and aims at what `target` gives for where that ends."

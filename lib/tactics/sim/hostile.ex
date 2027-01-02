@@ -190,7 +190,7 @@ defmodule Tactics.Sim.Hostile do
 
   # Aims along the way that is left, or if there is none at the tile that `arrived` gives.
   defp walk(percept, tile, tile_limit, arrived) do
-    {:ok, path} = Planner.path(percept, percept.doors, percept.self.tile, tile)
+    {:ok, path} = Planner.path(percept, percept.open, percept.self.tile, tile)
     Conduct.go(percept, path, tile_limit, &(Enum.at(path, length(&1.path)) || arrived.(&1)))
   end
 
@@ -198,18 +198,18 @@ defmodule Tactics.Sim.Hostile do
   defp way_on(percept, walked, nil), do: Planner.ahead(percept, walked)
 
   defp way_on(percept, walked, tile) do
-    {:ok, [next | _]} = Planner.path(percept, walked.doors, walked.tile, tile)
+    {:ok, [next | _]} = Planner.path(percept, walked.open, walked.tile, tile)
     next
   end
 
   # At its corner it stays, unless somebody is in view from there whom its cone does not cover.
   defp fight(percept, memory) do
-    %{self: self, doors: doors} = percept
+    %{self: self, open: open} = percept
     %{target: target, hold: hold} = memory
 
     cond do
       hold != nil and hold.tile == self.tile and
-          (Conduct.covers?(percept, target) or not in_view?(percept, target, doors, self.tile)) ->
+          (Conduct.covers?(percept, target) or not in_view?(percept, target, open, self.tile)) ->
         {Conduct.watch(percept, hold.corner), memory}
 
       memory.by_ear ->
@@ -221,7 +221,7 @@ defmodule Tactics.Sim.Hostile do
   end
 
   defp fall_back(percept, memory) do
-    %{self: self, doors: doors} = percept
+    %{self: self, open: open} = percept
     %{target: target} = memory
 
     case way_out(percept, target) do
@@ -230,23 +230,23 @@ defmodule Tactics.Sim.Hostile do
 
       # Nobody at that place can see it where it stands.
       [] ->
-        corner = corner(percept, doors, self.tile, target)
+        corner = corner(percept, open, self.tile, target)
         {Conduct.watch(percept, corner), %{memory | hold: %{tile: self.tile, corner: corner}}}
 
       way ->
         walked = Planner.walk(percept, way)
-        corner = corner(percept, walked.doors, walked.tile, target)
+        corner = corner(percept, walked.open, walked.tile, target)
         {Planner.finish(percept, walked, corner), %{memory | hold: %{tile: walked.tile, corner: corner}}}
     end
   end
 
   # To the nearest tile that cannot be seen from there, and the furthest from there among equals.
   defp way_out(percept, target) do
-    %{self: self, constants: constants, board: board, doors: doors, occupied: occupied} = percept
+    %{self: self, constants: constants, board: board, open: open, occupied: occupied} = percept
     limits = {min(constants.patrol_move, constants.move_max), constants.steps_per_turn}
 
     board
-    |> Pathfinder.nearest(doors, occupied, self.tile, limits, &(not in_view?(percept, target, &1, &2)))
+    |> Pathfinder.nearest(open, occupied, self.tile, limits, &(not in_view?(percept, target, &1, &2)))
     |> Enum.min_by(
       fn way ->
         tile = List.last(way, self.tile)
@@ -259,14 +259,14 @@ defmodule Tactics.Sim.Hostile do
   # What to aim at from a tile that is out of view of the target: where somebody who comes from
   # there leaves its view. That is the corner, seen from the other side. If the way goes round
   # more than one, it is the last tile of it, and without a way the direction has to do.
-  defp corner(percept, doors, tile, target) do
+  defp corner(percept, open, tile, target) do
     %{gun: gun} = percept
 
     corner =
-      case Planner.path(percept, doors, tile, target) do
+      case Planner.path(percept, open, tile, target) do
         {:ok, [next | _] = path} ->
-          corner = Enum.find(path, &in_view?(percept, target, doors, &1))
-          if in_view?(percept, tile, doors, corner), do: corner, else: next
+          corner = Enum.find(path, &in_view?(percept, target, open, &1))
+          if in_view?(percept, tile, open, corner), do: corner, else: next
 
         {:error, :no_path} ->
           target
@@ -275,8 +275,8 @@ defmodule Tactics.Sim.Hostile do
     Conduct.towards(tile, corner, gun.range)
   end
 
-  defp in_view?(percept, target, doors, tile) do
-    Board.sees?(percept.board, doors, target, tile, percept.constants.sight_range)
+  defp in_view?(percept, target, open, tile) do
+    Board.sees?(percept.board, open, target, tile, percept.constants.sight_range)
   end
 
   # Stands if the enemy is in sight and in range of its gun.
@@ -291,19 +291,19 @@ defmodule Tactics.Sim.Hostile do
 
   # A way on which it cannot be seen from the target, as far as there is one worth going.
   defp way_round(percept, target) do
-    %{self: self, board: board, doors: doors, occupied: occupied, constants: constants} = percept
+    %{self: self, board: board, open: open, occupied: occupied, constants: constants} = percept
 
     exposed =
       for tile <- Board.around(board, target, constants.sight_range),
-          Board.walkable?(board, tile),
-          in_view?(percept, target, doors, tile),
+          Board.walkable?(board, open, tile),
+          in_view?(percept, target, open, tile),
           into: MapSet.new(),
           do: tile
 
     exposed = {exposed, constants.hunter_detour_steps}
 
-    with :error <- Pathfinder.hidden_path(board, doors, occupied, exposed, self.tile, target),
-         :error <- Pathfinder.hidden_path(board, doors, MapSet.new(), exposed, self.tile, target) do
+    with :error <- Pathfinder.hidden_path(board, open, occupied, exposed, self.tile, target),
+         :error <- Pathfinder.hidden_path(board, open, MapSet.new(), exposed, self.tile, target) do
       {:error, :no_path}
     end
   end

@@ -160,7 +160,9 @@ defmodule Tactics.Sim.Rules do
   defp aiming(from, target), do: %{tile: from, facing: Board.direction(from, target)}
 
   # Both distances are multiplied by the length of the axis, which cancels out.
-  defp in_wedge?(width, {x, y}, {ax, ay}, {tx, ty}) do
+  @doc "Whether a tile is between the two edges of a cone, however far away and whatever stands between."
+  @spec in_wedge?(width :: String.t(), from :: Board.tile(), target :: Board.tile(), Board.tile()) :: boolean
+  def in_wedge?(width, {x, y}, {ax, ay}, {tx, ty}) do
     along = (tx - x) * (ax - x) + (ty - y) * (ay - y)
     sideways = abs((tx - x) * (ay - y) - (ty - y) * (ax - x))
 

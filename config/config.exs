@@ -32,8 +32,8 @@ config :tactics, Tactics.Rooms,
   max_turns: 40,
   # How long a room stays open with nobody connected
   empty_room_ttl_seconds: 300,
-  # The map that rooms play
-  map: "yard01"
+  # The maps that a lobby can pick, as files in `priv/maps/`. The first is picked to start with
+  maps: ["yard01", "office01"]
 
 # Constants of the rules, see SPEC.md section 9. Read at the start of a match, passed to
 # the rules, and stored with each recorded match.

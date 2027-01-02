@@ -14,11 +14,12 @@ defmodule Tactics.Rooms.Match do
                 turn: 1,
                 # By squad, of `state`
                 views: %{},
-                # By living player and bot: `%{plan, preview}`, and the `draft` of a player
+                # By living player and bot: `%{plan, preview}`, with the `draft` of a player, and the
+                # `memory` of a bot for the turn after
                 drafts: %{},
                 # The players whose plans are locked in, and every living bot
                 ready: MapSet.new(),
-                # By hostile and bot
+                # By hostile and bot, as the turn began
                 memories: %{},
                 # `%{state, trace}` once the turn is resolved
                 result: nil,
@@ -67,16 +68,11 @@ defmodule Tactics.Rooms.Match do
     drawn |> Enum.sort() |> Enum.map(&elem(&1, 1))
   end
 
-  # The bots plan at once, so that their squad sees it while planning.
   defp begin_turn(match, state) do
-    bots = Sim.bot_plans(state, match.memories)
-
     match = %{
       match
       | state: state,
         views: Map.new(match.views, fn {side, _} -> {side, Sim.view(state, side)} end),
-        ready: MapSet.new(Map.keys(bots)),
-        memories: Map.merge(match.memories, Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end)),
         result: nil,
         playback: %{}
     }
@@ -87,7 +83,14 @@ defmodule Tactics.Rooms.Match do
         {id, Map.put(planned, :draft, @empty_draft)}
       end)
 
-    %{match | drafts: Map.merge(drafts, bots)}
+    # The bots plan at once, so that their squad sees it while planning.
+    bots = for {side, _} <- match.views, planned <- plan_bots(match, side, drafts), into: %{}, do: planned
+    %{match | drafts: Map.merge(drafts, bots), ready: MapSet.new(Map.keys(bots))}
+  end
+
+  # What the bots of a squad do about the drafts of its players.
+  defp plan_bots(match, side, drafts) do
+    Sim.bot_plans(match.state, side, match.memories, for({id, %{draft: draft}} <- drafts, into: %{}, do: {id, draft}))
   end
 
   @doc "The players who are alive as the turn begins."
@@ -96,10 +99,16 @@ defmodule Tactics.Rooms.Match do
   def phase(%{result: nil}), do: :planning
   def phase(_match), do: :action
 
-  @doc "Keeps a draft if the rules allow it."
-  def draft(match, id, draft) do
+  @doc """
+  Keeps a draft of a player if the rules allow it, and lets the bots of the squad plan anew. Returns
+  its preview, and those of the bots that changed by it as `{id, preview}`.
+  """
+  def draft(match, id, side, draft) do
     with {:ok, planned} <- Sim.plan(match.state, id, draft) do
-      {:ok, planned.preview, put_in(match.drafts[id], Map.put(planned, :draft, draft))}
+      drafts = Map.put(match.drafts, id, Map.put(planned, :draft, draft))
+      bots = plan_bots(match, side, drafts)
+      changed = for {bot, %{preview: preview}} <- Enum.sort(bots), preview != drafts[bot].preview, do: {bot, preview}
+      {:ok, planned.preview, changed, %{match | drafts: Map.merge(drafts, bots)}}
     end
   end
 
@@ -125,12 +134,16 @@ defmodule Tactics.Rooms.Match do
 
     hostile = for %{id: id, side: :hostile} <- match.roster, do: {id, Sim.hostile_plan(state, id, memories[id])}
     plans = Map.merge(plans, Map.new(hostile, fn {id, {plan, _}} -> {id, plan} end))
+
+    remembered =
+      for({id, %{memory: memory}} <- drafts, do: {id, memory}) ++ for({id, {_, memory}} <- hostile, do: {id, memory})
+
     result = Sim.resolve(state, plans)
 
     %{
       match
       | result: result,
-        memories: Map.merge(memories, Map.new(hostile, fn {id, {_, memory}} -> {id, memory} end)),
+        memories: Enum.into(remembered, memories),
         playback: Map.new(match.views, fn {side, _} -> {side, Sim.trace_view(state, result.trace, side)} end),
         turns: [%{plans: plans, hash: Sim.hash(result.state)} | turns]
     }

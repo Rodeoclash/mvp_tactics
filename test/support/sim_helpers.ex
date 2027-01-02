@@ -13,7 +13,6 @@ defmodule Tactics.SimHelpers do
   alias Tactics.Sim
   alias Tactics.Sim.Board
 
-  @yard01 "priv/maps/yard01.json"
   @types "priv/types.json"
 
   # No chance involved: every shot hits.
@@ -30,8 +29,11 @@ defmodule Tactics.SimHelpers do
   @doc "The live guns, with something changed in all of them."
   def guns(changes), do: for(gun <- constants()[:guns], do: Map.merge(gun, changes))
 
-  def yard01 do
-    {:ok, map} = Sim.load_map(File.read!(@yard01), File.read!(@types))
+  def yard01, do: map("yard01")
+  def office01, do: map("office01")
+
+  defp map(name) do
+    {:ok, map} = Sim.load_map(File.read!("priv/maps/#{name}.json"), File.read!(@types))
     map
   end
 
@@ -96,8 +98,15 @@ defmodule Tactics.SimHelpers do
     object = fn object -> %{"terrain" => "floor", "object" => object} end
 
     file = %{
+      "name" => "Arena",
       "levels" => [floor ++ [wall, String.pad_trailing("........", width, "#"), wall]],
-      "palette" => %{"." => object.(nil), "#" => object.("wall"), "o" => object.("low_cover"), "+" => object.("door")},
+      "palette" => %{
+        "." => object.(nil),
+        "#" => object.("wall"),
+        "o" => object.("low_cover"),
+        "+" => object.("door"),
+        "=" => object.("glass")
+      },
       "starts" => starts,
       "posts" => posts ++ spare
     }
@@ -140,32 +149,34 @@ defmodule Tactics.SimHelpers do
 
   @doc "A turn of plans for everybody: drawn at random for the players, rules for the others."
   def random_plans(state, memories) do
-    bots = Sim.bot_plans(state, memories)
-    plans = Map.new(bots, fn {id, %{plan: plan}} -> {id, plan} end)
-    memories = Map.merge(memories, Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end))
+    living = for {id, character} <- Enum.sort(state.characters), character.health > 0, do: {id, character}
+    drafts = for {id, %{kind: :player}} <- living, into: %{}, do: {id, random_taken_draft(state, id)}
+    players = Map.new(drafts, fn {id, draft} -> {id, state |> Sim.plan(id, draft) |> elem(1)} end)
+    bots = plan_bots(state, memories, drafts)
 
-    state.characters
-    |> Enum.sort()
-    |> Enum.reduce({plans, memories}, fn {id, character}, {plans, memories} ->
-      cond do
-        character.health == 0 or character.kind == :bot ->
-          {plans, memories}
-
-        character.side == :hostile ->
-          {plan, memory} = Sim.hostile_plan(state, id, memories[id])
-          {Map.put(plans, id, plan), Map.put(memories, id, memory)}
-
-        true ->
-          {Map.put(plans, id, random_plan(state, id)), memories}
+    hostiles =
+      for {id, %{side: :hostile}} <- living, into: %{} do
+        {plan, memory} = Sim.hostile_plan(state, id, memories[id])
+        {id, %{plan: plan, memory: memory}}
       end
-    end)
+
+    planned = players |> Map.merge(bots) |> Map.merge(hostiles)
+    remembered = for {id, %{memory: memory}} <- planned, into: memories, do: {id, memory}
+    {Map.new(planned, fn {id, %{plan: plan}} -> {id, plan} end), remembered}
+  end
+
+  @doc "What the bots of both squads plan."
+  def plan_bots(state, memories, drafts \\ %{}) do
+    Map.merge(Sim.bot_plans(state, :a, memories, drafts), Sim.bot_plans(state, :b, memories, drafts))
   end
 
   # A draft that the rules refuse is drawn again.
-  defp random_plan(state, id) do
-    case Sim.plan(state, id, random_draft(state.board)) do
-      {:ok, %{plan: plan}} -> plan
-      {:error, _} -> random_plan(state, id)
+  defp random_taken_draft(state, id) do
+    draft = random_draft(state.board)
+
+    case Sim.plan(state, id, draft) do
+      {:ok, _} -> draft
+      {:error, _} -> random_taken_draft(state, id)
     end
   end
 
@@ -183,6 +194,17 @@ defmodule Tactics.SimHelpers do
   end
 
   @doc """
+  The panes that somebody in `watchers` knows to be broken after a step: the broken ones in sight,
+  those that break in sight, and those that they break themselves. Worked out from the truth.
+  """
+  def panes_learned(state, step, watchers) do
+    ids = Enum.map(watchers, & &1.id)
+    sees? = fn tile -> Enum.any?(watchers, &looks_at?(state, step.open, &1, tile)) end
+    breaking = for %{broke: pane, shooter: id} <- step.shots, pane != nil, id in ids or sees?.(pane), do: pane
+    MapSet.new(breaking ++ for(tile <- step.open, sees?.(tile), do: tile))
+  end
+
+  @doc """
   The tiles of the shots of a step that somebody in `listeners` heard without any of them seeing
   the shooter, worked out from the truth. `listeners` are as they were in the step.
   """
@@ -194,7 +216,7 @@ defmodule Tactics.SimHelpers do
       for shot <- step.shots,
           shot.shooter not in Enum.map(listeners, & &1.id),
           Enum.any?(listeners, &Board.within?(&1.tile, shot.from, guns[shot.gun].loud)),
-          not Enum.any?(listeners, &looks_at?(state, step.doors, &1, shot.from)),
+          not Enum.any?(listeners, &looks_at?(state, step.open, &1, shot.from)),
           do: shot.from
 
     Enum.sort(tiles)
@@ -202,7 +224,7 @@ defmodule Tactics.SimHelpers do
 
   def random_tile(board) do
     tile = {:rand.uniform(board.width) - 1, :rand.uniform(board.height) - 1}
-    if Board.walkable?(board, tile), do: Tuple.to_list(tile), else: random_tile(board)
+    if Board.walkable?(board, MapSet.new(), tile), do: Tuple.to_list(tile), else: random_tile(board)
   end
 
   @doc "Each squad has three players and a bot."

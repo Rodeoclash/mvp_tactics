@@ -138,7 +138,7 @@ defmodule Tactics.Sim.HostileTest do
     end
   end
 
-  defp sees?(state, from, to), do: Board.sees?(state.board, state.doors, List.to_tuple(from), List.to_tuple(to), 18)
+  defp sees?(state, from, to), do: Board.sees?(state.board, state.open, List.to_tuple(from), List.to_tuple(to), 18)
 
   describe "a hunter" do
     test "comes round out of sight of where it saw somebody, and runs straight if it cannot" do

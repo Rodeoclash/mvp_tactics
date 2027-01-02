@@ -1,5 +1,5 @@
 {
-  "name": "yard01",
+  "name": "Yard",
   "palette": {
     "#": { "terrain": "floor", "object": "wall" },
     ".": { "terrain": "floor", "object": null },

@@ -5,7 +5,7 @@ defmodule Tactics.Sim.State do
   alias Tactics.Sim.Knowledge
   alias Tactics.Sim.Rules
 
-  @enforce_keys [:constants, :board, :turn, :characters, :doors, :random, :knowledge]
+  @enforce_keys [:constants, :board, :turn, :characters, :open, :random, :knowledge]
   defstruct @enforce_keys
 
   @type id :: pos_integer
@@ -31,8 +31,8 @@ defmodule Tactics.Sim.State do
           # The turn that is being planned, from 1
           turn: pos_integer,
           characters: %{id => character},
-          # Those that are open
-          doors: Board.open(),
+          # Doors that are open, and panes that are broken
+          open: Board.open(),
           # As exported by :rand, which is plain data
           random: :rand.export_state(),
           knowledge: Knowledge.t()
@@ -43,7 +43,7 @@ defmodule Tactics.Sim.State do
     with {:ok, constants} <- Rules.constants(constants),
          :ok <- check_roster(roster, constants.guns),
          {:ok, characters} <- place(roster, board, constants) do
-      doors = MapSet.new()
+      open = MapSet.new()
 
       {:ok,
        %__MODULE__{
@@ -51,9 +51,9 @@ defmodule Tactics.Sim.State do
          board: board,
          turn: 1,
          characters: characters,
-         doors: doors,
+         open: open,
          random: :exsss |> :rand.seed_s(seed) |> :rand.export_seed_s(),
-         knowledge: Knowledge.new(constants, board, doors, characters)
+         knowledge: Knowledge.new(constants, board, open, characters)
        }}
     end
   end

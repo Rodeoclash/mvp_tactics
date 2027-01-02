@@ -12,13 +12,15 @@ defmodule Tactics.Sim.MapFile do
   def load(map_json, types_json) do
     with {:ok, types} <- decode(types_json, ["terrains", "objects"], :invalid_types),
          {:ok, types} <- parse_types(types),
-         {:ok, file} <- decode(map_json, ["levels", "palette", "starts", "posts"], :invalid_map),
+         {:ok, file} <- decode(map_json, ["name", "levels", "palette", "starts", "posts"], :invalid_map),
+         {:ok, name} <- parse_name(file["name"]),
          {:ok, palette} <- parse_palette(file["palette"], types),
          {:ok, board} <- parse_levels(file["levels"], palette),
          {:ok, starts} <- parse_starts(board, file["starts"]),
          {:ok, posts} <- parse_posts(board, file["posts"]),
          :ok <- check_distinct(Enum.map(starts.a ++ starts.b ++ posts, & &1.tile)) do
-      board = %{board | starts: starts, posts: posts, layout: layout(board, file["levels"], palette, types)}
+      layout = layout(board, file["levels"], palette, types)
+      board = %{board | name: name, starts: starts, posts: posts, layout: layout}
       {:ok, %{board | digest: digest(board)}}
     end
   end
@@ -30,6 +32,9 @@ defmodule Tactics.Sim.MapFile do
       {:error, _} -> {:error, :invalid_json}
     end
   end
+
+  defp parse_name(name) when is_binary(name) and name != "", do: {:ok, name}
+  defp parse_name(_), do: {:error, :invalid_map}
 
   defp parse_types(%{"terrains" => %{} = terrains, "objects" => %{} = objects}) do
     with :ok <- check_ids(terrains, objects),
@@ -49,11 +54,25 @@ defmodule Tactics.Sim.MapFile do
   defp parse_type({id, %{"height" => height, "colour" => colour, "walk" => walk, "see" => see, "cover" => cover} = type})
        when is_integer(height) and height >= 0 and is_binary(colour) and is_boolean(walk) and is_boolean(see) and
               is_boolean(cover) do
-    # Only doors have it.
+    # Only doors have the first, only glass the second, and only what has a model the third.
     opens = Map.get(type, "opens", false)
+    breaks = Map.get(type, "breaks", false)
+    model = Map.get(type, "model")
 
-    if is_boolean(opens) and colour =~ ~r/\A#[0-9a-f]{6}\z/,
-      do: {id, %{height: height, colour: colour, walk: walk, see: see, cover: cover, opens: opens}}
+    if is_boolean(opens) and is_boolean(breaks) and colour =~ ~r/\A#[0-9a-f]{6}\z/ and
+         (model == nil or (is_binary(model) and model =~ ~r/\A[a-z0-9_]+\z/)) do
+      {id,
+       %{
+         height: height,
+         colour: colour,
+         model: model,
+         walk: walk,
+         see: see,
+         cover: cover,
+         opens: opens,
+         breaks: breaks
+       }}
+    end
   end
 
   defp parse_type(_), do: nil
@@ -75,14 +94,15 @@ defmodule Tactics.Sim.MapFile do
 
   defp parse_entry(_, _types), do: nil
 
-  defp properties(terrain, nil), do: Map.take(terrain, [:walk, :see, :cover, :opens])
+  defp properties(terrain, nil), do: Map.take(terrain, [:walk, :see, :cover, :opens, :breaks])
 
   defp properties(terrain, object) do
     %{
       walk: terrain.walk and object.walk,
       see: terrain.see and object.see,
       cover: terrain.cover or object.cover,
-      opens: object.opens
+      opens: object.opens,
+      breaks: object.breaks
     }
   end
 
@@ -94,12 +114,19 @@ defmodule Tactics.Sim.MapFile do
       chars = Enum.flat_map(rows, &String.graphemes/1)
 
       with {:ok, tiles} <- parse_all(chars, &palette[&1][:properties], :unknown_tile) do
+        where = fn property ->
+          for {%{^property => true}, i} <- Enum.with_index(tiles), do: {rem(i, width), div(i, width)}
+        end
+
         {:ok,
          %Board{
+           name: "",
            width: width,
            height: length(rows),
            layout: %{},
            grid: List.to_tuple(tiles),
+           doors: where.(:opens),
+           panes: where.(:breaks),
            starts: %{a: [], b: []},
            posts: [],
            digest: ""
@@ -180,7 +207,7 @@ defmodule Tactics.Sim.MapFile do
   # Of what the rules read, and not of names and colours. The order of the keys of a map is
   # not fixed, so there are none in it.
   defp digest(board) do
-    grid = for tile <- Tuple.to_list(board.grid), do: {tile.walk, tile.see, tile.cover, tile.opens}
+    grid = for tile <- Tuple.to_list(board.grid), do: {tile.walk, tile.see, tile.cover, tile.opens, tile.breaks}
     starts = for side <- [:a, :b], start <- board.starts[side], do: {side, start.tile, start.facing}
     posts = for post <- board.posts, do: {post.tile, post.facing, post.route}
     :crypto.hash(:sha256, :erlang.term_to_binary({board.width, grid, starts, posts}))

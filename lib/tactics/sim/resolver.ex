@@ -14,10 +14,13 @@ defmodule Tactics.Sim.Resolver do
           shooter: id,
           gun: Rules.gun_id(),
           from: Board.tile(),
+          # Where it ends: at the target, or at the pane that it breaks
           to: Board.tile(),
-          target: id,
+          # Nobody if it broke a pane
+          target: id | nil,
           pct: 0..100,
-          hit: boolean
+          hit: boolean,
+          broke: Board.tile() | nil
         }
   @type step :: %{
           step: pos_integer,
@@ -27,7 +30,8 @@ defmodule Tactics.Sim.Resolver do
           # Of the living: "move", "open", "arm", "armed", or "idle"
           actions: %{id => String.t()},
           moves: %{id => Movement.result()},
-          doors: Board.open(),
+          # As the shots were fired. A pane that one of them broke is open from the next step on
+          open: Board.open(),
           shots: [shot],
           deaths: [id],
           # As of the moment after the moves, and with the shots and the deaths of the step
@@ -42,7 +46,7 @@ defmodule Tactics.Sim.Resolver do
       characters: state.characters,
       # What is left of each plan: the way still to go, and the aim if it has not begun
       orders: orders(state, plans),
-      doors: state.doors,
+      open: state.open,
       random: :rand.seed_s(state.random),
       knowledge: Knowledge.begin_turn(state.knowledge, state.characters, state.turn)
     }
@@ -61,9 +65,9 @@ defmodule Tactics.Sim.Resolver do
         state
         | turn: state.turn + 1,
           characters: characters,
-          doors: turn.doors,
+          open: turn.open,
           random: :rand.export_seed_s(turn.random),
-          knowledge: Knowledge.settle(turn.knowledge, constants, state.board, turn.doors, characters)
+          knowledge: Knowledge.settle(turn.knowledge, constants, state.board, turn.open, characters)
       }
     }
   end
@@ -95,14 +99,16 @@ defmodule Tactics.Sim.Resolver do
 
     directions = for {id, %{way: [direction | _]}} <- orders, into: %{}, do: {id, direction}
     tiles = for character <- State.living(characters), into: %{}, do: {character.id, character.tile}
-    moves = Movement.resolve(board, turn.doors, tiles, directions)
+    moves = Movement.resolve(board, turn.open, tiles, directions)
     characters = Enum.reduce(moves, characters, &put_move(&1, directions, &2))
-    doors = for {_, %{opened: door}} <- moves, door != nil, into: turn.doors, do: door
+    open = for {_, %{opened: door}} <- moves, door != nil, into: turn.open, do: door
 
-    knowledge = Knowledge.observe(turn.knowledge, constants, board, doors, characters, {state.turn, number})
+    knowledge = Knowledge.observe(turn.knowledge, constants, board, open, characters, {state.turn, number})
 
-    {shots, random} = shoot(constants, board, doors, characters, moves, turn.random)
-    knowledge = Knowledge.hear(knowledge, constants, board, doors, characters, shots, number)
+    {shots, random} = shoot(constants, board, open, characters, moves, turn.random)
+    knowledge = Knowledge.hear(knowledge, constants, board, open, characters, shots, {state.turn, number})
+    breaks = Enum.filter(shots, & &1.broke)
+    knowledge = Knowledge.see_breaks(knowledge, constants, board, open, characters, breaks)
     actions = Map.new(orders, fn {id, _} -> {id, action(moves[id], characters[id])} end)
     {characters, deaths} = damage(constants, characters, shots)
     knowledge = Knowledge.witness(knowledge, characters, deaths)
@@ -112,7 +118,7 @@ defmodule Tactics.Sim.Resolver do
       characters: characters,
       actions: actions,
       moves: moves,
-      doors: doors,
+      open: open,
       shots: shots,
       deaths: deaths,
       knowledge: knowledge
@@ -121,7 +127,7 @@ defmodule Tactics.Sim.Resolver do
     turn = %{
       characters: end_step(constants, characters, shots),
       orders: Map.new(orders, fn {id, order} -> {id, %{order | way: way_left(order.way, moves[id])}} end),
-      doors: doors,
+      open: for(%{broke: pane} <- breaks, into: open, do: pane),
       random: random,
       knowledge: knowledge
     }
@@ -170,42 +176,43 @@ defmodule Tactics.Sim.Resolver do
   defp way_left([_ | way], _move), do: way
 
   # One after the other by number, because that is the order of the rolls. They all count as
-  # fired at the same time: nobody is hurt before all have fired.
-  defp shoot(constants, board, doors, characters, moves, random) do
+  # fired at the same time: nobody is hurt and no pane is broken before all have fired.
+  defp shoot(constants, board, open, characters, moves, random) do
     living = characters |> State.living() |> Enum.sort_by(& &1.id)
 
     Enum.flat_map_reduce(living, random, fn shooter, random ->
       gun = constants.guns[shooter.gun]
 
-      case target(constants, board, doors, gun, shooter, living) do
+      case target(constants, board, open, gun, shooter, living) do
         nil ->
           {[], random}
 
         target ->
-          {roll, random} = :rand.uniform_s(100, random)
-          moved = match?(%{path: [_]}, moves[target.id])
-          pct = Rules.hit_chance(constants, board, gun, shooter.tile, target.tile, moved)
+          shot = %{shooter: shooter.id, gun: gun.id, from: shooter.tile}
 
-          shot = %{
-            shooter: shooter.id,
-            gun: gun.id,
-            from: shooter.tile,
-            to: target.tile,
-            target: target.id,
-            pct: pct,
-            hit: roll <= pct
-          }
+          {end_of_shot, random} =
+            case Board.pane(board, open, shooter.tile, target.tile) do
+              nil ->
+                moved = match?(%{path: [_]}, moves[target.id])
+                pct = Rules.hit_chance(constants, board, gun, shooter.tile, target.tile, moved)
+                {roll, random} = :rand.uniform_s(100, random)
+                {%{to: target.tile, target: target.id, pct: pct, hit: roll <= pct, broke: nil}, random}
 
-          {[shot], random}
+              # It hits nobody for certain, so there is nothing to roll.
+              pane ->
+                {%{to: pane, target: nil, pct: 0, hit: false, broke: pane}, random}
+            end
+
+          {[Map.merge(shot, end_of_shot)], random}
       end
     end)
   end
 
-  defp target(constants, board, doors, gun, %{cone: %{arming: 0, target: aim}, reload: 0} = shooter, living) do
+  defp target(constants, board, open, gun, %{cone: %{arming: 0, target: aim}, reload: 0} = shooter, living) do
     %{side: side, tile: from} = shooter
 
     living
-    |> Enum.filter(&(&1.side != side and Rules.in_cone?(constants, board, doors, gun, from, aim, &1.tile)))
+    |> Enum.filter(&(&1.side != side and Rules.in_cone?(constants, board, open, gun, from, aim, &1.tile)))
     |> Enum.min_by(&{Board.distance_squared(from, &1.tile), &1.id}, fn -> nil end)
   end
 
