@@ -201,7 +201,18 @@ Hostiles follow fixed rules that a player can learn by watching. Each gets only 
 | --- | --- | --- |
 | Patrol (SMG) | Walks towards one point of its route a turn, at most 5 tiles, and aims along the next piece of it. **In a fight it falls back:** once it has seen an enemy, it walks to the nearest tile from which the place where it saw that enemy cannot be seen, and aims at the corner that it went round. There it holds. If there is no such tile within reach, it stands and aims at the enemy. After `HOSTILE_FORGET_TURNS` without seeing or hearing anybody, it walks on. | Reading a route, being where it does not look, and not walking round the corner that it watches |
 | Hunter (shotgun) | Stands at its post and aims the way it faces. With an enemy in sight within 6 tiles, it stands and aims at it. **Otherwise it comes round:** it runs up to 6 tiles towards where it saw one last, by a way that keeps out of sight of that place as long as there is one, stops a tile short, and aims there. Having got there and seen or heard nobody for `HOSTILE_FORGET_TURNS`, it goes back. | Using one's own trail as bait, and watching one's back |
-| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it goes straight towards where the squad saw it last, stops at the first tile from which it has a line to that place within range, and aims there. Otherwise it goes with its squad: it keeps within 2 tiles of where the plan of the nearest living player of its squad ends, and aims a way that neither that player nor a bot before it covers. Its plan is made anew whenever a player of its squad changes a plan. Before a player has planned anything in a turn, a bot does not wait: it plans as if the squad had no player, so that it is seen to go ahead from the first moment, and falls in with the player as soon as there is a plan. A squad without a living player goes on as if it had one: its first bot leads towards the start of the nearest other squad that is in the match, or of the nearest post of a hostile if there is no other squad, and the others go with it. | Nothing. Bots are there to test the game with, and will change: capable teammates, and a squad to play against alone |
+| Bot (`BOT_GUN`), on a squad | With an enemy of the squad in its own line of sight within the range of its gun, it stands and aims at it. With one known but further off or out of sight, it closes in carefully (since build 11, below the table). Otherwise it goes with its squad: it keeps within 2 tiles of where the plan of the nearest living player of its squad ends, and aims a way that neither that player nor a bot before it covers. Its plan is made anew whenever a player of its squad changes a plan. Before a player has planned anything in a turn, a bot does not wait: it plans as if the squad had no player, so that it is seen to go ahead from the first moment, and falls in with the player as soon as there is a plan. A squad without a living player goes on as if it had one: its first bot leads towards the start of the nearest other squad that is in the match, or of the nearest post of a hostile if there is no other squad, and the others go with it. | Nothing. Bots are there to test the game with, and will change: capable teammates, and a squad to play against alone |
+
+**How a bot closes in on an enemy that it knows of** (build 11; before, it ran straight at the place and died arriving). "The place" is where its squad saw or heard the enemy last.
+
+1. **It arrives armed.** It never walks so far that its cone would not be armed by the end of the turn: with the SMG at most 5 tiles, with the rifle or the shotgun at most 4, less if a door is in the way.
+2. **It does not step into the open.** Of the tiles within that reach it takes one from which it has a line to the place within the range of its gun, in this order: one with cover towards the place; one at a corner, next to a tile that the place cannot see; and only then open floor. Among equals, the one with the shortest walk.
+3. **If no tile in reach has a line,** it goes towards the place by the way on which the fewest tiles are in sight of it, as a hunter does (`BOT_DETOUR_STEPS`), and ends on a tile that the place cannot see, aiming at the corner where somebody coming from there would appear.
+4. **It lets the enemy come.** If the enemy was last seen walking towards the squad, or is within `BOT_HOLD_RANGE` tiles of walking, the bot does not go to meet it: it takes the best tile by rule 2 within 2 tiles of where it stands, and aims at where the enemy would appear.
+5. **Hurt, it backs off.** With health at or below `BOT_RETREAT_HEALTH`, and an enemy that can see it, it walks to the nearest tile out of sight of the place and aims at the corner it went round. It does not close in again while it is hurt, but still fires at whoever comes into its cone.
+6. **Squadmates do not stack.** A bot does not end on a tile next to the end of a squadmate's plan if another tile of the same rank is in reach, and a second bot that closes in on the same place prefers a tile whose line to the place comes from a different side.
+
+The rules are tried in this order: 5, then 4, then 1 to 3, with 6 applied to whatever tile is chosen. A bot on a player's squad follows them too, so it no longer runs off from its player at the first sight of an enemy.
 
 All of them keep a cone that already covers what they aim at, because a new one would have to arm again. None of them knows that it has killed somebody: it goes on watching the place.
 
@@ -285,6 +296,9 @@ Every value below lives in one config file, `config/config.exs`, under its name 
 | `GUNS` | section 3.3 | For each gun: cone, range, `arm`, `cycle`, damage, the three numbers of its chance to hit, and `loud` |
 | `BOT_GUN` | SMG | What a bot on a squad carries |
 | `HUNTER_DETOUR_STEPS` | 3 | How many steps more a hunter counts for each tile of its way that is in sight of the place it goes to. 0 goes straight |
+| `BOT_DETOUR_STEPS` | 3 | The same for a bot that closes in on an enemy |
+| `BOT_HOLD_RANGE` | 8 | Tiles of walking within which a bot waits for a known enemy instead of going to meet it |
+| `BOT_RETREAT_HEALTH` | 50 | Health at or below which a bot backs off out of sight |
 | `PATROL_MOVE` | 5 | Tiles that a patrol walks in a turn at most |
 | `DEFAULT_GUN` | SMG | What a player carries who did not pick |
 | `PATROL_GUN`, `HUNTER_GUN` | SMG, shotgun | What the hostiles carry |
@@ -409,6 +423,7 @@ What has been kept open for these so far:
 |A hostile as the same model as a squad member, tinted red|Samuel could not tell the enemy squad from the hostiles. In his match on build 8 he took the patrol that killed him for a player of the other squad|
 |An office laid out like an office: rows of cubicles, desks against partitions|Cluttered, and some of it made no sense. Laid out for play, with the idea of an office|
 |The view gliding to a shot that is heard, in the playback|Built in build 9 at Samuel's "maybe". He played two matches and did not see it happen, and does not think it is needed|
+|A bot that ran straight at a known enemy and stopped at the first tile with a line|Samuel: the bots really rush towards the others when they discover them. In his two matches on build 9 half the board was dead by turn 4, mostly bots that arrived unarmed in the open|
 
 ### 13.2 Measured
 
@@ -563,6 +578,12 @@ Build 9:
   - The four corners of the office are within about 3.5 points of each other over 2000 matches.
   - The yard is not fair with four squads: which start wins depends on the gun, and with rifles C and D win 1 in 100. It was made for two.
   - Every match of a run begins the same, since bots only differ once a shot has rolled. A run is one opening played many times.
+
+Build 11:
+
+- Samuel asked for smarter bots that do not rush. What "smarter" means was not asked: six rules in section 8.3, each one a thing a careful player does (arrive armed, use cover and corners, come round out of sight, let the enemy come, back off when hurt, do not bunch up). They are fixed rules, so a bot can still be read and baited.
+- Hostiles are left as they are.
+- How it is judged before he plays: by `just sim` against the numbers of build 9 (office, four squads of four SMGs: median 7 turns, first shot in turn 2). Matches should last longer and fewer characters should die in the step in which they arrive, without more than a few matches in a hundred running to turn 40.
 
 Facing, in build 2:
 
