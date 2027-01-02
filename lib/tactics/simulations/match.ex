@@ -25,8 +25,10 @@ defmodule Tactics.Simulations.Match do
           timed_out: boolean,
           turns: pos_integer,
           shots: [shot],
-          deaths: [Sim.char_id()]
+          deaths: [death]
         }
+  # `arriving` is whether it had walked in that turn and had no armed cone when it died
+  @type death :: %{id: Sim.char_id(), arriving: boolean}
 
   @spec play(Sim.constants(), Sim.game_map(), seed :: integer, Sim.roster(), max_turns :: pos_integer) :: t
   def play(constants, map, seed, roster, max_turns) do
@@ -60,7 +62,8 @@ defmodule Tactics.Simulations.Match do
     %{state: state, trace: trace} = Sim.resolve(state, for({id, plan, _} <- planned, into: %{}, do: {id, plan}))
 
     {fired, health} = Enum.flat_map_reduce(trace, health, &shots(match, number, &1, &2))
-    kept = {[fired | shots], [Enum.flat_map(trace, & &1.deaths) | deaths], health}
+    {died, _} = Enum.flat_map_reduce(trace, MapSet.new(), &deaths/2)
+    kept = {[fired | shots], [died | deaths], health}
 
     case Sim.outcome(state) do
       :running when number < match.max_turns -> turn(match, state, memories, number + 1, kept)
@@ -77,6 +80,12 @@ defmodule Tactics.Simulations.Match do
       shots: shots |> Enum.reverse() |> Enum.concat(),
       deaths: deaths |> Enum.reverse() |> Enum.concat()
     }
+  end
+
+  # `walked` are those who have entered a tile in the turn so far.
+  defp deaths(step, walked) do
+    walked = for {id, %{path: [_ | _]}} <- step.moves, into: walked, do: id
+    {for(id <- step.deaths, do: %{id: id, arriving: id in walked and step.actions[id] != "armed"}), walked}
   end
 
   defp shots(match, turn, step, health) do

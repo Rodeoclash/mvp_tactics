@@ -28,7 +28,7 @@ defmodule Tactics.SimulationsTest do
       match = Match.play(constants(), yard01(), seed, roster, 40)
       kills = for %{killed: id} when id != nil <- match.shots, do: id
       assert kills != []
-      assert Enum.sort(kills) == Enum.sort(match.deaths)
+      assert Enum.sort(kills) == match.deaths |> Enum.map(& &1.id) |> Enum.sort()
       damage = match.shots |> Enum.map(& &1.damage) |> Enum.sum()
       assert damage in (100 * length(kills))..(100 * length(roster))
     end

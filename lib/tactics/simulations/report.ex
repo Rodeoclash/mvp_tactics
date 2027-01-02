@@ -10,14 +10,14 @@ defmodule Tactics.Simulations.Report do
   def markdown(matches, setup, roster, guns, max_turns) do
     people = Map.new(roster, &{&1.id, &1})
     shots = for match <- matches, shot <- match.shots, do: Map.put(shot, :by, people[shot.shooter])
-    deaths = for match <- matches, id <- match.deaths, do: people[id]
+    deaths = for match <- matches, %{id: id, arriving: arriving} <- match.deaths, do: {people[id], arriving}
 
     """
     ## #{setup.map}, #{length(matches)} matches
 
     #{table(["Side", "Guns", "Wins", "Share", "Median turn of its first shot", "Members who never fired"], sides(matches, roster))}
 
-    #{table(["Gun", "Shots", "Hits", "Hit rate", "At glass", "Damage", "Kills", "Deaths of its carriers", "Kill distance, median", "90th percentile"], guns(shots, deaths, roster, guns))}
+    #{table(["Gun", "Shots", "Hits", "Hit rate", "At glass", "Damage", "Kills", "Deaths of its carriers", "Of them unarmed after a move", "Kill distance, median", "90th percentile"], guns(shots, deaths, roster, guns))}
 
     #{table(["Turns, median", "90th percentile", "Reached turn #{max_turns}", "Characters who never fired"], [length_row(matches, roster)])}
     """
@@ -55,6 +55,7 @@ defmodule Tactics.Simulations.Report do
       kills = Enum.filter(fired, & &1.killed)
       hits = Enum.count(fired, & &1.hit)
       distances = Enum.map(kills, & &1.distance)
+      arrivals = for {character, arriving} <- deaths, carries?(character, gun, hostile?), do: arriving
 
       [
         if(hostile?, do: "#{gun.name} of hostiles", else: gun.name),
@@ -64,7 +65,8 @@ defmodule Tactics.Simulations.Report do
         Enum.count(fired, & &1.pane),
         fired |> Enum.map(& &1.damage) |> Enum.sum(),
         length(kills),
-        Enum.count(deaths, &carries?(&1, gun, hostile?)),
+        length(arrivals),
+        share(Enum.count(arrivals, & &1), length(arrivals)),
         percentile(distances, 50),
         percentile(distances, 90)
       ]
