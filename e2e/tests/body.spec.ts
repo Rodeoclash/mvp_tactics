@@ -1,10 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import { enterRoom } from "./board";
 
-/** Somebody of whom the squad knows only where they lie, in the room that squad A starts in. */
-const BODY = { id: 99, kind: "hunter", side: "hostile", tile: [5, 11] };
-/** Of the pixels of the board, how many somebody can take up at most who lies on it. */
-const SMALL = 0.02;
+/** Two of whom the squad knows only where they lie, in the room that squad A starts in. */
+const BODIES = [
+  { id: 98, kind: "player", side: "b", tile: [4, 13] },
+  { id: 99, kind: "hunter", side: "hostile", tile: [5, 11] },
+];
+/** Of the pixels of the board, how many they can take up at most, with the walls that clear. */
+const SMALL = 0.06;
 
 /** The board alone, once the models are there and it stands still. */
 async function picture(page: Page): Promise<string> {
@@ -52,19 +55,19 @@ async function difference(page: Page, a: string, b: string): Promise<number> {
   );
 }
 
-test("a body that the squad comes upon is no bigger than anybody else", async ({
+test("bodies that the squad comes upon are no bigger than anybody else", async ({
   page,
 }) => {
-  // It takes a fight out of sight to come upon one, so the browser is told of one.
-  let thereIsOne = false;
+  // It takes a fight out of sight to come upon one, so the browser is told of them.
+  let thereAreSome = false;
   await page.routeWebSocket(/\/live\/websocket/, (socket) => {
     const server = socket.connectToServer();
     server.onMessage((message) => {
       const told =
-        thereIsOne && typeof message === "string"
+        thereAreSome && typeof message === "string"
           ? message.replaceAll(
               '"bodies":[]',
-              `"bodies":[${JSON.stringify(BODY)}]`,
+              `"bodies":${JSON.stringify(BODIES)}`,
             )
           : message;
       socket.send(told);
@@ -76,13 +79,13 @@ test("a body that the squad comes upon is no bigger than anybody else", async ({
   await page.locator("#create-room").click();
   await enterRoom(page, "Ada");
   await page.locator("#join-a").click();
-  await page.locator("#add-sentry").click();
+  await page.locator("#add-hunter").click();
   await page.locator("#lobby-ready").click();
   const board = page.locator("#board");
   await expect(board).toHaveAttribute("data-phase", "planning");
   const without = await picture(page);
 
-  thereIsOne = true;
+  thereAreSome = true;
   await page.reload();
   await expect(board).toHaveAttribute("data-phase", "planning");
   const changed = await difference(page, without, await picture(page));

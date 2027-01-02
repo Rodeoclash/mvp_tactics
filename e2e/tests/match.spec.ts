@@ -15,7 +15,7 @@ interface Plan {
 }
 
 /**
- * Turn by turn, in the room that squad A starts in, where no sentry sees them. Ada has a
+ * Turn by turn, in the room that squad A starts in, where the hunter does not see them. Ada has a
  * shotgun, which arms in 1 step, and Bob has a rifle, which takes 2. A move without an aim aims
  * ahead.
  */
@@ -104,7 +104,7 @@ test("two of a squad play several turns, and reload while one plays", async ({
   await ada.locator("#create-room").click();
   await enterRoom(ada, "Ada");
   await ada.locator("#join-a").click();
-  await ada.locator("#add-sentry").click();
+  await ada.locator("#add-hunter").click();
   await ada.locator("#gun-shotgun").click();
 
   const bob = await openPage(browser);

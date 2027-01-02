@@ -21,7 +21,7 @@ test("a move and an aim given just before Ready are the plan", async ({
   await page.locator("#create-room").click();
   await enterRoom(page, "Ada");
   await page.locator("#join-a").click();
-  await page.locator("#add-sentry").click();
+  await page.locator("#add-hunter").click();
   await expect(page.locator("#side-hostile li")).toHaveCount(1);
   await page.locator("#lobby-ready").click();
 

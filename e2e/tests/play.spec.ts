@@ -8,7 +8,7 @@ const NO_PLAN = { move: null, aim: null, bar: Array(8).fill("idle") };
 /** The one that is played. */
 const PLAN = { move: [5, 11], aim: [5, 8], bar: bar(3, 1) } as const;
 
-test("a player plans a move and an aim against a sentry, and sees them played", async ({
+test("a player plans a move and an aim against a hunter, and sees them played", async ({
   page,
 }) => {
   await page.clock.install();
@@ -21,7 +21,7 @@ test("a player plans a move and an aim against a sentry, and sees them played", 
 
   await page.locator("#join-a").click();
   await expect(page.locator("#side-a")).toContainText("Ada");
-  await page.locator("#add-sentry").click();
+  await page.locator("#add-hunter").click();
   await expect(page.locator("#side-hostile li")).toHaveCount(1);
   await page.locator("#lobby-ready").click();
 

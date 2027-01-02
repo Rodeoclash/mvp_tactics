@@ -28,7 +28,7 @@ test("a bot on the squad goes ahead, and falls in with the plan of the player", 
   await page.locator("#join-a").click();
   await page.locator("#add-bot-a").click();
   await expect(page.locator("#side-a li")).toHaveCount(2);
-  await page.locator("#add-sentry").click();
+  await page.locator("#add-hunter").click();
   await page.locator("#lobby-ready").click();
 
   const board = page.locator("#board");
@@ -43,7 +43,7 @@ test("a bot on the squad goes ahead, and falls in with the plan of the player", 
     await expect(bot).toHaveAttribute("data-state", "ready");
     const id = (await bot.getAttribute("id"))?.replace("member-", "") ?? "";
     const end = await botEnd(page, id);
-    // In the turn after, it may have seen the sentry, and goes by that.
+    // In the turn after, it may have seen the hunter, and goes by that.
     if (turn === 1) expect(end[0] - START[0]).toBeGreaterThan(NEAR);
 
     await clickTile(page, goes[0], goes[1]);
