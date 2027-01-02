@@ -30,12 +30,19 @@ defmodule Tactics.MatchesTest do
   end
 
   test "a record comes back as it was, and plays again the same" do
-    record = played(6)
+    record = played(10)
     {:ok, id} = Matches.record(record)
 
     assert {:ok, fetched} = Matches.fetch(id)
     assert fetched == %{record | constants: Enum.sort(record.constants)}
     assert :ok = Matches.verify(fetched)
+
+    # There were bots who went somewhere, and shots that were heard.
+    assert [%{id: 4}, %{id: 8}] = Enum.filter(fetched.roster, &(&1.kind == :bot))
+    for id <- [4, 8], do: assert(Enum.any?(fetched.turns, &(&1.plans[id]["move"] != [])))
+    {:ok, state} = Sim.new(fetched.constants, yard01(), fetched.seed, fetched.roster)
+    states = Enum.scan(fetched.turns, state, fn %{plans: plans}, state -> Sim.resolve(state, plans).state end)
+    assert Enum.any?(states, fn state -> Enum.any?([:a, :b], &(Sim.view(state, &1).heard != [])) end)
   end
 
   test "a demo has all of the record, and plays again the same" do
@@ -49,7 +56,7 @@ defmodule Tactics.MatchesTest do
 
     demo = Jason.decode!(json)
     assert demo |> Map.keys() |> Enum.sort() == ~w(build constants format map outcome roster seed turns)
-    assert %{"format" => 2, "build" => build, "turns" => turns} = demo
+    assert %{"format" => 3, "build" => build, "turns" => turns} = demo
     assert build == record.build
     assert Enum.map(demo["roster"], & &1["gun"]) == Enum.map(record.roster, & &1.gun)
 
@@ -61,7 +68,7 @@ defmodule Tactics.MatchesTest do
   test "a demo of another format is not read" do
     {:ok, id} = Matches.record(played(1))
     {:ok, %{json: json}} = Matches.fetch_demo(id)
-    other = json |> Jason.decode!() |> Map.put("format", 3) |> Jason.encode!()
+    other = json |> Jason.decode!() |> Map.put("format", 4) |> Jason.encode!()
     assert_raise ArgumentError, fn -> Matches.read_demo!(other) end
   end
 
@@ -89,6 +96,19 @@ defmodule Tactics.MatchesTest do
     assert %{"format" => 1, "turns" => [%{"plans" => %{"1" => @old_plan}}]} = Jason.decode!(json)
     assert_raise ArgumentError, fn -> Matches.read_demo!(json) end
 
+    assert {:ok, record} = Matches.fetch(id)
+    assert Matches.verify(record) == {:error, {:turn, 1}}
+  end
+
+  test "a match from before bots and hearing is listed and can be downloaded, but not played again" do
+    {:ok, id} = Matches.record(played(1))
+    guns = for gun <- constants()[:guns], do: Map.delete(gun, "loud")
+    old = constants() |> Keyword.delete(:bot_gun) |> Keyword.put(:guns, guns) |> Map.new()
+    Repo.update_all(Match, set: [format: 2, constants: old])
+
+    assert [%{id: ^id, format: 2, replays: false}] = Matches.list(1)
+    assert {:ok, %{json: json}} = Matches.fetch_demo(id)
+    assert_raise ArgumentError, fn -> Matches.read_demo!(json) end
     assert {:ok, record} = Matches.fetch(id)
     assert Matches.verify(record) == {:error, {:turn, 1}}
   end

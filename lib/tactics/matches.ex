@@ -36,7 +36,7 @@ defmodule Tactics.Matches do
           map: String.t(),
           # How many were played
           turns: non_neg_integer,
-          # How many players each squad had
+          # How many members each squad had, bots included
           squads: %{a: non_neg_integer, b: non_neg_integer},
           hostiles: non_neg_integer,
           outcome: outcome,

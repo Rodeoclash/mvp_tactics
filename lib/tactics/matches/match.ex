@@ -7,7 +7,7 @@ defmodule Tactics.Matches.Match do
 
   # The version of the shape of a demo, and of `constants`, `roster`, and `turns`. Count it up
   # when that changes.
-  @format 2
+  @format 3
 
   # In the order of the file, so that whoever opens one sees first what it is.
   @demo_fields [:format, :build, :map, :seed, :outcome, :constants, :roster, :turns]
@@ -15,7 +15,7 @@ defmodule Tactics.Matches.Match do
   # By name. Dev loads a module only when it is first called, so the atoms of the rules need
   # not exist yet when a demo is read.
   @sides Map.new([:a, :b, :hostile], &{Atom.to_string(&1), &1})
-  @kinds Map.new([:player, :sentry, :patrol, :hunter], &{Atom.to_string(&1), &1})
+  @kinds Map.new([:player, :bot, :sentry, :patrol, :hunter], &{Atom.to_string(&1), &1})
 
   @type t :: %__MODULE__{}
 
