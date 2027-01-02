@@ -7,7 +7,8 @@ defmodule Tactics.Sim.Rules do
   @positive_keys [:steps_per_turn, :move_max, :health, :patrol_move]
   @number_keys @positive_keys ++
                  [:sight_range, :sight_arc_deg, :cover_penalty_pct, :moving_penalty_pct] ++
-                 [:hit_min_pct, :hit_max_pct, :hostile_forget_turns, :hunter_detour_steps]
+                 [:hit_min_pct, :hit_max_pct, :hostile_forget_turns, :hunter_detour_steps] ++
+                 [:bot_detour_steps, :bot_hold_range, :bot_retreat_health]
   @gun_keys [:default_gun, :bot_gun, :patrol_gun, :hunter_gun]
   @keys [:guns | @gun_keys] ++ @number_keys
 

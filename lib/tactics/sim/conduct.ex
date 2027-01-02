@@ -42,6 +42,32 @@ defmodule Tactics.Sim.Conduct do
     Rules.in_cone?(constants, board, open, gun, self.tile, self.cone.target, tile)
   end
 
+  @doc "Whether a tile can be seen from another one, which is the same both ways."
+  @spec in_view?(Percept.t(), from :: Board.tile(), Board.open(), Board.tile()) :: boolean
+  def in_view?(percept, from, open, tile) do
+    Board.sees?(percept.board, open, from, tile, percept.constants.sight_range)
+  end
+
+  @doc """
+  What to aim at from a tile that is out of view of the target: where somebody who comes from
+  there leaves its view. That is the corner, seen from the other side. If the way goes round
+  more than one, it is the last tile of it, and without a way the direction has to do.
+  """
+  @spec corner(Percept.t(), Board.open(), from :: Board.tile(), target :: Board.tile()) :: Board.tile()
+  def corner(percept, open, tile, target) do
+    corner =
+      case Planner.path(percept, open, tile, target) do
+        {:ok, [next | _] = path} ->
+          corner = Enum.find(path, &in_view?(percept, target, open, &1))
+          if in_view?(percept, tile, open, corner), do: corner, else: next
+
+        {:error, :no_path} ->
+          target
+      end
+
+    towards(tile, corner, percept.gun.range)
+  end
+
   @doc "Walks a path, at most `tile_limit` tiles of it, and aims at what `target` gives for where that ends."
   @spec go(Percept.t(), [Board.tile()], tile_limit :: pos_integer | :infinity, (Planner.walked() -> Board.tile() | nil)) ::
           Planner.run()

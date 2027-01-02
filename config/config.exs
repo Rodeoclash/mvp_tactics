@@ -120,7 +120,13 @@ config :tactics, Tactics.Sim,
     patrol_move: 5,
     # How many steps further a hunter goes to stay out of view for one. Without a limit it
     # walks round the whole map to save a few
-    hunter_detour_steps: 3
+    hunter_detour_steps: 3,
+    # The same for a bot on its way to an enemy that its squad knows of
+    bot_detour_steps: 3,
+    # Steps of walking within which a bot lets such an enemy come instead of going to it
+    bot_hold_range: 8,
+    # Health at or below which a bot backs off out of sight, and goes to nobody. 0 never does
+    bot_retreat_health: 50
   ]
 
 config :tactics, TacticsWeb.Endpoint,

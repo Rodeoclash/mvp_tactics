@@ -227,7 +227,7 @@ A room records a match once, when it ends. `build` is the full git commit, from 
 `GET /demos` is a page with the last 100 matches. `GET /demos/:id` sends one as an attachment, `tactics-<id>-<map>-<date>.json`, or is a 404. Neither needs a session or a password.
 
 ```
-{format: 4,                 // the version of this shape
+{format: 5,                 // the version of this shape
  build: string,             // the full git commit, "dev" outside the image, or "unknown" for
                             // a match from before builds were recorded
  map: string,               // a file in priv/maps/ of that build, without its ending
@@ -239,7 +239,7 @@ A room records a match once, when it ends. `build` is the full git commit, from 
  turns: [{plans: {id: plan}, hash: string}]}   // the hash of the state after the turn
 ```
 
-Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `lib/tactics/sim/plan.ex`, not a draft: `{move: [direction], aim: tile | null}`, with a direction for each tile of the way. There are no names of players in it. The format counts up when this shape or that of a plan changes; a change of the rules alone is what `build` is for. Format 1 is from before guns and format 2 from before bots; neither can be played again.
+Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `lib/tactics/sim/plan.ex`, not a draft: `{move: [direction], aim: tile | null}`, with a direction for each tile of the way. There are no names of players in it. The format counts up when this shape or that of a plan changes; a change of the rules alone is what `build` is for. Format 1 is from before guns, format 2 from before bots, format 3 from before four squads, and format 4 from before the constants of how a bot closes in; none of them can be played again.
 
 ## 6. Build 9: four squads, and no sentry
 
@@ -250,7 +250,7 @@ Start tiles and posts are dealt in the order of `roster`. A `plan` is that of `l
 - A view is made for one squad, as before. Every other squad and the hostiles are its enemies. Each character in a view has its `side`, so that the hook can tint it.
 - A map file has `starts` with one key for each squad, `"a"` to `"d"`, each a list of `team_size` entries `{"tile": [x, y], "facing": [dx, dy]}`. A map without all four is not valid.
 - An entry of a map's palette may have `"turn"`: 0, 1, 2, or 3 quarter turns of its object, clockwise seen from above, 0 if left out. It is for the view only and reaches the hook with the object of the tile. No rule reads it.
-- A demo has `"format": 4`. Its roster names sides `"a"` to `"d"` and `"hostile"`.
+- The roster of a demo names sides `"a"` to `"d"` and `"hostile"`.
 - The demos page shows the number of members of each squad in one column for each.
 
 The colours of the squads, the same in the lobby and on the board. The page has them as CSS variables `--squad-a` to `--squad-d`, the hook as constants, and neither is sent over the wire:

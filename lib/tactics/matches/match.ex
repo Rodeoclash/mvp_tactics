@@ -7,7 +7,7 @@ defmodule Tactics.Matches.Match do
 
   # The version of the shape of a demo, and of `constants`, `roster`, and `turns`. Count it up
   # when that changes.
-  @format 4
+  @format 5
 
   # In the order of the file, so that whoever opens one sees first what it is.
   @demo_fields [:format, :build, :map, :seed, :outcome, :constants, :roster, :turns]

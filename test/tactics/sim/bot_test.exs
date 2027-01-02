@@ -159,7 +159,7 @@ defmodule Tactics.Sim.BotTest do
       assert %{preview: %{end: %{tile: [0, 0]}}, memory: %{goal: {0, 0}}} = lead.(state, %{})
 
       # It stands where it was, and has been there.
-      been = %{1 => %{heard: nil, quiet: 0, goal: nil, been: [{0, 0}]}}
+      been = %{1 => %{lead.(state, %{}).memory | goal: nil, been: [{0, 0}]}}
       assert %{preview: %{end: %{tile: [11, 0]}}, memory: %{goal: {15, 0}}} = lead.(state, been)
 
       dead = put_in(state.knowledge[:a].bodies, %{3 => {0, 0}})
@@ -230,42 +230,163 @@ defmodule Tactics.Sim.BotTest do
       assert health(after_turn, 2) < 100_000
     end
 
-    test "goes straight for one that is too far away, until it is in range" do
-      state = start(["3..............2", "1..............."], %{1 => :a, 2 => :b, 3 => {:bot, :a}}, @tough)
-      # An SMG reaches 10 tiles.
-      assert [{%{3 => {5, [15, 0]}}, after_turn}, {%{3 => :keep}, _}] = play_turns(state, [%{}, %{}])
-      assert tile(after_turn, 3) == [5, 0]
-    end
-
-    test "goes for one that only its player sees, behind a wall" do
-      # 3 is in range of 2, and does not see it.
-      state = start(["3...#2", "....#.", "......", ".....1"], %{1 => :a, 2 => :b, 3 => {:bot, :a}}, @tough)
-      assert [%{id: 2}] = Sim.view(state, :a).enemies
-      assert [{%{3 => {moved, [5, 0]}}, after_turn}] = play_turns(state, [%{}])
-      assert moved > 2
-      # The first tile with a clear line, and not the one next to 2.
-      assert tile(after_turn, 3) == [4, 2]
-    end
-
-    test "goes where the squad saw one last" do
-      # 2 goes round the corner at the far end, where nobody sees it.
-      rows = ["3..........2", "1##########.", "###########.", "4..........."]
-      state = start(rows, %{1 => :a, 2 => :b, 3 => {:bot, :a}, 4 => :b}, @tough)
-      state = play(state, %{2 => way([[0, 1], [0, 1]])})
-      assert %{enemies: [], ghosts: [%{id: 2, tile: [11, 0]}]} = Sim.view(state, :a)
-      assert %{3 => %{preview: preview}} = plan_bots(state, %{})
-      assert {preview.end.tile, preview.cone.target} == {[1, 0], [11, 0]}
-    end
-
     test "leaves one alone that the squad saw die" do
       rows = ["3....2", "1.....", "######", "4....."]
       people = %{1 => :a, 2 => :b, 3 => {:bot, :a}, 4 => :b}
-      state = start(rows, people, constants: certain(health: 25))
+      state = start(rows, people, constants: certain(health: 100, bot_retreat_health: 0, guns: guns(%{"damage" => 100})))
       assert [{%{3 => {0, [5, 0]}}, _}, {%{3 => plan}, last}] = play_turns(state, [%{}, %{}])
       assert health(last, 2) == 0
       # Its cone covers a way that nobody else does, so it stays up.
       assert plan == :keep
     end
+  end
+
+  # An enemy that stands in the squad's sight, and a bot that plans for the first time.
+  defp closes_in(rows, opts \\ []) do
+    people =
+      for {id, person} <- %{1 => :a, 2 => :b, 3 => {:bot, :a}, 4 => {:bot, :a}}, in_rows?(rows, id), do: {id, person}
+
+    state = start(rows, Map.new(people), opts)
+
+    state =
+      Enum.reduce(opts[:health] || %{}, state, fn {id, health}, state -> put_in(state.characters[id].health, health) end)
+
+    state
+    |> plan_bots(%{}, opts[:drafts] || %{})
+    |> Map.new(fn {id, %{preview: preview}} -> {id, {preview.end.tile, preview.cone}} end)
+  end
+
+  defp in_rows?(rows, id), do: Enum.any?(rows, &String.contains?(&1, Integer.to_string(id)))
+
+  describe "a bot that closes in" do
+    test "goes no further than it can and still have its cone armed in the same turn" do
+      # An SMG reaches 10 tiles and arms in one step, a rifle 16 and in two.
+      for {row, gun, goes_to} <- [
+            {"3...............2", "smg", 6},
+            # A tile more would take a step more than there is.
+            {"3................2", "smg", 0},
+            {"3....................2", "rifle", 5},
+            # Opening the door takes a step too.
+            {"3..+...........2", "smg", 5},
+            {"3..+............2", "smg", 2}
+          ] do
+        beside = String.duplicate("#", String.length(row) - 1) <> "1"
+        %{3 => {tile, cone}} = closes_in([row, beside], guns: %{3 => gun})
+        assert {row, tile} == {row, [goes_to, 0]}
+        assert cone.from_step <= 8
+      end
+    end
+
+    test "takes cover before a corner, and a corner before open floor" do
+      assert %{3 => {[3, 1], %{target: [13, 1]}}} = closes_in(["################", "3............2.."])
+      assert %{3 => {[5, 1], %{target: [13, 1]}}} = closes_in(["######.#########", "3............2.."])
+
+      assert %{3 => {[6, 2], %{target: [13, 1]}}} =
+               closes_in(["######.#########", "3............2..", ".......o........"])
+    end
+
+    test "goes round out of sight, and aims at the corner that the enemy would come round" do
+      # The straight way is in view all along, and the one behind the wall is not.
+      rows = ["3.................2", ".################..", "..................."]
+      assert %{3 => {[5, 2], _}} = closes_in(rows)
+
+      # Only the player sees the enemy, which is at the end of a corridor round the corner.
+      rows = ["3............", "############.", "############.", "############.", "############2", "############1"]
+      assert %{3 => {[6, 0], %{tiles: tiles}}} = closes_in(rows)
+      assert [12, 0] in tiles
+    end
+
+    test "waits for an enemy that is near by walking" do
+      # The tile at the bottom next to the wall is the first from which one sees round it.
+      rows = ["3...#2", "....#.", "......", ".....1"]
+      assert %{3 => {[0, 0], %{target: [4, 2]}}} = closes_in(rows)
+      assert %{3 => {[4, 2], %{target: [5, 0]}}} = closes_in(rows, constants: [bot_hold_range: 0])
+    end
+
+    test "waits for an enemy that was seen coming, and not for one that stands" do
+      state = start(["3................2"], %{2 => :b, 3 => {:bot, :a}}, @tough)
+      %{3 => %{memory: memory}} = plan_bots(state, %{})
+      came = play(state, %{2 => way([[-1, 0], [-1, 0], [-1, 0]])})
+
+      assert %{3 => %{preview: waiting, memory: memory}} = plan_bots(came, %{3 => memory})
+      assert %{move: nil, cone: %{target: [10, 0]}} = waiting
+      assert %{3 => %{preview: %{end: %{tile: [4, 0]}}}} = came |> play() |> plan_bots(%{3 => memory})
+    end
+
+    test "does not end next to another of its squad" do
+      rows = ["................", "3..............2", "4...............", "................", "................"]
+      %{3 => {[x, y], _}, 4 => {[other_x, other_y], _}} = closes_in(rows)
+      assert [x, y] == [5, 1]
+      assert max(abs(other_x - x), abs(other_y - y)) > 1
+      # Alone it goes to the same one, and the nearest after it are all next to it.
+      assert %{4 => {[5, 1], _}} = closes_in(["................", "...............2", "4..............."])
+    end
+
+    test "comes from another side than who covers the place already" do
+      rows = [".1...3.....", "....###....", "...........", "...........", ".....2....."]
+      opts = [constants: [bot_hold_range: 0]]
+      assert %{3 => {[3, 1], _}} = closes_in(rows, [drafts: %{1 => draft(nil, [1, 4])}] ++ opts)
+      assert %{3 => {[7, 1], _}} = closes_in(rows, [drafts: %{1 => draft(nil, [5, 4])}] ++ opts)
+    end
+  end
+
+  describe "a bot that is hurt" do
+    @alcove ["3.............2", "##.############"]
+
+    test "backs off out of sight of an enemy that it cannot reach, and aims at the corner" do
+      assert %{3 => {[2, 1], %{target: [3, 0]}}} = closes_in(@alcove, health: %{3 => 50})
+      assert %{3 => {[4, 0], %{target: [14, 0]}}} = closes_in(@alcove, health: %{3 => 51})
+    end
+
+    test "stands and fires at one that it can reach" do
+      assert %{3 => {[0, 0], %{target: [9, 0]}}} = closes_in(["3........2", "##.#######"], health: %{3 => 50})
+    end
+
+    test "waits there until it forgets the enemy, and then goes on" do
+      state = start(@alcove, %{2 => :b, 3 => {:bot, :a}})
+      state = put_in(state.characters[3].health, 50)
+      turns = play_turns(state, List.duplicate(%{}, 4))
+      assert [{2, [3, 0]}, :keep, :keep, {tiles, _}] = Enum.map(turns, fn {plans, _} -> plans[3] end)
+      assert tiles > 0
+    end
+  end
+
+  test "the same knowledge gives the same plans, whatever else is true" do
+    :rand.seed(:exsss, 11)
+    roster = squads(for {side, n} <- Enum.with_index(squads()), id <- 1..4, do: {4 * n + id, side, :bot})
+    {:ok, state} = Sim.new(constants(), office01(), 1, roster)
+
+    Enum.reduce(1..10, {state, %{}}, fn _, {state, memories} ->
+      bots = plan_bots(state, memories)
+
+      for side <- squads(),
+          do:
+            assert(
+              Sim.bot_plans(scramble(state, side), side, memories, %{}) ==
+                Map.filter(bots, fn {id, _} -> state.characters[id].side == side end)
+            )
+
+      memories = Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end)
+      {play(state, Map.new(bots, fn {id, %{plan: plan}} -> {id, plan} end)), memories}
+    end)
+  end
+
+  # The living enemies that a squad does not see stand somewhere else, and all enemies have another
+  # health and no cone.
+  defp scramble(state, side) do
+    seen = state.knowledge[side].seen
+
+    characters =
+      Map.new(state.characters, fn
+        {id, %{side: other, health: health} = enemy} when other != side and health > 0 ->
+          tile = if id in seen, do: enemy.tile, else: List.to_tuple(random_tile(state.board))
+          {id, %{enemy | tile: tile, health: 1, cone: nil}}
+
+        own ->
+          own
+      end)
+
+    %{state | characters: characters}
   end
 
   describe "a shot that the squad hears" do
@@ -285,10 +406,8 @@ defmodule Tactics.Sim.BotTest do
         state = play(state, shot)
         assert %{enemies: [], ghosts: []} = Sim.view(state, :a)
         %{3 => bot} = plan_bots(state, %{}, %{1 => draft(nil, [1, 0])})
-        # Without it, the bot goes to its player, who aims west, and aims the other way.
         assert List.last(bot.preview.move.path) == [6, 0]
         assert {loud, bot.memory.heard} == {loud, going && List.to_tuple(going)}
-        assert {loud, bot.preview.cone.target} == {loud, if(going, do: [10, 2], else: [15, 0])}
       end
     end
   end

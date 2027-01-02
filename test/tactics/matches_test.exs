@@ -78,7 +78,7 @@ defmodule Tactics.MatchesTest do
 
     demo = Jason.decode!(json)
     assert demo |> Map.keys() |> Enum.sort() == ~w(build constants format map outcome roster seed turns)
-    assert %{"format" => 4, "build" => build, "turns" => turns} = demo
+    assert %{"format" => 5, "build" => build, "turns" => turns} = demo
     assert build == record.build
     assert Enum.map(demo["roster"], & &1["gun"]) == Enum.map(record.roster, & &1.gun)
 

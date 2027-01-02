@@ -26,29 +26,44 @@ defmodule Tactics.Sim.Pathfinder do
   def costs(board, open, avoid, from, to), do: flood({board, open, avoid, from}, 0, [to], [], [], %{})
 
   @doc """
-  The way with the fewest steps, where entering a tile of `exposed` counts as `extra` steps more.
-  So it goes round them for as long as that is worth it.
+  The way with the fewest steps, where entering a tile that is `exposed?` counts as `extra` steps
+  more. So it goes round them for as long as that is worth it.
   """
   @spec hidden_path(
           Board.t(),
           Board.open(),
           avoid :: tiles,
-          {exposed :: tiles, extra :: non_neg_integer},
+          {exposed? :: (Board.tile() -> boolean), extra :: non_neg_integer},
           Board.tile(),
           Board.tile()
         ) ::
           {:ok, [Board.tile()]} | :error
   def hidden_path(_board, _open, _avoid, _exposed, tile, tile), do: {:ok, []}
 
-  def hidden_path(board, open, avoid, {exposed, extra}, from, to) do
+  def hidden_path(board, open, avoid, exposure, from, to) do
     avoid = avoid |> MapSet.delete(from) |> MapSet.delete(to)
+    costs = hidden_costs(board, open, avoid, exposure, from, to)
 
-    price = fn {_, tile} = entry ->
-      if MapSet.member?(exposed, tile), do: extra + steps(entry), else: steps(entry)
-    end
+    if is_map_key(costs, from),
+      do: {:ok, descend({board, open, price(exposure)}, costs, from, to)},
+      else: :error
+  end
 
-    costs = spread({board, open, avoid, from}, price, :gb_sets.singleton({0, to}), %{})
-    if is_map_key(costs, from), do: {:ok, descend({board, open, price}, costs, from, to)}, else: :error
+  @doc "Like `costs/5`, with the price of `hidden_path/6`."
+  @spec hidden_costs(
+          Board.t(),
+          Board.open(),
+          avoid :: tiles,
+          {exposed? :: (Board.tile() -> boolean), extra :: non_neg_integer},
+          from :: Board.tile(),
+          to :: Board.tile()
+        ) :: %{Board.tile() => non_neg_integer}
+  def hidden_costs(board, open, avoid, exposure, from, to) do
+    spread({board, open, avoid, from}, price(exposure), :gb_sets.singleton({0, to}), %{})
+  end
+
+  defp price({exposed?, extra}) do
+    fn {_, tile} = entry -> if exposed?.(tile), do: extra + steps(entry), else: steps(entry) end
   end
 
   @doc """
