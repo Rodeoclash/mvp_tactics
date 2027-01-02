@@ -36,8 +36,9 @@ defmodule Tactics.Matches do
           map: String.t(),
           # How many were played
           turns: non_neg_integer,
-          # How many members each squad had, bots included
-          squads: %{a: non_neg_integer, b: non_neg_integer},
+          # How many members each squad had, bots included. It has every squad that a room has, with 0
+          # for one that was not in the match
+          squads: %{Sim.squad() => non_neg_integer},
           hostiles: non_neg_integer,
           outcome: outcome,
           # As in `t:recorded/0`, or "unknown" for a match from before builds were recorded
@@ -138,7 +139,8 @@ defmodule Tactics.Matches do
     [map, types] =
       for file <- ["maps/#{name}", "types"], do: File.read!(Application.app_dir(:tactics, "priv/#{file}.json"))
 
-    {:ok, map} = Sim.load_map(map, types)
+    squads = :tactics |> Application.fetch_env!(Tactics.Rooms) |> Keyword.fetch!(:squads)
+    {:ok, map} = Sim.load_map(map, types, squads)
     map
   end
 end

@@ -45,7 +45,7 @@ defmodule Tactics.Rooms do
           | {:ready, boolean}
           | {:add_bot, Sim.squad()}
           | {:remove_bot, bot_id :: pos_integer}
-          | {:add_hostile, :sentry | :patrol | :hunter}
+          | {:add_hostile, :patrol | :hunter}
           | {:remove_hostile, hostile_id :: pos_integer}
           | {:draft, Sim.draft()}
           | {:probe, Sim.draft()}

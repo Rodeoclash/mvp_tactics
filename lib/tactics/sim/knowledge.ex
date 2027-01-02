@@ -10,7 +10,8 @@ defmodule Tactics.Sim.Knowledge do
   alias Tactics.Sim.Rules
 
   @type id :: pos_integer
-  @type observer :: :a | :b | id
+  # A squad by its name, or a hostile by its number
+  @type observer :: atom | id
   @type moment :: {turn :: non_neg_integer, step :: non_neg_integer}
   @type sighting :: %{
           tile: Board.tile(),
@@ -37,7 +38,7 @@ defmodule Tactics.Sim.Knowledge do
           bodies: %{id => Board.tile()}
         }
   @type t :: %{observer => known}
-  @type tour :: %{other: Board.tile() | nil, posts: [Board.tile()], own: Board.tile()}
+  @type tour :: %{others: [Board.tile()], posts: [Board.tile()], own: Board.tile()}
 
   def observer(%{side: :hostile, id: id}), do: id
   def observer(%{side: side}), do: side
@@ -183,22 +184,22 @@ defmodule Tactics.Sim.Knowledge do
   end
 
   @doc """
-  The places that a squad without a player goes round: the start of the other squad if there is one,
-  the posts of the map but for those whose hostile the squad knows to be dead, and its own start.
+  The places that a squad without a player goes round: the starts of the other squads in the match but
+  for those that it knows to be dead to the last, the posts of the map but for those whose hostile it
+  knows to be dead, and its own start.
 
-  All of it follows from the map, which everybody has, and from what the squad has seen. Which posts
-  were taken at all it is not told.
+  All of it follows from the map and the lobby, which everybody has seen, and from what the squad has
+  seen. Which posts were taken at all it is not told.
   """
-  @spec tour(state :: map, side :: :a | :b) :: tour
+  @spec tour(state :: map, side :: atom) :: tour
   def tour(state, side) do
     %{board: board, characters: characters, knowledge: knowledge} = state
     bodies = Map.fetch!(knowledge, side).bodies
-    other = if side == :a, do: :b, else: :a
-    other? = Enum.any?(characters, fn {_, character} -> character.side == other end)
+    left = for {id, character} <- characters, not is_map_key(bodies, id), into: MapSet.new(), do: character.side
     cleared = for {id, _} <- bodies, %{post: %{tile: tile}} <- [characters[id]], do: tile
 
     %{
-      other: if(other?, do: hd(board.starts[other]).tile),
+      others: for({other, [start | _]} <- board.starts, other != side and other in left, do: start.tile),
       posts: Enum.map(board.posts, & &1.tile) -- cleared,
       own: hd(board.starts[side]).tile
     }

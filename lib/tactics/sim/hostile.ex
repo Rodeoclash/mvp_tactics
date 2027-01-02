@@ -1,21 +1,20 @@
 defmodule Tactics.Sim.Hostile do
   @moduledoc false
-  # The three archetypes. They plan from a percept and their memory.
+  # The two archetypes. They plan from a percept and their memory.
   #
   # What they do with nobody on their mind:
   #
-  # - a sentry and a hunter stand at their post and aim the way it faces;
+  # - a hunter stands at its post and aims the way it faces;
   # - a patrol walks to the next waypoint of its route and aims the way it goes on from there.
   #
   # Somebody is on their mind from when they see an enemy, or hear a shot from somewhere, until
   # they have seen and heard nobody for `hostile_forget_turns`. Then:
   #
-  # - a sentry stands and aims at where that was;
   # - a patrol gets out of sight of where it saw the enemy, and aims at the corner. At a shot
   #   that it only heard it stands and aims;
   # - a hunter comes round to there, out of sight of it where that is not too far.
   #
-  # Any of them turns round when it is hurt by somebody it has neither seen nor heard.
+  # Either of them turns round when it is hurt by somebody it has neither seen nor heard.
 
   alias Tactics.Sim.Board
   alias Tactics.Sim.Conduct
@@ -146,8 +145,6 @@ defmodule Tactics.Sim.Hostile do
 
   defp act(percept, memory) do
     case {percept.self.kind, memory.target} do
-      {:sentry, nil} -> {guard(percept), memory}
-      {:sentry, target} -> {Conduct.watch(percept, target), memory}
       {:patrol, nil} -> patrol(percept, memory)
       {:patrol, _} -> fight(percept, memory)
       {:hunter, nil} -> {go_home(percept), %{memory | chased_from: nil}}

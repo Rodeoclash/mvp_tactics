@@ -16,7 +16,7 @@ defmodule Tactics.Rooms.Room do
 
   @name_length 20
 
-  @kinds [:sentry, :patrol, :hunter]
+  @kinds [:patrol, :hunter]
 
   def via(room_id), do: {:via, Registry, {Tactics.Rooms.Registry, room_id}}
 
@@ -62,7 +62,8 @@ defmodule Tactics.Rooms.Room do
       %{match: %Match{}} ->
         {:reply, {:error, :match_running}, state}
 
-      %{players: players, settings: %{team_size: team_size}} when map_size(players) >= 2 * team_size ->
+      %{players: players, settings: %{squads: squads, team_size: team_size}}
+      when map_size(players) >= length(squads) * team_size ->
         {:reply, {:error, :full}, state}
 
       %{next_id: id} ->
@@ -207,8 +208,9 @@ defmodule Tactics.Rooms.Room do
   defp act(:leave, player, %{match: nil} = state), do: {:ok, remove(player, state)}
   defp act(:leave, player, state), do: {:ok, disconnect(player, state)}
 
-  defp act({:side, side}, player, %{match: nil} = state) when side in [:a, :b] do
+  defp act({:side, side}, player, %{match: nil} = state) do
     cond do
+      side not in state.settings.squads -> {{:error, :not_now}, state}
       player.side == side -> {:ok, state}
       full?(side, state) -> {{:error, :full}, state}
       true -> {:ok, %{player | side: side} |> put_player(state) |> change_setup()}
@@ -240,12 +242,14 @@ defmodule Tactics.Rooms.Room do
     {:ok, state}
   end
 
-  defp act({:add_bot, side}, _player, %{match: nil} = state) when side in [:a, :b] do
-    %{bots: bots, next_id: id} = state
+  defp act({:add_bot, side}, _player, %{match: nil} = state) do
+    %{bots: bots, next_id: id, settings: %{squads: squads}} = state
 
-    if full?(side, state),
-      do: {{:error, :full}, state},
-      else: {:ok, change_setup(%{state | bots: bots ++ [%{id: id, side: side}], next_id: id + 1})}
+    cond do
+      side not in squads -> {{:error, :not_now}, state}
+      full?(side, state) -> {{:error, :full}, state}
+      true -> {:ok, change_setup(%{state | bots: bots ++ [%{id: id, side: side}], next_id: id + 1})}
+    end
   end
 
   defp act({:remove_bot, id}, _player, %{match: nil} = state) do
@@ -367,6 +371,7 @@ defmodule Tactics.Rooms.Room do
       bots: Enum.map(state.bots, &Map.put(&1, :gun, Sim.default_gun(state.constants, :bot))),
       hostiles: Enum.map(state.hostiles, &Map.put(&1, :gun, Sim.default_gun(state.constants, &1.kind))),
       guns: Sim.guns(state.constants),
+      squads: state.settings.squads,
       map: state.map,
       maps: state.maps,
       can_start: can_start?(state),

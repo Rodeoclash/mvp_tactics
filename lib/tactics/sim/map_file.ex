@@ -8,17 +8,17 @@ defmodule Tactics.Sim.MapFile do
 
   @min_posts 8
 
-  @spec load(map_json :: binary, types_json :: binary) :: {:ok, Board.t()} | {:error, atom}
-  def load(map_json, types_json) do
+  @spec load(map_json :: binary, types_json :: binary, squads :: [atom]) :: {:ok, Board.t()} | {:error, atom}
+  def load(map_json, types_json, squads) do
     with {:ok, types} <- decode(types_json, ["terrains", "objects"], :invalid_types),
          {:ok, types} <- parse_types(types),
          {:ok, file} <- decode(map_json, ["name", "levels", "palette", "starts", "posts"], :invalid_map),
          {:ok, name} <- parse_name(file["name"]),
          {:ok, palette} <- parse_palette(file["palette"], types),
          {:ok, board} <- parse_levels(file["levels"], palette),
-         {:ok, starts} <- parse_starts(board, file["starts"]),
+         {:ok, starts} <- parse_starts(board, file["starts"], squads),
          {:ok, posts} <- parse_posts(board, file["posts"]),
-         :ok <- check_distinct(Enum.map(starts.a ++ starts.b ++ posts, & &1.tile)) do
+         :ok <- check_distinct(Enum.map(Enum.concat(Map.values(starts)) ++ posts, & &1.tile)) do
       layout = layout(board, file["levels"], palette, types)
       board = %{board | name: name, starts: starts, posts: posts, layout: layout}
       {:ok, %{board | digest: digest(board)}}
@@ -76,12 +76,14 @@ defmodule Tactics.Sim.MapFile do
 
   defp parse_palette(_, _types), do: {:error, :invalid_palette}
 
-  defp parse_entry({char, %{"terrain" => terrain, "object" => object}}, types) do
+  # A turn is how the object is shown, in quarters clockwise. No rule reads it.
+  defp parse_entry({char, %{"terrain" => terrain, "object" => object} = entry}, types) do
     known? = is_map_key(types.terrains, terrain) and (object == nil or is_map_key(types.objects, object))
+    turn = Map.get(entry, "turn", 0)
 
-    if known? and String.length(char) == 1 do
+    if known? and String.length(char) == 1 and turn in 0..3 do
       properties = properties(types.terrains[terrain], types.objects[object])
-      {char, %{terrain: terrain, object: object, properties: properties}}
+      {char, %{terrain: terrain, object: object, turn: turn, properties: properties}}
     end
   end
 
@@ -116,7 +118,7 @@ defmodule Tactics.Sim.MapFile do
            grid: List.to_tuple(tiles),
            doors: places(tiles, width, :opens),
            panes: places(tiles, width, :breaks),
-           starts: %{a: [], b: []},
+           starts: %{},
            posts: [],
            digest: ""
          }}
@@ -132,14 +134,20 @@ defmodule Tactics.Sim.MapFile do
     for {%{^property => true}, i} <- Enum.with_index(tiles), do: {rem(i, width), div(i, width)}
   end
 
-  defp parse_starts(board, %{"a" => a, "b" => b}) when is_list(a) and is_list(b) do
-    with {:ok, a} <- parse_all(a, &parse_place(board, &1), :invalid_starts),
-         {:ok, b} <- parse_all(b, &parse_place(board, &1), :invalid_starts) do
-      {:ok, %{a: a, b: b}}
-    end
+  # Of every squad that there is.
+  defp parse_starts(board, %{} = starts, squads) do
+    with {:ok, starts} <- parse_all(squads, &parse_start(board, &1, starts[Atom.to_string(&1)]), :invalid_starts),
+         do: {:ok, Map.new(starts)}
   end
 
-  defp parse_starts(_board, _), do: {:error, :invalid_starts}
+  defp parse_starts(_board, _, _squads), do: {:error, :invalid_starts}
+
+  defp parse_start(board, squad, places) when is_list(places) do
+    places = Enum.map(places, &parse_place(board, &1))
+    if nil not in places, do: {squad, places}
+  end
+
+  defp parse_start(_board, _squad, _), do: nil
 
   defp parse_posts(_board, posts) when not is_list(posts), do: {:error, :invalid_posts}
   defp parse_posts(_board, posts) when length(posts) < @min_posts, do: {:error, :too_few_posts}
@@ -192,7 +200,7 @@ defmodule Tactics.Sim.MapFile do
       width: board.width,
       height: board.height,
       levels: levels,
-      palette: Map.new(palette, fn {char, entry} -> {char, Map.take(entry, [:terrain, :object])} end),
+      palette: Map.new(palette, fn {char, entry} -> {char, Map.take(entry, [:terrain, :object, :turn])} end),
       types: types.terrains |> Map.merge(types.objects) |> Map.new(fn {id, type} -> {id, Map.delete(type, :opens)} end)
     }
   end
@@ -201,7 +209,7 @@ defmodule Tactics.Sim.MapFile do
   # not fixed, so there are none in it.
   defp digest(board) do
     grid = for tile <- Tuple.to_list(board.grid), do: {tile.walk, tile.see, tile.cover, tile.opens, tile.breaks}
-    starts = for side <- [:a, :b], start <- board.starts[side], do: {side, start.tile, start.facing}
+    starts = for {side, starts} <- Enum.sort(board.starts), start <- starts, do: {side, start.tile, start.facing}
     posts = for post <- board.posts, do: {post.tile, post.facing, post.route}
     :crypto.hash(:sha256, :erlang.term_to_binary({board.width, grid, starts, posts}))
   end

@@ -9,11 +9,12 @@ defmodule Tactics.Sim.State do
   defstruct @enforce_keys
 
   @type id :: pos_integer
-  @type side :: :a | :b | :hostile
+  # A squad, by its name in the starts of the board, or `:hostile`
+  @type side :: atom
   @type character :: %{
           id: id,
           side: side,
-          kind: :player | :bot | :sentry | :patrol | :hunter,
+          kind: :player | :bot | :patrol | :hunter,
           tile: Board.tile(),
           facing: Board.direction(),
           health: non_neg_integer,
@@ -41,7 +42,7 @@ defmodule Tactics.Sim.State do
   @spec new(keyword, Board.t(), integer, [map]) :: {:ok, t} | {:error, term}
   def new(constants, board, seed, roster) do
     with {:ok, constants} <- Rules.constants(constants),
-         :ok <- check_roster(roster, constants.guns),
+         :ok <- check_roster(roster, board, constants.guns),
          {:ok, characters} <- place(roster, board, constants) do
       open = MapSet.new()
 
@@ -58,22 +59,22 @@ defmodule Tactics.Sim.State do
     end
   end
 
-  defp check_roster([_ | _] = roster, guns) do
+  defp check_roster([_ | _] = roster, board, guns) do
     ids = Enum.map(roster, & &1[:id])
 
-    if Enum.all?(roster, &valid_entry?(&1, guns)) and ids == Enum.uniq(ids),
+    if Enum.all?(roster, &valid_entry?(&1, board, guns)) and ids == Enum.uniq(ids),
       do: :ok,
       else: {:error, :invalid_roster}
   end
 
-  defp check_roster(_, _guns), do: {:error, :invalid_roster}
+  defp check_roster(_, _board, _guns), do: {:error, :invalid_roster}
 
-  defp valid_entry?(%{id: id, side: side, kind: kind, gun: gun}, guns) when is_integer(id) and id > 0 do
+  defp valid_entry?(%{id: id, side: side, kind: kind, gun: gun}, board, guns) when is_integer(id) and id > 0 do
     is_map_key(guns, gun) and
-      ((side in [:a, :b] and kind in [:player, :bot]) or (side == :hostile and kind in [:sentry, :patrol, :hunter]))
+      ((is_map_key(board.starts, side) and kind in [:player, :bot]) or (side == :hostile and kind in [:patrol, :hunter]))
   end
 
-  defp valid_entry?(_, _guns), do: false
+  defp valid_entry?(_, _board, _guns), do: false
 
   defp place(roster, board, constants) do
     places = Map.put(board.starts, :hostile, board.posts)

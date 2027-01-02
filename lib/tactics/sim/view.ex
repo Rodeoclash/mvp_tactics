@@ -8,7 +8,7 @@ defmodule Tactics.Sim.View do
   alias Tactics.Sim.Rules
   alias Tactics.Sim.State
 
-  @spec view(State.t(), :a | :b) :: map
+  @spec view(State.t(), State.side()) :: map
   def view(state, side) do
     %{board: board, characters: characters} = state
     known = known(state.knowledge, side)
@@ -37,7 +37,7 @@ defmodule Tactics.Sim.View do
     )
   end
 
-  @spec trace_view(State.t(), [map], :a | :b) :: [map]
+  @spec trace_view(State.t(), [map], State.side()) :: [map]
   def trace_view(state, trace, side) do
     {visible, _} = visible(state, Enum.map(trace, &{&1.characters |> own(side) |> eyes(&1.deaths), &1.open}))
     start = %{characters: state.characters, seen: known(state.knowledge, side).seen}

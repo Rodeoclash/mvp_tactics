@@ -27,7 +27,8 @@ defmodule Tactics.Sim.Board do
           # In rows from the top, and so are the panes
           doors: [tile],
           panes: [tile],
-          starts: %{a: [start], b: [start]},
+          # By squad. The squads that there can be are those that have starts
+          starts: %{atom => [start]},
           posts: [post],
           digest: binary
         }
@@ -39,7 +40,7 @@ defmodule Tactics.Sim.Board do
 
   @doc "The map as everybody knows it, without what says where characters start and hostiles go."
   @spec without_places(t) :: t
-  def without_places(board), do: %{board | starts: %{a: [], b: []}, posts: [], digest: ""}
+  def without_places(board), do: %{board | starts: %{}, posts: [], digest: ""}
 
   def inside?(board, {x, y}), do: x >= 0 and y >= 0 and x < board.width and y < board.height
 

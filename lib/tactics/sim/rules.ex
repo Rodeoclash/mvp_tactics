@@ -8,7 +8,7 @@ defmodule Tactics.Sim.Rules do
   @number_keys @positive_keys ++
                  [:sight_range, :sight_arc_deg, :cover_penalty_pct, :moving_penalty_pct] ++
                  [:hit_min_pct, :hit_max_pct, :hostile_forget_turns, :hunter_detour_steps]
-  @gun_keys [:default_gun, :bot_gun, :sentry_gun, :patrol_gun, :hunter_gun]
+  @gun_keys [:default_gun, :bot_gun, :patrol_gun, :hunter_gun]
   @keys [:guns | @gun_keys] ++ @number_keys
 
   @sight_arcs [90, 180, 270, 360]

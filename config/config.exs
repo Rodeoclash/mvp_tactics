@@ -24,6 +24,9 @@ config :tactics, Tactics.Rooms,
   planning_seconds: 30,
   # Wall-clock time to show one step
   playback_step_ms: 500,
+  # The squads of a room, in the order in which they are shown. Every map has start tiles for
+  # each, under its name
+  squads: [:a, :b, :c, :d],
   # Players in a squad
   team_size: 4,
   # Hostiles in a room
@@ -96,7 +99,6 @@ config :tactics, Tactics.Sim,
     # What a bot on a squad carries
     bot_gun: "smg",
     # What each kind of hostile carries
-    sentry_gun: "rifle",
     patrol_gun: "smg",
     hunter_gun: "shotgun",
     # Tiles that a character sees

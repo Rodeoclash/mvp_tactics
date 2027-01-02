@@ -213,7 +213,8 @@ record(%{build: String.t(), constants: Tactics.Sim.constants(), map: String.t(),
   :: {:ok, match_id}
 fetch(match_id) :: {:ok, record} | {:error, :not_found}
 verify(record) :: :ok | {:error, {:turn, pos_integer}}
-list(limit) :: [%{id, ended_at: DateTime.t(), map, turns: integer, squads: %{a: integer, b: integer},
+list(limit) :: [%{id, ended_at: DateTime.t(), map, turns: integer,
+                  squads: %{squad => integer},  # every squad of the config, 0 for one that was not in the match
                   hostiles: integer, outcome, build, format: integer, replays: boolean}]
 fetch_demo(match_id) :: {:ok, %{file_name: String.t(), json: String.t()}} | {:error, :not_found}
 read_demo!(json) :: record

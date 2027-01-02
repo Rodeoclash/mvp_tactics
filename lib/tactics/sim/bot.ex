@@ -192,7 +192,7 @@ defmodule Tactics.Sim.Bot do
   # To the goal, or to the next one if it has got there. After the last one the round begins again.
   # Empty only if all of them can be seen from here.
   defp next_way(percept, memory, tour, round) do
-    on_its_way? = memory.goal != nil and memory.goal in [tour.other, tour.own | tour.posts]
+    on_its_way? = memory.goal != nil and memory.goal in [tour.own | tour.others ++ tour.posts]
     goal = if on_its_way?, do: memory.goal, else: next_goal(percept, memory, tour)
 
     case {goal, round} do
@@ -210,16 +210,10 @@ defmodule Tactics.Sim.Bot do
     end
   end
 
-  # The start of the other squad, then the posts, the nearest first, and then its own start.
+  # The starts of the other squads, then the posts, of both the nearest first, and then its own start.
   defp next_goal(percept, memory, tour) do
-    posts = tour.posts -- memory.been
-
-    cond do
-      tour.other != nil and tour.other not in memory.been -> tour.other
-      posts != [] -> Enum.min_by(posts, &{Board.distance_squared(percept.self.tile, &1), &1})
-      tour.own not in memory.been -> tour.own
-      true -> nil
-    end
+    left = Enum.find([tour.others, tour.posts, [tour.own]], [], &(&1 -- memory.been != []))
+    Enum.min_by(left -- memory.been, &{Board.distance_squared(percept.self.tile, &1), &1}, fn -> nil end)
   end
 
   # Empty if it has got there, for which it is enough to see the tile, or if there is no way.

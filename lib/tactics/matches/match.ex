@@ -7,15 +7,13 @@ defmodule Tactics.Matches.Match do
 
   # The version of the shape of a demo, and of `constants`, `roster`, and `turns`. Count it up
   # when that changes.
-  @format 3
+  @format 4
 
   # In the order of the file, so that whoever opens one sees first what it is.
   @demo_fields [:format, :build, :map, :seed, :outcome, :constants, :roster, :turns]
 
-  # By name. Dev loads a module only when it is first called, so the atoms of the rules need
-  # not exist yet when a demo is read.
-  @sides Map.new([:a, :b, :hostile], &{Atom.to_string(&1), &1})
-  @kinds Map.new([:player, :bot, :sentry, :patrol, :hunter], &{Atom.to_string(&1), &1})
+  # Read when this is compiled, because the schema has to name them.
+  @squads Application.compile_env!(:tactics, [Tactics.Rooms, :squads])
 
   @type t :: %__MODULE__{}
 
@@ -24,7 +22,7 @@ defmodule Tactics.Matches.Match do
     field :build, :string
     field :map, :string
     field :seed, :integer
-    field :outcome, Ecto.Enum, values: [:draw, :a, :b, :hostile]
+    field :outcome, Ecto.Enum, values: [:draw, :hostile | @squads]
     field :constants, :map
     field :roster, {:array, :map}
     # Each is `%{"plans" => %{"<character id>" => plan}, "hash" => hash}`
@@ -50,7 +48,8 @@ defmodule Tactics.Matches.Match do
   end
 
   # The atoms come from rows that only this module writes, and from demos that a developer
-  # reads in. A constant may have been removed from the rules since, so its atom need not exist.
+  # reads in. A constant or a kind may have been removed from the rules since, and dev loads a
+  # module only when it is first called, so an atom need not exist.
   @spec to_record(t) :: map
   # sobelow_skip ["DOS.StringToAtom"]
   def to_record(%__MODULE__{} = match) do
@@ -65,7 +64,7 @@ defmodule Tactics.Matches.Match do
       roster:
         Enum.map(roster, fn %{"id" => id, "side" => side, "kind" => kind} = entry ->
           # There were no guns in format 1.
-          %{id: id, side: Map.fetch!(@sides, side), kind: Map.fetch!(@kinds, kind), gun: entry["gun"]}
+          %{id: id, side: String.to_atom(side), kind: String.to_atom(kind), gun: entry["gun"]}
         end),
       turns:
         Enum.map(turns, fn %{"plans" => plans, "hash" => hash} ->
@@ -85,7 +84,7 @@ defmodule Tactics.Matches.Match do
     |> Map.merge(%{
       ended_at: ended_at,
       replays: format == @format,
-      squads: %{a: Map.get(sizes, "a", 0), b: Map.get(sizes, "b", 0)},
+      squads: Map.new(@squads, &{&1, Map.get(sizes, Atom.to_string(&1), 0)}),
       hostiles: Map.get(sizes, "hostile", 0),
       outcome: record_outcome(outcome)
     })

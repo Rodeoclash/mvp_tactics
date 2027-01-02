@@ -42,9 +42,11 @@ defmodule Tactics.Sim do
   @type memory :: Hostile.memory() | Bot.memory() | nil
 
   @type char_id :: pos_integer
-  @type squad :: :a | :b
+  @typedoc "One of the squads for which the map of the match has starts, see `load_map/3`"
+  @type squad :: atom
+  @typedoc "A squad, or `:hostile`. Every side is the enemy of every other"
   @type side :: squad | :hostile
-  @type kind :: :player | :bot | :sentry | :patrol | :hunter
+  @type kind :: :player | :bot | :patrol | :hunter
   @type roster :: [%{id: char_id, side: side, kind: kind, gun: gun_id}]
 
   @typedoc "`[x, y]`"
@@ -170,7 +172,8 @@ defmodule Tactics.Sim do
           height: pos_integer,
           # The rows of each level, the lowest first
           levels: [[String.t()]],
-          palette: %{(char :: String.t()) => %{terrain: type_id, object: type_id | nil}},
+          # `turn` is how many quarters the object is turned, clockwise from above
+          palette: %{(char :: String.t()) => %{terrain: type_id, object: type_id | nil, turn: 0..3}},
           types: %{
             type_id => %{
               # In quarters of a level
@@ -284,9 +287,10 @@ defmodule Tactics.Sim do
 
   @doc """
   Reads a map file and the file of the types that its palette names. Both are JSON. See
-  `priv/maps/` and `priv/types.json`.
+  `priv/maps/` and `priv/types.json`. The map has to have starts for each of the squads, which are
+  then the ones that a match on it can have.
   """
-  @spec load_map(map_json :: binary, types_json :: binary) ::
+  @spec load_map(map_json :: binary, types_json :: binary, [squad]) ::
           {:ok, game_map}
           | {:error,
              :invalid_json
@@ -299,8 +303,8 @@ defmodule Tactics.Sim do
              | :invalid_posts
              | :too_few_posts
              | :tile_used_twice}
-  def load_map(map_json, types_json) when is_binary(map_json) and is_binary(types_json) do
-    MapFile.load(map_json, types_json)
+  def load_map(map_json, types_json, squads) when is_binary(map_json) and is_binary(types_json) and is_list(squads) do
+    MapFile.load(map_json, types_json, squads)
   end
 
   @doc "What a map is called."
@@ -317,7 +321,6 @@ defmodule Tactics.Sim do
   @spec default_gun(constants, kind) :: gun_id
   def default_gun(constants, :player), do: Keyword.fetch!(constants, :default_gun)
   def default_gun(constants, :bot), do: Keyword.fetch!(constants, :bot_gun)
-  def default_gun(constants, :sentry), do: Keyword.fetch!(constants, :sentry_gun)
   def default_gun(constants, :patrol), do: Keyword.fetch!(constants, :patrol_gun)
   def default_gun(constants, :hunter), do: Keyword.fetch!(constants, :hunter_gun)
 
@@ -406,7 +409,8 @@ defmodule Tactics.Sim do
   """
   @spec bot_plans(state, squad, memories :: %{char_id => memory}, drafts :: %{char_id => draft}) ::
           %{char_id => %{plan: plan, preview: preview, memory: memory}}
-  def bot_plans(%State{} = state, side, memories, drafts) when side in [:a, :b] and is_map(memories) and is_map(drafts) do
+  def bot_plans(%State{board: board} = state, side, memories, drafts)
+      when is_map_key(board.starts, side) and is_map(memories) and is_map(drafts) do
     members = for {_, %{side: ^side, health: health} = member} when health > 0 <- Enum.sort(state.characters), do: member
 
     case Enum.split_with(members, &(&1.kind == :player)) do
@@ -460,11 +464,11 @@ defmodule Tactics.Sim do
 
   @doc "What a squad is shown while planning."
   @spec view(state, squad) :: view
-  def view(%State{} = state, side) when side in [:a, :b], do: View.view(state, side)
+  def view(%State{board: board} = state, side) when is_map_key(board.starts, side), do: View.view(state, side)
 
   @doc "What a squad is shown of a turn, step by step. `state` is the one the turn began with."
   @spec trace_view(state, trace, squad) :: [step_view]
-  def trace_view(%State{} = state, trace, side) when is_list(trace) and side in [:a, :b] do
+  def trace_view(%State{board: board} = state, trace, side) when is_list(trace) and is_map_key(board.starts, side) do
     View.trace_view(state, trace, side)
   end
 end
