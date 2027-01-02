@@ -3,8 +3,9 @@
 export type Tile = [number, number];
 /** Each of them -1, 0, or 1, and never both 0. */
 export type Direction = [number, number];
-export type Side = "a" | "b" | "hostile";
-export type Kind = "player" | "bot" | "sentry" | "patrol" | "hunter";
+export type Squad = "a" | "b" | "c" | "d";
+export type Side = Squad | "hostile";
+export type Kind = "player" | "bot" | "patrol" | "hunter";
 
 export type GunId = "shotgun" | "smg" | "rifle";
 
@@ -119,7 +120,15 @@ export interface GameMap {
   /** The rows of each level, the lowest level first. */
   levels: string[][];
   /** What each character of the rows stands for: names of types. */
-  palette: Record<string, { terrain: string; object: string | null }>;
+  palette: Record<
+    string,
+    {
+      terrain: string;
+      object: string | null;
+      /** Quarter turns of the object, clockwise seen from above. */
+      turn: number;
+    }
+  >;
   types: Record<string, TileType>;
 }
 
