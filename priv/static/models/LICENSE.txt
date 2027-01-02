@@ -92,8 +92,9 @@ https://creativecommons.org/publicdomain/zero/1.0/
 
 The files are unchanged. The game colours them when it draws them: the clothes, the visor,
 and a part of the gun take the colour of the squad, and the hostiles are dark with a red eye.
-Furniture is stretched to fill its tile, in the one colour that its type has in
-priv/types.json.
+Furniture is stretched to fill its tile, in the colour that its type has in priv/types.json, and
+a few parts have one of their own, such as the pot of a plant.
 
 There is no file for whiteboards, tables, server racks, the cabinet under a printer, the
-keyboard of a computer, and glass. The game builds them from plain boxes (assets/js/board/furniture.ts and glass.ts).
+keyboard of a computer, and glass. The game builds them from plain boxes
+(assets/js/board/furniture.ts and glass.ts).

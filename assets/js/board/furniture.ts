@@ -75,7 +75,7 @@ const MODELS: Record<string, Part[]> = {
   printer: [
     { size: [0.8, 0.5, 0.7], at: [0, -0.25, 0], colour: "#3a3c43" },
     { file: "printer", size: [0.76, 0.6, 0.86], at: [0, 0.3, 0] },
-    { size: [0.3, 0.02, 0.2], at: [0, 0.37, 0], colour: AMBER },
+    { size: [0.3, 0.02, 0.2], at: [0, 0.37, 0], colour: "#dfe2e0" },
   ],
   server_rack: [
     { size: [0.94, 1, 0.8], at: [0, 0, -0.06] },
