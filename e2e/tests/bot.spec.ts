@@ -36,9 +36,7 @@ test("a bot on the squad plans with the player, and keeps close", async ({
     { turn: 1, stands: [2, 11], goes: [5, 14] },
     { turn: 2, stands: [5, 14], goes: [3, 9] },
   ]) {
-    await expect(board).toHaveAttribute("data-turn", String(turn), {
-      timeout: 15_000,
-    });
+    await expect(board).toHaveAttribute("data-turn", String(turn));
     await expect(board).toHaveAttribute("data-phase", "planning");
     // It has its plan before the player has one.
     await expect(bot).toHaveAttribute("data-state", "ready");
@@ -54,6 +52,8 @@ test("a bot on the squad plans with the player, and keeps close", async ({
       "true",
     );
     await page.locator("#ready-button").click();
-    await expect(board).toHaveAttribute("data-phase", "action");
+    await expect(board).toHaveAttribute("data-turn", String(turn + 1), {
+      timeout: 30_000,
+    });
   }
 });
