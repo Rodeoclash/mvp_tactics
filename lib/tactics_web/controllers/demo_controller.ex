@@ -11,7 +11,7 @@ defmodule TacticsWeb.DemoController do
   @max_id 0x7FFFFFFFFFFFFFFF
 
   def index(conn, _params) do
-    squads = :tactics |> Application.fetch_env!(Tactics.Rooms) |> Keyword.fetch!(:squads)
+    squads = :tactics |> Application.fetch_env!(Tactics.Sim) |> Keyword.fetch!(:squads)
     render(conn, :index, demos: Matches.list(@most_listed), most_listed: @most_listed, squads: squads)
   end
 
