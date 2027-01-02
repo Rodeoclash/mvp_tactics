@@ -79,7 +79,7 @@ The hook is named `Board`, on an element with `id="board"` and `phx-update="igno
 
 | Event | Payload | Reply |
 | --- | --- | --- |
-| `draft` | `{move, aim}` | `{ok: true, preview}` or `{ok: false, reason, text}`, where `text` is the reason in words |
+| `draft` | `{move, aim}` | `{ok: true, preview}` or `{ok: false, reason}` |
 | `probe` | `{move, aim}` | the same |
 
 Ready is a button of the page, not of the hook. The hook must stop sending drafts once the page says the plan is locked; the page tells it with `push_event("locked", {locked: boolean})`.

@@ -13,7 +13,7 @@ main {
   text-align: left;
 }
 
-/* The numbers of a gun, in the lobby and in the panel */
+/* The numbers of a gun, in the lobby and in the box of the character */
 
 .gun-numbers {
   display: flex;
@@ -64,26 +64,31 @@ main {
   color: #59606c;
 }
 
-/* A match: the board with the clock over it, and the panel under it */
+/*
+ * A match: the board fills the window, and three boxes float over it: the round at the top
+ * left, the squad at the top right, and the character at the bottom centre.
+ * lib/tactics_web/components/panel.ex
+ */
 
 #match {
-  /* Of the board at least. In a window that is too short for it the page scrolls. */
-  --least-board: 260px;
-  --panel: 176px;
-  position: relative;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) var(--panel);
-  height: max(100vh, calc(var(--least-board) + var(--panel)));
+  --edge: 8px;
+  --quiet: #b6bdc9;
+  --good: #6fdc6f;
+  position: fixed;
+  inset: 0;
   padding: 0;
   overflow: hidden;
   background: #14171c;
   color: #e8ebf0;
+  font-size: 13px;
+  line-height: 1.3;
   user-select: none;
 }
 
 /* The hook fills it, and needs a size that does not depend on what is in it. */
 #board {
-  position: relative;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
 }
 #board canvas {
@@ -94,76 +99,188 @@ main {
 #board .board-overlay {
   pointer-events: none;
 }
-#board .board-map {
-  inset: 6px 6px auto auto;
-  width: 240px;
-  height: 170px;
-  outline: 1px solid #59606c;
-  cursor: pointer;
-}
-#board [hidden] {
-  display: none;
-}
-#board .board-caption {
+
+.box {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  padding: 4px 10px;
-  background: #000a;
-  font-size: 14px;
-  pointer-events: none;
+  box-sizing: border-box;
+  padding: 6px;
+  border: 2px solid #59606c;
+  border-radius: 4px;
+  background: #1c2027;
 }
-#board .board-caption:empty {
-  display: none;
+.side-a {
+  --side: #4d9bf0;
+}
+.side-b {
+  --side: #f0a13c;
 }
 
-#clock {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  display: flex;
-  flex-direction: column;
+/* The connection is gone: nothing here answers. */
+.phx-error .box {
+  opacity: 0.35;
+}
+
+/* Top left: the round */
+
+#round {
+  top: var(--edge);
+  left: var(--edge);
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 10px;
   align-items: center;
-  min-width: 130px;
-  padding: 4px 16px 6px;
-  translate: -50%;
-  border-radius: 0 0 6px 6px;
-  background: #0d1014d9;
-  line-height: 1.1;
-  pointer-events: none;
+  padding: 8px 12px;
 }
-#clock #turn {
-  color: #b6bdc9;
-  font-size: 14px;
+#round #phase {
+  width: 18px;
+  height: 18px;
+  fill: #ffe14d;
 }
-#clock #seconds-left {
-  font-size: 44px;
+#round[data-phase="action"] #phase {
+  fill: var(--good);
+}
+#round[data-phase="ended"] #phase {
+  fill: var(--quiet);
+}
+#round #turn {
+  font-size: 16px;
+}
+#round #seconds-left {
+  grid-column: 1 / -1;
+  font-size: 40px;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
 }
-#clock #phase {
-  padding: 4px 0;
-  font-size: 24px;
-}
-#clock.urgent {
+#round.urgent {
   background: #b3262b;
 }
-#clock.urgent #turn {
-  color: inherit;
+#round.urgent #phase {
+  fill: currentColor;
 }
+#outcome {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 20px;
+}
+#outcome dt {
+  color: var(--quiet);
+  font-size: 13px;
+}
+#outcome dd {
+  margin: 0;
+  font-weight: bold;
+}
+
+.health {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.health-number {
+  width: 2em;
+  font-weight: bold;
+  text-align: right;
+}
+.health svg {
+  flex: 1;
+  /* Its picture is far wider than the bar. */
+  width: 0;
+  height: 7px;
+  border: 1px solid #6b7482;
+  background: #0d1014;
+}
+.health rect {
+  fill: var(--good);
+}
+
+/* Top right: the squad */
+
+#squad {
+  top: var(--edge);
+  right: var(--edge);
+  border-top: 4px solid var(--side);
+}
+#squad h2 {
+  margin: 0 0 4px;
+  color: var(--side);
+  font-size: 13px;
+}
+#squad ul {
+  /* As wide as the map, whatever the names are. */
+  width: 200px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#squad li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  gap: 0 6px;
+  align-items: center;
+  margin-bottom: 2px;
+  line-height: 1.2;
+}
+#squad .health {
+  grid-column: 2 / -1;
+}
+#squad .member-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#squad [data-you] .member-name {
+  font-weight: bold;
+}
+#squad .member-gun {
+  color: var(--quiet);
+  font-size: 12px;
+}
+#squad .member-sign {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--quiet);
+  stroke-width: 1.5;
+}
+#squad [data-state="ready"] .member-sign {
+  stroke: var(--good);
+  stroke-width: 3;
+}
+#squad [data-state="dead"] .member-sign {
+  stroke: #e0555a;
+  stroke-width: 2.5;
+}
+#squad [data-state="dead"] .member-name,
+#squad [data-state="dead"] .health {
+  opacity: 0.5;
+}
+#minimap-slot {
+  width: 200px;
+  height: 134px;
+  margin-top: 6px;
+  background: #0d1014;
+}
+#minimap-slot canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* Under the round, and out of the way of the character */
 
 #keys-help {
   /* Shown by the button, which makes it a grid */
   display: none;
-  position: absolute;
-  top: 6px;
-  left: 6px;
+  top: 100px;
+  left: var(--edge);
   grid-template-columns: auto auto;
-  gap: 2px 14px;
+  gap: 1px 12px;
   margin: 0;
-  padding: 10px 14px;
-  background: #0d1014f2;
-  border: 1px solid #59606c;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
   pointer-events: none;
 }
 #keys-help dt {
@@ -172,34 +289,155 @@ main {
 #keys-help dd {
   margin: 0;
 }
+#steps-legend {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 10px;
+  margin-top: 4px;
+}
+#steps-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 8px;
+  margin-right: 4px;
+  background: var(--step);
+}
 
-/* The panel, lib/tactics_web/components/panel.ex */
+/* Bottom centre: the character */
 
 #panel {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr) 126px 180px 148px;
-  min-height: 0;
-  background: #1c2027;
-  border-top: 2px solid #59606c;
-  font-size: 13px;
-  line-height: 1.3;
+  --button: 54px;
+  bottom: var(--edge);
+  left: 50%;
+  display: flex;
+  gap: 8px;
+  width: max-content;
+  translate: -50%;
+  border-top: 4px solid var(--side);
 }
-#panel > * {
-  min-width: 0;
-  min-height: 0;
+#panel .hand {
   box-sizing: border-box;
-  padding: 8px 10px;
+  width: 124px;
+  padding: 4px 6px;
+  border: 1px solid #59606c;
+  background: #14171c;
 }
-#panel > * + * {
-  border-left: 1px solid #3a404a;
+#panel #other-hand {
+  width: 84px;
+  border-style: dashed;
+}
+#panel #gun {
+  display: flex;
+  flex-direction: column;
+}
+#panel .gun-shape {
+  width: 100%;
+  height: auto;
+  margin: 4px 0 auto;
+  fill: var(--quiet);
+}
+#panel .gun-numbers {
+  display: block;
+  font-size: 11px;
+  line-height: 1.25;
+}
+#panel .gun-numbers div {
+  justify-content: space-between;
+}
+#panel .gun-numbers dt {
+  color: var(--quiet);
+}
+
+#character {
+  width: calc(7 * var(--button) + 18px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+#panel[data-alive="false"] :is(.hand, #who) {
+  opacity: 0.4;
+}
+#who {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px;
+  align-items: center;
+}
+#who-name {
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#who .health svg {
+  height: 12px;
+}
+#who .health-number {
+  font-size: 15px;
+}
+
+/* One cell for each step of the turn, in the colour of what the character does in it */
+#steps {
+  display: flex;
+  gap: 3px;
+  height: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#steps [data-step] {
+  flex: 1;
+  background: var(--step);
+}
+#steps [data-step]:hover {
+  outline: 2px solid #ffffff;
+}
+/* The step that the board plays, as the hook notes it there */
+#match:has(#board[data-playing-step="1"]) #steps [data-step="1"],
+#match:has(#board[data-playing-step="2"]) #steps [data-step="2"],
+#match:has(#board[data-playing-step="3"]) #steps [data-step="3"],
+#match:has(#board[data-playing-step="4"]) #steps [data-step="4"],
+#match:has(#board[data-playing-step="5"]) #steps [data-step="5"],
+#match:has(#board[data-playing-step="6"]) #steps [data-step="6"],
+#match:has(#board[data-playing-step="7"]) #steps [data-step="7"],
+#match:has(#board[data-playing-step="8"]) #steps [data-step="8"] {
+  outline: 2px solid #ffffff;
+}
+#match [data-state="move"] {
+  --step: #4d9bf0;
+}
+#match [data-state="open"] {
+  --step: #b58cf0;
+}
+#match [data-state="arm"] {
+  --step: #a8742c;
+}
+#match [data-state="armed"] {
+  --step: #ffe14d;
+}
+#match [data-state="idle"] {
+  --step: #4a515d;
+}
+
+#actions {
+  display: grid;
+  grid-template-columns: repeat(7, var(--button));
+  grid-auto-rows: var(--button);
+  gap: 3px;
 }
 #panel button {
-  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
   border: 1px solid #6b7482;
   border-radius: 3px;
   background: #2f3540;
   color: inherit;
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 #panel button[aria-pressed="true"] {
@@ -216,6 +454,19 @@ main {
 #panel button:enabled:not([aria-pressed="true"]):hover {
   background: #434b59;
 }
+#panel #ready-button:enabled {
+  border-color: var(--good);
+  font-weight: bold;
+}
+#panel #ready-button:enabled:not([aria-pressed="true"]) {
+  background: #2f6b3a;
+}
+#panel #ready-button:enabled:not([aria-pressed="true"]):hover {
+  background: #3a8448;
+}
+#panel #ready-button[aria-pressed="true"] {
+  background: var(--good);
+}
 #panel kbd {
   padding: 0 4px;
   border: 1px solid currentColor;
@@ -223,251 +474,4 @@ main {
   font:
     bold 11px ui-monospace,
     monospace;
-}
-
-#panel .side-a {
-  --side: #4d9bf0;
-}
-#panel .side-b {
-  --side: #f0a13c;
-}
-
-#who {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-top: 4px solid var(--side);
-}
-#who-name {
-  overflow: hidden;
-  font-size: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#who-side {
-  color: var(--side);
-  font-weight: bold;
-}
-#gun {
-  margin-top: auto;
-}
-#gun .gun-numbers {
-  margin-top: 2px;
-  font-size: 12px;
-}
-#gun .gun-numbers dt {
-  color: #b6bdc9;
-}
-
-#view-buttons {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 4px;
-  font-size: 12px;
-}
-#panel #view-buttons button {
-  flex: 1;
-  padding: 0 6px;
-  text-align: left;
-}
-
-#panel .health {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-#panel .health-number {
-  width: 2em;
-  font-weight: bold;
-  text-align: right;
-}
-#panel .health svg {
-  flex: 1;
-  min-width: 0;
-  height: 12px;
-  border: 1px solid #6b7482;
-  background: #0d1014;
-}
-#panel .health rect {
-  fill: #6fdc6f;
-}
-#who .health svg {
-  height: 18px;
-}
-#who .health-number {
-  font-size: 18px;
-}
-
-#plan {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-#plan-words {
-  margin: 0;
-  font-size: 17px;
-  font-weight: bold;
-  line-height: 1.2;
-}
-
-#status,
-#refusal {
-  height: 20px;
-  margin: 0;
-  flex: none;
-  overflow: hidden;
-  line-height: 20px;
-  color: #b6bdc9;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#refusal {
-  align-self: flex-start;
-  padding: 0 10px;
-  background: #b3262b;
-  color: #ffffff;
-  font-weight: bold;
-}
-
-/* One cell for each step of the turn, in the colour of what the character does in it */
-#steps {
-  display: flex;
-  gap: 3px;
-  margin: 2px 0 0;
-  padding: 0;
-  list-style: none;
-}
-#steps [data-step] {
-  flex: 1;
-  height: 10px;
-  background: var(--step);
-}
-#steps [data-step]:hover {
-  outline: 2px solid #ffffff;
-}
-#panel [data-state="move"] {
-  --step: #4d9bf0;
-}
-#panel [data-state="open"] {
-  --step: #b58cf0;
-}
-#panel [data-state="arm"] {
-  --step: #a8742c;
-}
-#panel [data-state="armed"] {
-  --step: #ffe14d;
-}
-#panel [data-state="idle"] {
-  --step: #4a515d;
-}
-#steps-legend i {
-  background: var(--step);
-}
-#steps-legend {
-  display: flex;
-  gap: 14px;
-  margin: 0;
-  padding: 0;
-  color: #b6bdc9;
-  font-size: 11px;
-  list-style: none;
-}
-#steps-legend i {
-  display: inline-block;
-  width: 10px;
-  height: 8px;
-  margin-right: 5px;
-}
-
-#actions {
-  display: flex;
-  gap: 6px;
-  margin-top: auto;
-}
-#panel #actions button {
-  flex: 1;
-  height: 44px;
-  font-size: 16px;
-  font-weight: bold;
-}
-
-#panel .big-notice {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 15px;
-}
-#panel .big-notice strong {
-  font-size: 26px;
-}
-
-#squad {
-  overflow-y: auto;
-}
-#squad h2 {
-  margin: 0 0 4px;
-  font-size: 13px;
-}
-#squad p {
-  margin: 0;
-  color: #b6bdc9;
-}
-#squad ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-#squad li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 6px;
-  margin-bottom: 6px;
-  padding-left: 6px;
-  border-left: 3px solid var(--side);
-}
-#squad .health {
-  grid-column: 1 / -1;
-}
-#squad .mate-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#squad .mate-state {
-  color: #b6bdc9;
-}
-#squad [data-state="ready"] .mate-state {
-  color: #6fdc6f;
-  font-weight: bold;
-}
-#squad [data-state="dead"] {
-  color: #8f98a6;
-}
-
-#squad .mate-gun {
-  color: #b6bdc9;
-  font-size: 12px;
-}
-
-#ready-box {
-  display: flex;
-}
-#panel #ready-button {
-  width: 100%;
-  border-color: #6fdc6f;
-  background: #2f6b3a;
-  font-size: 17px;
-  font-weight: bold;
-}
-#panel #ready-button:hover {
-  background: #3a8448;
-}
-#panel #ready-button[aria-pressed="true"] {
-  border-color: #6b7482;
-  background: #2f3540;
-  color: inherit;
 }

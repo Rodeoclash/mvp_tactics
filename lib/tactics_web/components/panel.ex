@@ -1,142 +1,256 @@
 defmodule TacticsWeb.Panel do
   @moduledoc false
-  # The lower part of the screen in a match, and the clock over the board. They show what the
-  # page knows; docs/hud.md says what the buttons tell the canvas hook, and what of them the
-  # hook owns.
+  # The three boxes over the board in a match: the character, the squad, and the round. They
+  # show what the page knows; docs/hud.md says what the buttons tell the canvas hook, and what
+  # of them the hook owns. A state is a shape or a colour here, and never a text.
 
   use TacticsWeb, :html
 
   alias Phoenix.LiveView.JS
 
   @sides %{a: "Squad A", b: "Squad B"}
-  # What a character does in a step, in the words of the bar.
+  # What a character does in a step, for the legend of the bar.
   @actions [
-    {"move", "moving"},
-    {"open", "opening a door"},
-    {"arm", "arming"},
-    {"armed", "armed"},
-    {"idle", "standing"}
+    {"move", "Moving"},
+    {"open", "Opening a door"},
+    {"arm", "Arming"},
+    {"armed", "Armed"},
+    {"idle", "Standing"}
   ]
-  @action_words Map.new(@actions)
+  # Places for what is to come.
+  @to_come ["Grenade", "Reload", "Crouch", "Use", "Inventory"]
 
   attr :match, :map, required: true
 
-  @doc "The turn, and how long there is to plan it."
-  def clock(assigns) do
+  @doc "Top left: the phase, the turn, and how long there is to plan it."
+  def round_box(assigns) do
     ~H"""
-    <div id="clock" class={@match.seconds_left && @match.seconds_left <= 5 && "urgent"}>
-      <span id="turn">Turn {@match.turn} of {@match.max_turns}</span>
-      <strong :if={@match.seconds_left} id="seconds-left">{@match.seconds_left}</strong>
-      <strong :if={!@match.seconds_left} id="phase">{phase_text(@match.phase)}</strong>
-    </div>
+    <section
+      id="round"
+      class={["box", @match.seconds_left && @match.seconds_left <= 5 && "urgent"]}
+      data-phase={@match.phase}
+    >
+      <.phase_sign phase={@match.phase} />
+      <span id="turn" title="Turn">
+        Turn <strong>{@match.turn}</strong> / {@match.max_turns}
+      </span>
+      <strong :if={@match.seconds_left} id="seconds-left" title="Seconds left to plan">
+        {@match.seconds_left}
+      </strong>
+      <dl :if={@match.outcome} id="outcome">
+        <dt>Winner</dt>
+        <dd>{winner_text(@match.outcome)}</dd>
+      </dl>
+    </section>
+    """
+  end
+
+  attr :phase, :atom, required: true
+
+  # As on a player of films: the board stands still, plays, or is at its end.
+  defp phase_sign(assigns) do
+    ~H"""
+    <svg id="phase" viewBox="0 0 10 10" role="img" aria-label={"Phase: #{@phase}"}>
+      <path :if={@phase == :planning} d="M1 0h3v10h-3z M6 0h3v10h-3z" />
+      <path :if={@phase == :action} d="M1 0L10 5L1 10z" />
+      <path :if={@phase == :ended} d="M1 1h8v8h-8z" />
+    </svg>
     """
   end
 
   attr :match, :map, required: true
 
+  @doc "Top right: everybody of the squad, and the small map, which the hook draws."
+  def squad_box(assigns) do
+    ~H"""
+    <section id="squad" class={"box side-#{@match.side}"}>
+      <h2>{side_text(@match.side)}</h2>
+      <ul>
+        <li
+          :for={member <- @match.squad}
+          id={"member-#{member.id}"}
+          data-state={member_state(member, @match)}
+          data-you={member.id == @match.you}
+        >
+          <.member_sign state={member_state(member, @match)} />
+          <span class="member-name">{@match.names[member.id]}</span>
+          <span class="member-gun">{find_gun(@match.guns, member.gun).name}</span>
+          <.health id={"member-#{member.id}-health"} value={member.health} max={@match.max_health} />
+        </li>
+      </ul>
+      <div id="minimap-slot" phx-update="ignore"></div>
+    </section>
+    """
+  end
+
+  attr :state, :string, required: true
+
+  # An empty ring, a tick, or a cross. Nothing while a turn is played.
+  defp member_sign(assigns) do
+    ~H"""
+    <svg class="member-sign" viewBox="0 0 12 12" role="img" aria-label={@state}>
+      <circle :if={@state == "planning"} cx="6" cy="6" r="4.5" />
+      <path :if={@state == "ready"} d="M1 6L5 10L11 2" />
+      <path :if={@state == "dead"} d="M2 2L10 10M10 2L2 10" />
+    </svg>
+    """
+  end
+
+  attr :match, :map, required: true
+
+  @doc "Bottom centre: the character, and what it can do."
   def panel(assigns) do
-    %{squad: squad, you: you, guns: guns} = assigns.match
-    {[me], mates} = Enum.split_with(squad, &(&1.id == you))
-    assigns = assign(assigns, me: me, mates: mates, gun: find_gun(guns, me.gun))
+    %{phase: phase, squad: squad, you: you, guns: guns, draft: draft} = match = assigns.match
+    me = Enum.find(squad, &(&1.id == you))
+
+    assigns =
+      assign(assigns,
+        me: me,
+        draft: draft,
+        gun: find_gun(guns, me.gun),
+        can_ready?: phase == :planning and match.alive,
+        can_plan?: phase == :planning and match.alive and not ready?(match),
+        empty?: draft["move"] == nil and draft["aim"] == nil,
+        to_come: @to_come
+      )
 
     ~H"""
-    <section id="panel">
-      <div id="who" class={"side-#{@match.side}"}>
-        <strong id="who-name">{@match.names[@me.id]}</strong>
-        <span id="who-side">{side_text(@match.side)}</span>
-        <.health id="health" value={@me.health} max={@match.max_health} />
-        <div id="gun">
-          <strong>{@gun.name}</strong>
-          <.gun_numbers gun={@gun} />
+    <section
+      id="panel"
+      class={"box side-#{@match.side}"}
+      data-alive={to_string(@me.alive)}
+      data-move={tile_text(@draft["move"])}
+      data-aim={tile_text(@draft["aim"])}
+    >
+      <div id="gun" class="hand">
+        <strong>{@gun.name}</strong>
+        <.gun_shape gun={@gun} />
+        <.gun_numbers gun={@gun} />
+      </div>
+
+      <div id="character">
+        <div id="who">
+          <strong id="who-name">{@match.names[@me.id]}</strong>
+          <.health id="health" value={@me.health} max={@match.max_health} />
         </div>
-      </div>
-
-      <div id="plan">
-        <.ended :if={@match.phase == :ended} outcome={@match.outcome} />
-        <div :if={@match.phase != :ended and not @match.alive} id="dead" class="big-notice">
-          <strong>You are dead</strong>
-          <span>You watch what your squad sees until the match ends.</span>
-        </div>
-        <.plan :if={@match.phase != :ended and @match.alive} match={@match} />
-      </div>
-
-      <div id="view-buttons">
-        <.view_button
-          command="view-left"
-          key="Q"
-          label="View left"
-          title="Turn the view to the left"
-        />
-        <.view_button
-          command="view-right"
-          key="E"
-          label="View right"
-          title="Turn the view to the right"
-        />
-        <.view_button
-          command="centre"
-          key="Space"
-          label="Find me"
-          title="Bring the view back to your character"
-          disabled={not @me.alive}
-        />
-        <.view_button
-          command="replay"
-          key="V"
-          label="Replay"
-          title="Show the last turn again, or stop showing it"
-          disabled={not @match.played? or @match.phase == :action}
-          aria-pressed="false"
-          phx-mounted={JS.ignore_attributes("aria-pressed")}
-        />
-        <button
-          id="help-button"
-          type="button"
-          data-keys="h"
-          title="Show or hide the list of keys"
-          phx-click={JS.toggle(to: "#keys-help", display: "grid")}
-        >
-          <kbd>H</kbd> Keys
-        </button>
-      </div>
-
-      <div id="squad">
-        <h2>Squad</h2>
-        <p :if={@mates == []}>Nobody but you</p>
-        <ul>
+        <ol id="steps">
           <li
-            :for={mate <- @mates}
-            id={"mate-#{mate.id}"}
-            data-state={mate_state(mate, @match)}
-            class={"side-#{@match.side}"}
+            :for={step <- (@match.preview && @match.preview.steps) || []}
+            data-step={step.step}
+            data-state={step.action}
+            title={"Step #{step.step}"}
           >
-            <span class="mate-name">{@match.names[mate.id]}</span>
-            <span class="mate-state">{mate_state(mate, @match)}</span>
-            <.health id={"mate-#{mate.id}-health"} value={mate.health} max={@match.max_health} />
-            <span class="mate-gun">{find_gun(@match.guns, mate.gun).name}</span>
           </li>
-        </ul>
+        </ol>
+        <div id="actions">
+          <.action
+            command="move"
+            key="G"
+            label="Move"
+            title={"Click a tile to walk there, up to #{@match.constants.move_max} tiles"}
+            disabled={not @can_plan?}
+            hook_presses
+          />
+          <.action
+            command="aim"
+            key="F"
+            label="Aim"
+            title="Click a tile to aim at from where the move ends. The gun fires by itself at enemies in its cone"
+            disabled={not @can_plan?}
+            hook_presses
+          />
+          <.action
+            command="clear"
+            key="C"
+            label="Clear"
+            title="Take back the move and the aim"
+            disabled={not @can_plan? or @empty?}
+          />
+          <button
+            :if={@match.phase != :ended}
+            id="ready-button"
+            type="button"
+            data-keys="enter"
+            title="Lock the plan in, or unlock it. The turn plays when everybody is ready"
+            phx-click="ready"
+            phx-value-ready={to_string(not ready?(@match))}
+            aria-pressed={to_string(@can_ready? and ready?(@match))}
+            disabled={not @can_ready?}
+          >
+            <kbd>Enter</kbd>Ready
+          </button>
+          <button
+            :if={@match.phase == :ended}
+            id="back-to-lobby"
+            type="button"
+            data-keys="l"
+            title="Back to the lobby"
+            phx-click="back_to_lobby"
+          >
+            <kbd>L</kbd>Lobby
+          </button>
+          <.action
+            command="view-left"
+            key="Q"
+            label="Left"
+            title="Turn the view to the left"
+          />
+          <.action
+            command="view-right"
+            key="E"
+            label="Right"
+            title="Turn the view to the right"
+          />
+          <.action
+            command="centre"
+            key="Space"
+            label="Centre"
+            title="Bring the view back to your character"
+            disabled={not @me.alive}
+          />
+          <button
+            :for={label <- @to_come}
+            id={"to-come-#{String.downcase(label)}"}
+            type="button"
+            title={"#{label}: to come"}
+            disabled
+          >
+            {label}
+          </button>
+          <.action
+            command="replay"
+            key="V"
+            label="Replay"
+            title="Show the last turn again, or stop showing it"
+            disabled={not @match.played? or @match.phase == :action}
+            hook_presses
+          />
+          <button
+            id="help-button"
+            type="button"
+            data-keys="h"
+            title="Show or hide the list of keys and colours"
+            phx-click={JS.toggle(to: "#keys-help", display: "grid")}
+          >
+            <kbd>H</kbd>Keys
+          </button>
+        </div>
       </div>
 
-      <div id="ready-box">
-        <button
-          :if={@match.phase == :planning and @match.alive}
-          id="ready-button"
-          type="button"
-          data-keys="enter"
-          phx-click="ready"
-          phx-value-ready={to_string(not ready?(@match))}
-          aria-pressed={to_string(ready?(@match))}
-          title={
-            if ready?(@match),
-              do: "Unlock the plan and change it",
-              else: "Lock the plan in. The turn plays when everybody is ready"
-          }
-        >
-          {if ready?(@match), do: "Unready", else: "Ready"} <kbd>Enter</kbd>
-        </button>
-      </div>
+      <div id="other-hand" class="hand" title="The other hand, empty"></div>
     </section>
+    """
+  end
+
+  attr :gun, :map, required: true
+
+  # The longer the barrel, the farther it reaches.
+  defp gun_shape(assigns) do
+    ~H"""
+    <svg class="gun-shape" viewBox="0 0 32 11" aria-hidden="true">
+      <path d="M0 3h5v5h-5z M5 2h9v4h-9z M8 6h3v5h-3z" />
+      <rect x="14" y="3" width={@gun.range} height="2" />
+    </svg>
     """
   end
 
@@ -165,6 +279,10 @@ defmodule TacticsWeb.Panel do
         <dt>Damage</dt>
         <dd>{@gun.damage}</dd>
       </div>
+      <div title="How many tiles away a shot is heard">
+        <dt>Loud</dt>
+        <dd>{@gun.loud}</dd>
+      </div>
     </dl>
     """
   end
@@ -175,7 +293,7 @@ defmodule TacticsWeb.Panel do
 
   defp health(assigns) do
     ~H"""
-    <div id={@id} class="health">
+    <div id={@id} class="health" title="Health">
       <svg viewBox={"0 0 #{@max} 1"} preserveAspectRatio="none" aria-hidden="true">
         <rect width={@value} height="1" />
       </svg>
@@ -184,85 +302,17 @@ defmodule TacticsWeb.Panel do
     """
   end
 
-  attr :outcome, :any, required: true
-
-  defp ended(assigns) do
-    ~H"""
-    <div class="big-notice">
-      <strong id="outcome">{outcome_text(@outcome)}</strong>
-      <span>The match is over.</span>
-      <button id="back-to-lobby" type="button" phx-click="back_to_lobby">Back to the lobby</button>
-    </div>
-    """
-  end
-
-  attr :match, :map, required: true
-
-  defp plan(assigns) do
-    %{match: %{phase: phase, draft: draft} = match} = assigns
-
-    assigns =
-      assign(assigns,
-        open?: phase == :planning and not ready?(match),
-        empty?: draft["move"] == nil and draft["aim"] == nil,
-        actions: @actions
-      )
-
-    ~H"""
-    <p id="plan-words">{plan_text(@match.preview)}</p>
-    <p :if={@match.refusal} id="refusal" role="alert">{refusal_text(@match.refusal)}</p>
-    <p :if={!@match.refusal} id="status">{status_text(@match)}</p>
-
-    <ol id="steps">
-      <li
-        :for={step <- @match.preview.steps}
-        data-step={step.step}
-        data-state={step.action}
-        title={"Step #{step.step}: #{action_word(step.action)}"}
-      >
-      </li>
-    </ol>
-    <ul id="steps-legend">
-      <li :for={{action, word} <- @actions}><i data-state={action}></i>{word}</li>
-    </ul>
-
-    <div id="actions">
-      <.action
-        command="move"
-        key="G"
-        label="Move"
-        title={"Click a tile to walk there, up to #{@match.constants.move_max} tiles"}
-        disabled={not @open?}
-        choice
-      />
-      <.action
-        command="aim"
-        key="F"
-        label="Aim"
-        title="Click a tile to aim at from where the move ends. The gun fires by itself at enemies in its cone"
-        disabled={not @open?}
-        choice
-      />
-      <.action
-        command="clear"
-        key="C"
-        label="Clear"
-        title="Take back the move and the aim"
-        disabled={not @open? or @empty?}
-      />
-    </div>
-    """
-  end
-
   attr :command, :string, required: true
   attr :key, :string, required: true
   attr :label, :string, required: true
   attr :title, :string, required: true
-  attr :choice, :boolean, default: false, doc: "it is for the next click, and the hook says whether it is chosen"
+  attr :hook_presses, :boolean, default: false, doc: "the hook says whether it is pressed"
   attr :rest, :global, include: ~w(disabled)
 
   defp action(assigns) do
-    hook_owns = if assigns.choice, do: [{"aria-pressed", "false"}, {"phx-mounted", JS.ignore_attributes("aria-pressed")}]
+    hook_owns =
+      if assigns.hook_presses, do: [{"aria-pressed", "false"}, {"phx-mounted", JS.ignore_attributes("aria-pressed")}]
+
     assigns = assign(assigns, hook_owns: hook_owns || [])
 
     ~H"""
@@ -275,46 +325,23 @@ defmodule TacticsWeb.Panel do
       {@hook_owns}
       {@rest}
     >
-      {@label} <kbd>{@key}</kbd>
+      <kbd>{@key}</kbd>{@label}
     </button>
     """
   end
 
-  attr :command, :string, required: true
-  attr :key, :string, required: true
-  attr :label, :string, required: true
-  attr :title, :string, required: true
-  attr :rest, :global, include: ~w(disabled)
-
-  defp view_button(assigns) do
-    ~H"""
-    <button
-      id={@command}
-      type="button"
-      data-command={@command}
-      data-keys={String.downcase(@key)}
-      title={@title}
-      {@rest}
-    >
-      <kbd>{@key}</kbd> {@label}
-    </button>
-    """
-  end
-
-  @doc "The keys and what the mouse does on the board. Hidden until somebody asks for it."
+  @doc "The keys, what the mouse does on the board, and the colours of the steps. Hidden until somebody asks for it."
   def keys_help(assigns) do
+    assigns = assign(assigns, actions: @actions)
+
     ~H"""
-    <dl id="keys-help">
+    <dl id="keys-help" class="box">
       <dt>Click</dt>
       <dd>Move there. The next click is the aim</dd>
       <dt>Right click, Esc</dt>
       <dd>From the aim back to the move</dd>
-      <dt>G</dt>
-      <dd>Move</dd>
-      <dt>F</dt>
-      <dd>Aim</dd>
-      <dt>C</dt>
-      <dd>Clear the plan</dd>
+      <dt>G, F, C</dt>
+      <dd>Move, aim, clear the plan</dd>
       <dt>Enter</dt>
       <dd>Ready</dd>
       <dt>W A S D, arrows, right drag</dt>
@@ -327,25 +354,18 @@ defmodule TacticsWeb.Panel do
       <dd>Back to your character</dd>
       <dt>V</dt>
       <dd>Replay the last turn</dd>
+      <dt>L</dt>
+      <dd>To the lobby, after the match</dd>
       <dt>H</dt>
       <dd>This list</dd>
+      <dd id="steps-legend">
+        <span :for={{action, word} <- @actions}><i data-state={action}></i>{word}</span>
+      </dd>
     </dl>
     """
   end
 
   ## Words
-
-  @doc "Why the server refused a plan."
-  def refusal_text(:no_such_character), do: "You have no character in this match"
-  def refusal_text(:dead), do: "You are dead"
-  def refusal_text(:invalid_draft), do: "The server did not understand the plan"
-  def refusal_text(:outside_map), do: "Outside the map"
-  def refusal_text(:not_walkable), do: "Nobody can stand there"
-  def refusal_text(:no_path), do: "No way there"
-  def refusal_text(:own_tile), do: "You will be standing there yourself"
-  def refusal_text(:out_of_range), do: "Out of range of your gun"
-  def refusal_text(:not_now), do: "Not now: the plan is locked, or the turn is playing"
-  def refusal_text(:not_found), do: "The room has closed"
 
   def outcome_text(:draw), do: "Draw"
   def outcome_text({:won, :hostile}), do: "The hostiles won"
@@ -353,55 +373,21 @@ defmodule TacticsWeb.Panel do
 
   def find_gun(guns, id), do: Enum.find(guns, &(&1.id == id))
 
+  defp winner_text(:draw), do: "None"
+  defp winner_text({:won, :hostile}), do: "Hostiles"
+  defp winner_text({:won, squad}), do: side_text(squad)
+
   defp side_text(side), do: Map.fetch!(@sides, side)
-
-  defp phase_text(:planning), do: "Planning"
-  defp phase_text(:action), do: "Action"
-  defp phase_text(:ended), do: "Over"
-
-  defp action_word(action), do: Map.fetch!(@action_words, action)
 
   defp ready?(match), do: match.you in match.ready
 
-  defp mate_state(%{alive: false}, _match), do: "dead"
-  defp mate_state(_mate, %{phase: phase}) when phase != :planning, do: nil
-  defp mate_state(%{id: id}, %{ready: ready}), do: if(id in ready, do: "ready", else: "planning")
+  defp member_state(%{alive: false}, _match), do: "dead"
+  defp member_state(_member, %{phase: phase}) when phase != :planning, do: nil
+  defp member_state(%{id: id}, %{ready: ready}), do: if(id in ready, do: "ready", else: "planning")
+
+  defp tile_text(nil), do: nil
+  defp tile_text(tile), do: Enum.join(tile, ",")
 
   defp steps(1), do: "1 step"
   defp steps(count), do: "#{count} steps"
-
-  # Such as "Move 4 tiles, then aim. Armed in step 6. Up to 2 shots."
-  defp plan_text(%{move: nil, cone: nil}), do: "No plan yet. You stay where you are, and do not aim."
-  defp plan_text(%{move: nil, cone: %{kept: true}} = preview), do: "Holding your aim. #{cone_text(preview)}"
-  defp plan_text(%{move: nil} = preview), do: "Stay and aim. #{cone_text(preview)}"
-  defp plan_text(%{cone: nil} = preview), do: "#{move_text(preview)}, without an aim."
-  defp plan_text(preview), do: "#{move_text(preview)}, then aim. #{cone_text(preview)}"
-
-  defp move_text(%{move: %{path: path, complete: complete}, steps: steps}) do
-    tiles = length(path)
-    door = if Enum.any?(steps, &(&1.action == "open")), do: " through a door"
-    short = if not complete, do: " (cut short)"
-    "Move #{tiles} #{if tiles == 1, do: "tile", else: "tiles"}#{door}#{short}"
-  end
-
-  defp cone_text(%{cone: %{from_step: step}, steps: steps}) when step > length(steps) do
-    "Not armed before the next turn."
-  end
-
-  defp cone_text(%{cone: %{from_step: step}, shots: shots}) do
-    "Armed in step #{step}. Up to #{shots} #{if shots == 1, do: "shot", else: "shots"}."
-  end
-
-  defp status_text(%{phase: :action}), do: "The turn is playing."
-
-  defp status_text(match) do
-    %{names: names, squad: squad, ready: ready} = match
-    waiting = for %{id: id, alive: true} <- squad, id not in ready, do: names[id]
-
-    cond do
-      not ready?(match) -> "Click a tile to move there, then a tile to aim at. You can leave out either."
-      waiting == [] -> "Your plan is locked in. Waiting for the others."
-      true -> "Your plan is locked in. Waiting for #{Enum.join(waiting, ", ")}."
-    end
-  end
 end

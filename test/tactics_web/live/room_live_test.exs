@@ -50,32 +50,31 @@ defmodule TacticsWeb.RoomLiveTest do
     assert_push_event(ann, "locked", %{locked: false})
     assert has_element?(ann, "#board[phx-hook=Board]")
     assert steps(ann) == List.duplicate("idle", 8)
-    assert has_element?(ann, "#clock", "Turn 1 of")
+    assert has_element?(ann, "#round[data-phase=planning] #turn", ~r{Turn\s+1\s+/})
 
     walk = %{"move" => [3, 11], "aim" => nil}
     render_hook(ann, "draft", walk)
     assert_reply(ann, %{ok: true, preview: %{end: %{tile: [3, 11]}}})
-    assert steps(ann) == ["move" | List.duplicate("idle", 7)]
-    assert has_element?(ann, "#plan-words", "Move 1 tile, without an aim.")
+    # Without an aim, a move aims ahead.
+    walked = ["move", "arm" | List.duplicate("armed", 6)]
+    assert steps(ann) == walked
 
-    # A probe is for the board alone.
+    # A probe is for the board alone, and a refused draft leaves the plan before it.
+    render_hook(ann, "probe", %{walk | "move" => [5, 11]})
+    assert_reply(ann, %{ok: true})
+    assert steps(ann) == walked
     nowhere = %{walk | "move" => [0, 0]}
-    render_hook(ann, "probe", nowhere)
-    assert_reply(ann, %{ok: false, reason: :not_walkable, text: "Nobody can stand there"})
-    refute has_element?(ann, "#refusal")
     render_hook(ann, "draft", nowhere)
-    assert has_element?(ann, "#refusal", "Nobody can stand there")
-    assert has_element?(ann, "#plan-words", "Move 1 tile")
-    render_hook(ann, "draft", walk)
-    refute has_element?(ann, "#refusal")
+    assert_reply(ann, %{ok: false, reason: :not_walkable})
+    assert steps(ann) == walked
 
     ann |> element("#ready-button") |> render_click()
     catch_up(room_id, [ann])
     assert_push_event(ann, "locked", %{locked: true})
-    assert has_element?(ann, "#status", "locked in")
+    assert has_element?(ann, "#ready-button[aria-pressed=true]")
     assert has_element?(ann, "#action-aim[disabled]")
     # Of another squad nothing is told.
-    refute has_element?(bob, "#panel", "Ann")
+    refute has_element?(bob, "#match", "Ann")
 
     {:ok, again, _html} = live(conn, path)
     catch_up(room_id, [ann, again])
@@ -87,7 +86,7 @@ defmodule TacticsWeb.RoomLiveTest do
     assert has_element?(cat, "#notice", "A match is running")
   end
 
-  test "the panel tells the plan, and that an aim is held over the end of a turn" do
+  test "the boxes show the plan, the squad, and an aim held over the end of a turn" do
     room_id = room()
     path = ~p"/r/#{room_id}"
     {_, ann} = enter(path, "Ann")
@@ -101,22 +100,39 @@ defmodule TacticsWeb.RoomLiveTest do
     for view <- [ann, bob], do: view |> element("#lobby-ready") |> render_click()
 
     assert has_element?(ann, "#gun", "Shotgun")
-    assert has_element?(bob, "#mate-1 .mate-gun", "Shotgun")
+    assert has_element?(bob, "#member-1 .member-gun", "Shotgun")
     assert has_element?(ann, "#action-clear[disabled]")
     render_hook(ann, "draft", %{"move" => [4, 11], "aim" => [5, 9]})
-    assert has_element?(ann, "#plan-words", "Move 2 tiles, then aim. Armed in step 4. Up to 3 shots.")
     assert steps(ann) == ["move", "move", "arm" | List.duplicate("armed", 5)]
 
     ann |> element("#ready-button") |> render_click()
-    assert has_element?(ann, "#status", "Waiting for Bob")
-    assert has_element?(bob, "#mate-1[data-state=ready]", "Ann")
+    assert has_element?(ann, "#member-1[data-state=ready]", "Ann")
+    assert has_element?(ann, "#member-2[data-state=planning]", "Bob")
+    assert has_element?(bob, "#member-1[data-state=ready]", "Ann")
     bob |> element("#ready-button") |> render_click()
     catch_up(room_id, [ann])
     assert_push_event(ann, "planning", %{turn: 2})
 
-    assert has_element?(ann, "#plan-words", "Holding your aim. Armed in step 1. Up to 4 shots.")
+    assert steps(ann) == List.duplicate("armed", 8)
     render_hook(ann, "draft", %{"move" => [5, 11], "aim" => nil})
-    assert has_element?(ann, "#plan-words", "Move 1 tile, without an aim.")
+    assert steps(ann) == ["move", "arm" | List.duplicate("armed", 6)]
+  end
+
+  test "bots join a squad in the lobby and play in it" do
+    room_id = room()
+    {_, ann} = enter(~p"/r/#{room_id}", "Ann")
+    ann |> element("#join-a") |> render_click()
+    for side <- ["a", "a", "b"], do: ann |> element("#add-bot-#{side}") |> render_click()
+    assert has_element?(ann, "#side-b li", "Bot")
+    ann |> element("#side-a li[id^=bot-]:last-child button") |> render_click()
+    ann |> element("#side-b li[id^=bot-] button") |> render_click()
+    refute has_element?(ann, "#side-b li")
+    ann |> element("#add-sentry") |> render_click()
+    ann |> element("#lobby-ready") |> render_click()
+
+    # It has planned before anybody else has.
+    assert has_element?(ann, "#squad li[data-state=ready]", "Bot")
+    assert has_element?(ann, "#squad li[data-state=planning]", "Ann")
   end
 
   # What the bar says of each step.

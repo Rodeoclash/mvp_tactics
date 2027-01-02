@@ -52,9 +52,10 @@ defmodule TacticsWeb.RoomLive do
     ~H"""
     <main id="match">
       <div id="board" phx-hook="Board" phx-update="ignore"></div>
-      <.clock match={@match} />
-      <.keys_help />
+      <.round_box match={@match} />
+      <.squad_box match={@match} />
       <.panel match={@match} />
+      <.keys_help />
     </main>
     """
   end
@@ -88,6 +89,9 @@ defmodule TacticsWeb.RoomLive do
           >
             Join {title}
           </button>
+          <button :if={side} id={"add-bot-#{side}"} phx-click="add_bot" phx-value-side={side}>
+            Add bot
+          </button>
           <ul>
             <li :for={player <- @lobby.players} :if={player.side == side} id={"player-#{player.id}"}>
               {player.name}
@@ -95,6 +99,12 @@ defmodule TacticsWeb.RoomLive do
               <span class="player-gun">{find_gun(@lobby.guns, player.gun).name}</span>
               <span :if={player.ready}>ready</span>
               <span :if={not player.connected}>disconnected</span>
+            </li>
+            <li :for={bot <- @lobby.bots} :if={bot.side == side} id={"bot-#{bot.id}"}>
+              Bot <span class="player-gun">{find_gun(@lobby.guns, bot.gun).name}</span>
+              <button id={"remove-bot-#{bot.id}"} phx-click="remove_bot" phx-value-id={bot.id}>
+                Remove
+              </button>
             </li>
           </ul>
         </section>
@@ -152,7 +162,7 @@ defmodule TacticsWeb.RoomLive do
       <p id="lobby-hint">
         {if @lobby.can_start,
           do: "The match starts when everybody is ready.",
-          else: "A match needs everybody in a squad, and somebody on at least two sides."}
+          else: "A match needs every player in a squad, and somebody on at least two sides."}
       </p>
 
       <.name_form room_id={@room_id} name={@name} label="Change your name" />
@@ -215,8 +225,9 @@ defmodule TacticsWeb.RoomLive do
 
     changes =
       case reply do
-        %{ok: true, preview: preview} -> %{draft: draft, preview: preview, refusal: nil}
-        %{ok: false, reason: reason} -> %{refusal: reason}
+        %{ok: true, preview: preview} -> %{draft: draft, preview: preview}
+        # The board shows that, and the plan before it stands.
+        %{ok: false} -> %{}
       end
 
     {:reply, reply, update_match(socket, changes)}
@@ -227,7 +238,7 @@ defmodule TacticsWeb.RoomLive do
   end
 
   def handle_event("ready", %{"ready" => ready}, socket) when ready in ["true", "false"] do
-    socket |> update_match(%{refusal: nil}) |> act({:ready, ready == "true"})
+    act(socket, {:ready, ready == "true"})
   end
 
   def handle_event("side", %{"side" => side}, socket) when is_map_key(@sides, side) do
@@ -242,6 +253,14 @@ defmodule TacticsWeb.RoomLive do
 
   def handle_event("remove_hostile", %{"id" => id}, socket) do
     act(socket, {:remove_hostile, String.to_integer(id)})
+  end
+
+  def handle_event("add_bot", %{"side" => side}, socket) when is_map_key(@sides, side) do
+    act(socket, {:add_bot, @sides[side]})
+  end
+
+  def handle_event("remove_bot", %{"id" => id}, socket) do
+    act(socket, {:remove_bot, String.to_integer(id)})
   end
 
   def handle_event("leave", _params, socket) do
@@ -265,7 +284,7 @@ defmodule TacticsWeb.RoomLive do
   defp plan(kind, draft, socket) do
     case Rooms.act(socket.assigns.room_id, socket.assigns.token, {kind, draft}) do
       {:ok, preview} -> %{ok: true, preview: preview}
-      {:error, reason} -> %{ok: false, reason: reason, text: refusal_text(reason)}
+      {:error, reason} -> %{ok: false, reason: reason}
     end
   end
 
@@ -299,8 +318,6 @@ defmodule TacticsWeb.RoomLive do
         phase: :planning,
         side: payload.view.side,
         squad: squad(payload.view),
-        # Why the last change of the plan was refused
-        refusal: nil,
         outcome: nil,
         seconds_left: nil,
         # Whether there is a turn to show again
@@ -323,7 +340,7 @@ defmodule TacticsWeb.RoomLive do
   defp room_event({:action, payload}, socket) do
     socket
     |> assign(tick: nil)
-    |> update_match(%{phase: :action, seconds_left: nil, refusal: nil, played?: true})
+    |> update_match(%{phase: :action, seconds_left: nil, played?: true})
     |> push_event("action", payload)
   end
 
@@ -337,7 +354,7 @@ defmodule TacticsWeb.RoomLive do
 
   defp room_event({:replaced, _}, socket), do: assign(socket, page: :replaced, match: nil, tick: nil)
 
-  # Health changes only once a turn has been played, so the panel never runs ahead of the board.
+  # Health changes only once a turn has been played, so the boxes never run ahead of the board.
   defp squad(view) do
     for character <- view.own, do: Map.take(character, [:id, :health, :alive, :gun])
   end
