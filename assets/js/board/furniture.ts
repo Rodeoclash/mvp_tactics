@@ -2,6 +2,7 @@ import {
   Box3,
   BoxGeometry,
   type BufferGeometry,
+  Float32BufferAttribute,
   type Group,
   Mesh,
   MeshBasicMaterial,
@@ -33,7 +34,7 @@ export interface Piece {
   turn: number;
 }
 
-export const PLAIN: Piece = { shape: new BoxGeometry(), turn: 0 };
+export const PLAIN: Piece = { shape: tinted(new BoxGeometry(), 1), turn: 0 };
 
 /** Shapes for the types of a map that have a model. */
 export class Furniture {
@@ -153,6 +154,20 @@ function turnOf(map: GameMap, x: number, y: number): number {
   return Math.atan2(dx, dy);
 }
 
+/** With the colour of its type times this, for each of red, green, and blue if they differ. */
+function tinted(
+  geometry: BufferGeometry,
+  ...tint: [number] | [number, number, number]
+): BufferGeometry {
+  const [red, green = red, blue = red] = tint;
+  const { count } = geometry.getAttribute("position");
+  const colors = Array.from({ length: count }, () => [red, green, blue]);
+  return geometry.setAttribute(
+    "color",
+    new Float32BufferAttribute(colors.flat(), 3),
+  );
+}
+
 /** All of a model as one geometry with flat sides, stretched to a box of size 1. */
 function fitted(scene: Group): BufferGeometry {
   scene.updateMatrixWorld(true);
@@ -177,16 +192,17 @@ function fitted(scene: Group): BufferGeometry {
   all.translate(-middle.x, -middle.y, -middle.z);
   all.scale(1 / size.x, 1 / size.y, 1 / size.z);
   all.computeVertexNormals();
-  return all;
+  return tinted(all, 1);
 }
 
 /** A wall from the middle of the tile to each side that it joins, with a rail on top. */
 function partitionOf(arms: boolean[]): BufferGeometry {
   const top = 0.5 - RAIL.high;
-  return mergeGeometries([
+  const bars = [
     ...barsOf(arms, THIN, -0.5, top),
     ...barsOf(arms, RAIL.wide, top, 0.5),
-  ]);
+  ];
+  return tinted(mergeGeometries(bars), 1);
 }
 
 /** A box along each axis that has an arm. */
@@ -215,5 +231,5 @@ function rackGeometry(): BufferGeometry {
   const units = Array.from({ length: 6 }, (_, unit) =>
     new BoxGeometry(0.78, 0.1, 0.1).translate(0, -0.38 + unit * 0.15, 0.39),
   );
-  return mergeGeometries([body, ...units]);
+  return tinted(mergeGeometries([body, ...units]), 1);
 }
