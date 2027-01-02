@@ -68,6 +68,17 @@ defmodule Tactics.Sim.Board do
 
   def within?(from, to, range), do: distance_squared(from, to) <= range * range
 
+  @doc "The last tile of the map in a direction that is within `range`, or nil at the edge."
+  @spec ahead(t, tile, direction, range :: pos_integer) :: tile | nil
+  def ahead(board, from, direction, range) do
+    {x, y} = from
+    {dx, dy} = direction
+
+    range..1//-1
+    |> Enum.map(&{x + dx * &1, y + dy * &1})
+    |> Enum.find(&(inside?(board, &1) and within?(from, &1, range)))
+  end
+
   @doc "The direction nearest to the way from one tile to another, or nil if they are the same."
   @spec direction(tile, tile) :: direction | nil
   def direction(tile, tile), do: nil

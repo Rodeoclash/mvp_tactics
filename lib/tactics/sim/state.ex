@@ -13,7 +13,7 @@ defmodule Tactics.Sim.State do
   @type character :: %{
           id: id,
           side: side,
-          kind: :player | :sentry | :patrol | :hunter,
+          kind: :player | :bot | :sentry | :patrol | :hunter,
           tile: Board.tile(),
           facing: Board.direction(),
           health: non_neg_integer,
@@ -70,7 +70,7 @@ defmodule Tactics.Sim.State do
 
   defp valid_entry?(%{id: id, side: side, kind: kind, gun: gun}, guns) when is_integer(id) and id > 0 do
     is_map_key(guns, gun) and
-      ((side in [:a, :b] and kind == :player) or (side == :hostile and kind in [:sentry, :patrol, :hunter]))
+      ((side in [:a, :b] and kind in [:player, :bot]) or (side == :hostile and kind in [:sentry, :patrol, :hunter]))
   end
 
   defp valid_entry?(_, _guns), do: false

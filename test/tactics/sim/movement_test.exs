@@ -112,7 +112,7 @@ defmodule Tactics.Sim.MovementTest do
       %{state: state, trace: trace} = Sim.resolve(state, %{1 => plan!(state, 1, [2, 0])})
       assert [[0, 0], [1, 0], [2, 0] | _] = tiles(trace, 1)
       assert hd(trace).moves[1] == %{path: [], opened: {1, 0}, stopped: false}
-      assert ["open", "move", "move", "idle" | _] = actions(trace, 1)
+      assert ["open", "move", "move", "arm" | _] = actions(trace, 1)
       assert MapSet.member?(play(state).doors, {1, 0})
     end
 

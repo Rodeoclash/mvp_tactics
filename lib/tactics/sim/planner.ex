@@ -9,68 +9,106 @@ defmodule Tactics.Sim.Planner do
   alias Tactics.Sim.Rules
 
   @type step :: %{action: String.t(), tile: Board.tile(), facing: Board.direction()}
+  # Where a walk leads to, before the aim. The lists have the latest first.
+  @type walked :: %{
+          tile: Board.tile(),
+          facing: Board.direction(),
+          doors: Board.open(),
+          steps: [step],
+          path: [Board.tile()],
+          # A direction for each tile that the character goes for
+          way: [Board.direction()],
+          # Where it wants to get to, or nil if it stays
+          goal: Board.tile() | nil
+        }
   @type run :: %{
           plan: Plan.t(),
           # `path` has the tiles entered, and `steps` counts those for doors too
           move: %{path: [Board.tile()], steps: pos_integer, complete: boolean} | nil,
           # One for every step of the turn, as it is after it
           steps: [step],
-          # `from_step` is the first step in which it is armed, from the start of this turn
-          cone: %{target: Board.tile(), from_step: pos_integer, kept: boolean} | nil,
+          # `from_step` is the first step in which it is armed, from the start of this turn.
+          # `ahead` says that nobody chose the target
+          cone: %{target: Board.tile(), from_step: pos_integer, kept: boolean, ahead: boolean} | nil,
           # Where and how the turn ends
           tile: Board.tile(),
           facing: Board.direction(),
           doors: Board.open()
         }
 
-  @doc "`tile_limit` is for whoever wants to walk less far than a move can go."
-  @spec compile(Percept.t(), draft :: term, tile_limit :: pos_integer | :infinity) :: {:ok, run} | {:error, atom}
-  def compile(percept, draft, tile_limit \\ :infinity) do
-    %{constants: constants, self: self, doors: doors} = percept
-    start = %{tile: self.tile, facing: self.facing, doors: doors, steps: [], path: [], way: []}
-
+  @doc "The plan for a draft. One with a move and no aim aims ahead."
+  @spec compile(Percept.t(), draft :: term) :: {:ok, run} | {:error, atom}
+  def compile(percept, draft) do
     with {:ok, move, aim} <- parse(draft),
-         {:ok, walked, move} <- move(percept, start, move, min(constants.move_max, tile_limit)),
-         {:ok, aim} <- aim(percept, walked.tile, aim) do
-      cone = cone(percept, walked, move, aim)
-      run = watch(constants, walked, cone)
-
-      {:ok,
-       %{
-         plan: %{"move" => walked.way |> Enum.reverse() |> Enum.map(&to_list/1), "aim" => aim && to_list(aim)},
-         move: move,
-         steps: Enum.reverse(run.steps),
-         cone: cone,
-         tile: run.tile,
-         facing: run.facing,
-         doors: run.doors
-       }}
+         {:ok, path} <- find_way(percept, move),
+         walked = walk(percept, path),
+         {:ok, aim} <- parse_aim(percept, walked.tile, aim) do
+      if aim == nil and path != [],
+        do: {:ok, percept |> finish(walked, ahead(percept, walked)) |> mark_ahead()},
+        else: {:ok, finish(percept, walked, aim)}
     end
   end
 
   defp parse(%{"move" => move, "aim" => aim}), do: {:ok, move, aim}
   defp parse(_), do: {:error, :invalid_draft}
 
+  defp find_way(_percept, nil), do: {:ok, []}
+
   # Where one stands already is no move.
-  defp move(_percept, start, nil, _limit), do: {:ok, start, nil}
-
-  defp move(percept, start, target, limit) do
+  defp find_way(percept, target) do
     with {:ok, tile} <- parse_tile(percept, target) do
-      cond do
-        not Board.walkable?(percept.board, tile) -> {:error, :not_walkable}
-        tile == start.tile -> {:ok, start, nil}
-        true -> set_out(percept, start, tile, limit)
-      end
+      if Board.walkable?(percept.board, tile),
+        do: path(percept, percept.doors, percept.self.tile, tile),
+        else: {:error, :not_walkable}
     end
   end
 
-  defp set_out(percept, start, tile, limit) do
-    with {:ok, path} <- path(percept, start.doors, start.tile, tile) do
-      run = walk(path, percept, start, limit)
-      move = %{path: Enum.reverse(run.path), steps: length(run.steps), complete: run.tile == tile}
-      {:ok, run, move}
-    end
+  defp mark_ahead(%{cone: nil} = run), do: run
+  defp mark_ahead(run), do: put_in(run.cone.ahead, true)
+
+  @doc """
+  Walks a path as far as a turn allows, and no further than `tile_limit` tiles. An empty path is
+  to stay.
+  """
+  @spec walk(Percept.t(), [Board.tile()], tile_limit :: pos_integer | :infinity) :: walked
+  def walk(percept, path, tile_limit \\ :infinity) do
+    %{constants: constants, self: self, doors: doors} = percept
+    start = %{tile: self.tile, facing: self.facing, doors: doors, steps: [], path: [], way: [], goal: List.last(path)}
+    walk_on(path, percept, start, min(constants.move_max, tile_limit))
   end
+
+  @doc """
+  The plan that walks there and then aims at a tile, which has to be another one and in range.
+  Without an aim, a cone that is up is kept by who stays, and there is none after a move.
+  """
+  @spec finish(Percept.t(), walked, aim :: Board.tile() | nil) :: run
+  def finish(percept, walked, aim) do
+    cone = cone(percept, walked, aim)
+    run = watch(percept.constants, walked, cone)
+
+    %{
+      plan: %{"move" => walked.way |> Enum.reverse() |> Enum.map(&to_list/1), "aim" => aim && to_list(aim)},
+      move: move(walked),
+      steps: Enum.reverse(run.steps),
+      cone: cone,
+      tile: run.tile,
+      facing: run.facing,
+      doors: run.doors
+    }
+  end
+
+  defp move(%{goal: nil}), do: nil
+
+  defp move(walked) do
+    %{path: Enum.reverse(walked.path), steps: length(walked.steps), complete: walked.tile == walked.goal}
+  end
+
+  @doc """
+  As far as the gun reaches the way that somebody walked last. There is no such tile for who
+  walked up to the edge of a map that has no walls around it.
+  """
+  @spec ahead(Percept.t(), walked) :: Board.tile() | nil
+  def ahead(percept, walked), do: Board.ahead(percept.board, walked.tile, walked.facing, percept.gun.range)
 
   @doc """
   The way from one tile to another, round those who are known to stand in it. Somebody who
@@ -84,11 +122,10 @@ defmodule Tactics.Sim.Planner do
     end
   end
 
-  # `way` has a direction for each tile of the path that the character goes for, the latest first.
-  defp walk([], _percept, run, _tiles_left), do: run
-  defp walk(_path, _percept, run, 0), do: run
+  defp walk_on([], _percept, run, _tiles_left), do: run
+  defp walk_on(_path, _percept, run, 0), do: run
 
-  defp walk([tile | rest] = path, percept, run, tiles_left) do
+  defp walk_on([tile | rest] = path, percept, run, tiles_left) do
     facing = direction(run.tile, tile)
 
     cond do
@@ -100,11 +137,11 @@ defmodule Tactics.Sim.Planner do
         # A plan that can only open it says so by going for its tile all the same.
         if length(run.steps) == percept.constants.steps_per_turn,
           do: %{run | way: [facing | run.way]},
-          else: walk(path, percept, run, tiles_left)
+          else: walk_on(path, percept, run, tiles_left)
 
       true ->
         run = put_step(%{run | tile: tile, facing: facing, path: [tile | run.path], way: [facing | run.way]}, "move")
-        walk(rest, percept, run, tiles_left - 1)
+        walk_on(rest, percept, run, tiles_left - 1)
     end
   end
 
@@ -115,9 +152,9 @@ defmodule Tactics.Sim.Planner do
     %{run | steps: [%{action: action, tile: run.tile, facing: run.facing} | run.steps]}
   end
 
-  defp aim(_percept, _from, nil), do: {:ok, nil}
+  defp parse_aim(_percept, _from, nil), do: {:ok, nil}
 
-  defp aim(percept, from, target) do
+  defp parse_aim(percept, from, target) do
     with {:ok, tile} <- parse_tile(percept, target) do
       cond do
         tile == from -> {:error, :own_tile}
@@ -133,14 +170,14 @@ defmodule Tactics.Sim.Planner do
 
   defp parse_tile(_percept, _), do: {:error, :invalid_draft}
 
-  defp cone(%{self: %{cone: %{} = cone}}, _walked, nil, nil) do
-    %{target: cone.target, from_step: cone.arming + 1, kept: true}
+  defp cone(%{self: %{cone: %{} = cone}}, %{goal: nil}, nil) do
+    %{target: cone.target, from_step: cone.arming + 1, kept: true, ahead: false}
   end
 
-  defp cone(_percept, _walked, _move, nil), do: nil
+  defp cone(_percept, _walked, nil), do: nil
 
-  defp cone(percept, walked, _move, aim) do
-    %{target: aim, from_step: length(walked.steps) + percept.gun.arm + 1, kept: false}
+  defp cone(percept, walked, aim) do
+    %{target: aim, from_step: length(walked.steps) + percept.gun.arm + 1, kept: false, ahead: false}
   end
 
   # What is left of the turn after the move.
@@ -177,7 +214,8 @@ defmodule Tactics.Sim.Planner do
             target: to_list(cone.target),
             tiles: Enum.map(tiles, &to_list/1),
             from_step: cone.from_step,
-            kept: cone.kept
+            kept: cone.kept,
+            ahead: cone.ahead
           },
       shots: shots(constants, self, gun, cone),
       end: %{

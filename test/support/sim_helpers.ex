@@ -4,7 +4,8 @@ defmodule Tactics.SimHelpers do
   #
   #     start(["1..2"], %{1 => :a, 2 => :b})
   #
-  # A hostile is its archetype, or `{archetype, facing: [1, 0], route: [[x, y], ...]}`.
+  # A hostile is its archetype, or `{archetype, facing: [1, 0], route: [[x, y], ...]}`. A bot is
+  # `{:bot, :a}`.
   #
   # Everybody sees all round, unless the constants say otherwise, so that only the tests
   # about facing have to think of it. The constants of `constants/1` are the live ones.
@@ -35,8 +36,8 @@ defmodule Tactics.SimHelpers do
   end
 
   @doc """
-  Options are `:constants`, `:seed`, and by id `:facing` of the players, which is east if not
-  given, and `:guns`.
+  Options are `:constants`, `:seed`, and by id `:facing` of the players and bots, which is east
+  if not given, and `:guns`.
   """
   def start(rows, people, opts \\ []) do
     places = places(rows)
@@ -44,10 +45,10 @@ defmodule Tactics.SimHelpers do
     facing = opts[:facing] || %{}
 
     starts = fn side ->
-      for id <- ids, people[id] == side, do: %{"tile" => places[id], "facing" => facing[id] || [1, 0]}
+      for id <- ids, people[id] in [side, {:bot, side}], do: %{"tile" => places[id], "facing" => facing[id] || [1, 0]}
     end
 
-    posts = for id <- ids, people[id] not in [:a, :b], do: post(people[id], places[id])
+    posts = for id <- ids, people[id] not in [:a, :b, {:bot, :a}, {:bot, :b}], do: post(people[id], places[id])
 
     map = arena(rows, %{"a" => starts.(:a), "b" => starts.(:b)}, posts)
 
@@ -72,6 +73,7 @@ defmodule Tactics.SimHelpers do
   end
 
   defp roster_entry(id, side) when side in [:a, :b], do: %{id: id, side: side, kind: :player}
+  defp roster_entry(id, {:bot, side}), do: %{id: id, side: side, kind: :bot}
   defp roster_entry(id, {kind, _}), do: %{id: id, side: :hostile, kind: kind}
   defp roster_entry(id, kind), do: %{id: id, side: :hostile, kind: kind}
 
@@ -136,13 +138,17 @@ defmodule Tactics.SimHelpers do
   @doc "`{step, shooter, target}` of every shot of a turn."
   def shots(trace), do: for(step <- trace, shot <- step.shots, do: {step.step, shot.shooter, shot.target})
 
-  @doc "A turn of plans for everybody: drawn at random for the players, rules for the hostiles."
+  @doc "A turn of plans for everybody: drawn at random for the players, rules for the others."
   def random_plans(state, memories) do
+    bots = Sim.bot_plans(state, memories)
+    plans = Map.new(bots, fn {id, %{plan: plan}} -> {id, plan} end)
+    memories = Map.merge(memories, Map.new(bots, fn {id, %{memory: memory}} -> {id, memory} end))
+
     state.characters
     |> Enum.sort()
-    |> Enum.reduce({%{}, memories}, fn {id, character}, {plans, memories} ->
+    |> Enum.reduce({plans, memories}, fn {id, character}, {plans, memories} ->
       cond do
-        character.health == 0 ->
+        character.health == 0 or character.kind == :bot ->
           {plans, memories}
 
         character.side == :hostile ->
@@ -176,13 +182,32 @@ defmodule Tactics.SimHelpers do
     Board.in_arc?(eye.facing, arc, eye.tile, tile) and Board.sees?(state.board, doors, eye.tile, tile, range)
   end
 
+  @doc """
+  The tiles of the shots of a step that somebody in `listeners` heard without any of them seeing
+  the shooter, worked out from the truth. `listeners` are as they were in the step.
+  """
+
+  def unseen_shots(state, step, listeners) do
+    guns = state.constants.guns
+
+    tiles =
+      for shot <- step.shots,
+          shot.shooter not in Enum.map(listeners, & &1.id),
+          Enum.any?(listeners, &Board.within?(&1.tile, shot.from, guns[shot.gun].loud)),
+          not Enum.any?(listeners, &looks_at?(state, step.doors, &1, shot.from)),
+          do: shot.from
+
+    Enum.sort(tiles)
+  end
+
   def random_tile(board) do
     tile = {:rand.uniform(board.width) - 1, :rand.uniform(board.height) - 1}
     if Board.walkable?(board, tile), do: Tuple.to_list(tile), else: random_tile(board)
   end
 
+  @doc "Each squad has three players and a bot."
   def full_roster do
-    squads = for id <- 1..8, do: {id, if(id <= 4, do: :a, else: :b), :player}
+    squads = for id <- 1..8, do: {id, if(id <= 4, do: :a, else: :b), if(id in [4, 8], do: :bot, else: :player)}
     kinds = [:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol]
     hostiles = for {kind, id} <- Enum.with_index(kinds, 9), do: {id, :hostile, kind}
     guns = Enum.map(constants()[:guns], & &1["id"])

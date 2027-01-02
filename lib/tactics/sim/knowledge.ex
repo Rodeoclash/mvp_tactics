@@ -19,6 +19,8 @@ defmodule Tactics.Sim.Knowledge do
           turn: non_neg_integer,
           step: non_neg_integer
         }
+  # A shot that was heard. Nothing else is learned of it.
+  @type noise :: %{tile: Board.tile(), step: pos_integer}
   @type known :: %{
           # Living enemies in sight, by id
           seen: [id],
@@ -26,6 +28,8 @@ defmodule Tactics.Sim.Knowledge do
           sightings: %{id => sighting},
           # The way of each enemy in the turn just played, in pieces, latest first
           trails: %{id => [[Board.tile()]]},
+          # Shots of the turn just played whose shooter was not in sight in that step, by step
+          heard: [noise],
           # Doors known to be open
           doors: Board.open(),
           # Enemies known to be dead, and where they lie
@@ -38,12 +42,14 @@ defmodule Tactics.Sim.Knowledge do
 
   @spec new(Rules.constants(), Board.t(), Board.open(), map) :: t
   def new(constants, board, doors, characters) do
-    nothing = %{seen: [], sightings: %{}, trails: %{}, doors: MapSet.new(), bodies: %{}}
-
     characters
-    |> Map.new(fn {_, character} -> {observer(character), nothing} end)
+    |> Map.new(fn {_, character} -> {observer(character), nothing()} end)
     |> observe(constants, board, doors, characters, {0, constants.steps_per_turn})
   end
+
+  @doc "What an observer knows who has never seen or heard anything."
+  @spec nothing() :: known
+  def nothing, do: %{seen: [], sightings: %{}, trails: %{}, heard: [], doors: MapSet.new(), bodies: %{}}
 
   @doc "A turn begins with the enemies that are in sight now. Trails start anew from them."
   @spec begin_turn(t, map, turn :: pos_integer) :: t
@@ -55,7 +61,8 @@ defmodule Tactics.Sim.Knowledge do
        %{
          known
          | sightings: put_sightings(known.sightings, seen, {turn, 0}),
-           trails: Map.new(seen, &{&1.id, [[&1.tile]]})
+           trails: Map.new(seen, &{&1.id, [[&1.tile]]}),
+           heard: []
        }}
     end)
   end
@@ -73,20 +80,48 @@ defmodule Tactics.Sim.Knowledge do
 
       {observer,
        %{
-         seen: Enum.map(seen, & &1.id),
-         sightings: known.sightings |> put_sightings(seen, moment) |> drop_disproved(seen, sees?, moment),
-         trails: put_trails(known, seen),
-         doors: for(door <- doors, not MapSet.member?(known.doors, door), sees?.(door), into: known.doors, do: door),
-         bodies:
-           for(
-             body <- dead,
-             side(observer) != body.side,
-             not is_map_key(known.bodies, body.id),
-             sees?.(body.tile),
-             into: known.bodies,
-             do: {body.id, body.tile}
-           )
+         known
+         | seen: Enum.map(seen, & &1.id),
+           sightings: known.sightings |> put_sightings(seen, moment) |> drop_disproved(seen, sees?, moment),
+           trails: put_trails(known, seen),
+           doors: for(door <- doors, not MapSet.member?(known.doors, door), sees?.(door), into: known.doors, do: door),
+           bodies:
+             for(
+               body <- dead,
+               side(observer) != body.side,
+               not is_map_key(known.bodies, body.id),
+               sees?.(body.tile),
+               into: known.bodies,
+               do: {body.id, body.tile}
+             )
        }}
+    end)
+  end
+
+  @doc """
+  Takes in the shots of a step, after `observe/6`. `characters` are as they were when the shots
+  were fired, so who dies of one still hears them.
+  """
+  @spec hear(t, Rules.constants(), Board.t(), Board.open(), map, shots :: [map], step :: pos_integer) :: t
+  def hear(knowledge, _constants, _board, _doors, _characters, [], _step), do: knowledge
+
+  def hear(knowledge, constants, board, doors, characters, shots, step) do
+    groups = groups(characters)
+
+    Map.new(knowledge, fn {observer, known} ->
+      members = Map.get(groups, observer, [])
+
+      heard =
+        for shot <- shots,
+            loud = constants.guns[shot.gun].loud,
+            Enum.any?(members, &Board.within?(&1.tile, shot.from, loud)),
+            shooter = characters[shot.shooter],
+            observer(shooter) != observer,
+            not Enum.any?(members, &Rules.sees?(constants, board, doors, &1, shot.from)),
+            do: %{tile: shot.from, step: step}
+
+      # The order of the shots is that of the shooters' numbers, which nobody is told.
+      {observer, %{known | heard: known.heard ++ Enum.sort_by(heard, & &1.tile)}}
     end)
   end
 
@@ -127,13 +162,14 @@ defmodule Tactics.Sim.Knowledge do
     observer = observer(character)
     known = Map.fetch!(state.knowledge, observer)
 
+    hostile? = character.side == :hostile
+
     friends =
       for {_, friend} <- state.characters,
           friend.health > 0 and friend.side == character.side and friend.id != id,
           # A hostile is not told where the others are. It has to see them.
-          character.side != :hostile or
-            Rules.sees?(state.constants, state.board, state.doors, character, friend.tile),
-          do: friend.tile
+          not hostile? or Rules.sees?(state.constants, state.board, state.doors, character, friend.tile),
+          do: Map.take(friend, [:id, :kind, :tile, :facing])
 
     enemies = for enemy <- known.seen, do: %{id: enemy, tile: state.characters[enemy].tile}
 
@@ -145,8 +181,11 @@ defmodule Tactics.Sim.Knowledge do
       gun: state.constants.guns[character.gun],
       doors: known.doors,
       enemies: enemies,
-      sightings: known.sightings,
-      occupied: MapSet.new(friends ++ Enum.map(enemies, & &1.tile))
+      # A hostile never learns that an enemy is dead. A squad is shown the body.
+      sightings: if(hostile?, do: known.sightings, else: Map.drop(known.sightings, Map.keys(known.bodies))),
+      heard: known.heard,
+      mates: if(hostile?, do: [], else: friends),
+      occupied: MapSet.new(friends ++ enemies, & &1.tile)
     }
   end
 

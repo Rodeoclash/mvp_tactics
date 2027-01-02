@@ -105,7 +105,15 @@ defmodule Tactics.SimTest do
       assert new.(constants(move_max: 0)) == {:error, {:invalid_constant, :move_max}}
       assert new.(constants(default_gun: "bow")) == {:error, {:invalid_constant, :default_gun}}
 
-      for {key, value} <- [{"range", 1}, {"arm", 0}, {"cycle", 0}, {"cone", "huge"}, {"damage", nil}, {"id", "same"}] do
+      for {key, value} <- [
+            {"range", 1},
+            {"arm", 0},
+            {"cycle", 0},
+            {"cone", "huge"},
+            {"damage", nil},
+            {"loud", nil},
+            {"id", "same"}
+          ] do
         assert new.(constants(guns: guns(%{key => value}))) == {:error, {:invalid_constant, :guns}}
       end
 
@@ -158,7 +166,7 @@ defmodule Tactics.SimTest do
       preview = preview!(state, 1, [9, 0])
       assert %{path: [_, _, _, _, _, [6, 0]], steps: 6, complete: false} = preview.move
       assert %{tile: [6, 0], facing: [1, 0]} = preview.end
-      assert Enum.map(preview.steps, & &1.action) == List.duplicate("move", 6) ++ ["idle", "idle"]
+      assert Enum.map(preview.steps, & &1.action) == List.duplicate("move", 6) ++ ["arm", "armed"]
       assert preview!(state, 1, [6, 0]).move.complete
 
       far = start(@open, @people, constants: [move_max: 20])
@@ -250,6 +258,40 @@ defmodule Tactics.SimTest do
     end
   end
 
+  describe "a move without an aim" do
+    test "aims as far as the gun reaches the way it walked last, and arms like any other aim" do
+      # An SMG reaches 10 tiles, which is 7 diagonally.
+      row = String.duplicate(".", 30)
+      rows = ["1" <> String.duplicate(".", 29)] ++ List.duplicate(row, 15) ++ [String.duplicate("#", 30), "2"]
+      state = start(rows, @people)
+
+      for {move, target} <- [{[4, 0], [14, 0]}, {[3, 3], [10, 10]}, {[1, 4], [1, 14]}] do
+        {:ok, %{plan: plan, preview: preview}} = Sim.plan(state, 1, draft(move))
+        tiles = length(preview.move.path)
+        assert %{target: ^target, kept: false, ahead: true, from_step: from_step} = preview.cone
+        assert from_step == tiles + 2
+        assert {:ok, %{plan: ^plan}} = Sim.plan(state, 1, draft(move, target))
+        trace = Sim.resolve(state, %{1 => plan}).trace
+        assert actions(trace, 1) == List.duplicate("move", tiles) ++ ["arm"] ++ List.duplicate("armed", 7 - tiles)
+      end
+
+      refute preview!(state, 1, [4, 0], [5, 5]).cone.ahead
+    end
+
+    test "aims at the last tile of the map that way" do
+      state = start(@open, @people)
+      assert %{target: [9, 0], ahead: true} = preview!(state, 1, [6, 0]).cone
+      # Row 7 is the last of the arena that the helper builds.
+      state = start(["1.", "..", "..", "2."], @people)
+      assert %{target: [0, 6], ahead: true} = preview!(state, 1, [0, 2]).cone
+    end
+
+    test "aims through the door that it opens with its last step" do
+      state = start(["1+...", "#####", "2...."], @people, constants: [steps_per_turn: 1])
+      assert %{move: %{path: []}, cone: %{target: [7, 0], ahead: true}} = preview!(state, 1, [4, 0])
+    end
+  end
+
   describe "a cone that is up" do
     setup do
       state = start(@open, @people)
@@ -265,9 +307,9 @@ defmodule Tactics.SimTest do
     end
 
     test "is taken down by a move, in its first step", %{state: state} do
-      trace = Sim.resolve(state, %{1 => plan!(state, 1, [2, 0])}).trace
-      assert Enum.all?(trace, &(&1.characters[1].cone == nil))
-      assert preview!(state, 1, [2, 0]).cone == nil
+      [step | _] = Sim.resolve(state, %{1 => plan!(state, 1, [2, 0])}).trace
+      assert step.characters[1].cone == nil
+      assert %{kept: false, from_step: 4} = preview!(state, 1, [2, 0]).cone
     end
 
     test "is taken down by a move that gets nowhere", %{state: state} do
@@ -352,7 +394,7 @@ defmodule Tactics.SimTest do
       state = start(@open, @people, guns: %{1 => "rifle"})
 
       assert preview!(state, 1, nil).gun ==
-               %{id: "rifle", name: "Rifle", cone: "narrow", range: 16, arm: 2, cycle: 2, damage: 50}
+               %{id: "rifle", name: "Rifle", cone: "narrow", range: 16, arm: 2, cycle: 2, damage: 50, loud: 20}
     end
 
     test "the preview is what happens when nothing hidden interferes" do
@@ -384,7 +426,12 @@ defmodule Tactics.SimTest do
 
       for {%{cone: cone, did: did}, number} <- Enum.with_index(own, 1) do
         assert cone != nil == did in ["arm", "armed"]
-        if cone, do: assert(cone == %{target: preview.cone.target, tiles: preview.cone.tiles, armed: did == "armed"})
+
+        if cone do
+          assert Map.take(cone, [:target, :tiles]) == Map.take(preview.cone, [:target, :tiles])
+          assert {cone.armed, cone.progress == 1} == {did == "armed", number >= preview.cone.from_step - 1}
+        end
+
         assert did == "armed" == (preview.cone != nil and number >= preview.cone.from_step)
       end
 

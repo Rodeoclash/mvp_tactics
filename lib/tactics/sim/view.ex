@@ -5,6 +5,7 @@ defmodule Tactics.Sim.View do
   @moduledoc false
 
   alias Tactics.Sim.Board
+  alias Tactics.Sim.Knowledge
   alias Tactics.Sim.Rules
   alias Tactics.Sim.State
 
@@ -20,12 +21,17 @@ defmodule Tactics.Sim.View do
         turn: state.turn,
         side: side,
         map: board.layout,
-        own: for(character <- own, do: own_character(character, cone_tiles(state, state.doors, character))),
+        own:
+          for character <- own do
+            progress = progress(state.constants, character, 0)
+            own_character(character, cone_tiles(state, state.doors, character), progress)
+          end,
         enemies: for(id <- known.seen, do: enemy(characters[id])),
         trails:
           for {id, pieces} <- Enum.sort(known.trails), not is_map_key(known.bodies, id) do
             %{id: id, side: characters[id].side, pieces: pieces |> Enum.reverse() |> Enum.map(&trail_piece/1)}
           end,
+        heard: for(noise <- known.heard, do: %{tile: to_list(noise.tile), step: noise.step}),
         visible: visible
       },
       remembered(board, characters, known)
@@ -64,7 +70,7 @@ defmodule Tactics.Sim.View do
               move = Map.get(step.moves, id, %{path: [], stopped: false})
 
               character
-              |> own_character(cones[cone_key(character, step.doors)])
+              |> own_character(cones[cone_key(character, step.doors)], progress(state.constants, character, 1))
               |> Map.merge(%{
                 did: Map.get(step.actions, id, "idle"),
                 path: Enum.map(move.path, &to_list/1),
@@ -77,9 +83,10 @@ defmodule Tactics.Sim.View do
               characters[id] |> enemy() |> Map.put(:from, from)
             end,
           shots: Enum.flat_map(step.shots, &shot(&1, characters, side, known, visible)),
+          heard: for(%{step: number, tile: tile} <- known.heard, number == step.step, do: %{tile: to_list(tile)}),
           deaths:
             for id <- step.deaths, characters[id].side == side or id in known.seen do
-              body(characters[id])
+              characters[id] |> body() |> Map.delete(:kind)
             end,
           visible: visible
         },
@@ -116,6 +123,7 @@ defmodule Tactics.Sim.View do
             not is_map_key(known.bodies, id) do
           %{
             id: id,
+            kind: characters[id].kind,
             side: characters[id].side,
             tile: to_list(sighting.tile),
             facing: to_list(sighting.facing),
@@ -136,28 +144,44 @@ defmodule Tactics.Sim.View do
 
   # A squad of which nobody is in the match knows nothing.
   defp known(knowledge, side) do
-    Map.get(knowledge, side, %{seen: [], sightings: %{}, trails: %{}, doors: MapSet.new(), bodies: %{}})
+    Map.get(knowledge, side, Knowledge.nothing())
   end
 
   defp own(characters, side) do
     characters |> Map.values() |> Enum.filter(&(&1.side == side)) |> Enum.sort_by(& &1.id)
   end
 
-  defp own_character(character, cone_tiles) do
-    character |> described() |> Map.merge(%{alive: character.health > 0, cone: cone(character.cone, cone_tiles)})
+  defp own_character(character, cone_tiles, progress) do
+    character
+    |> described()
+    |> Map.merge(%{alive: character.health > 0, cone: cone(character.cone, cone_tiles, progress)})
+  end
+
+  # How far a cone has armed, once it has armed for so many steps more.
+  defp progress(_constants, %{cone: nil}, _steps), do: nil
+
+  defp progress(constants, character, steps) do
+    arm = constants.guns[character.gun].arm
+    (arm - max(character.cone.arming - steps, 0)) / arm
   end
 
   defp enemy(character), do: character |> described() |> Map.put(:side, character.side)
 
   defp described(character) do
-    %{id: id, tile: tile, facing: facing, health: health, gun: gun} = character
-    %{id: id, tile: to_list(tile), facing: to_list(facing), health: health, gun: gun}
+    %{id: id, kind: kind, tile: tile, facing: facing, health: health, gun: gun} = character
+    %{id: id, kind: kind, tile: to_list(tile), facing: to_list(facing), health: health, gun: gun}
   end
 
-  defp cone(nil, _tiles), do: nil
-  defp cone(cone, tiles), do: %{target: to_list(cone.target), tiles: tiles, armed: cone.arming == 0}
+  defp cone(nil, _tiles, _progress), do: nil
 
-  defp body(character), do: %{id: character.id, side: character.side, tile: to_list(character.tile)}
+  defp cone(cone, tiles, progress) do
+    %{target: to_list(cone.target), tiles: tiles, armed: cone.arming == 0, progress: progress}
+  end
+
+  defp body(character) do
+    %{id: id, kind: kind, side: side, tile: tile} = character
+    %{id: id, kind: kind, side: side, tile: to_list(tile)}
+  end
 
   defp cone_key(character, doors), do: {character.tile, character.gun, character.cone && character.cone.target, doors}
 

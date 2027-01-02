@@ -47,8 +47,9 @@ config :tactics, Tactics.Sim,
     health: 100,
     # What there is to carry. `range` is in tiles, at least 2. `arm` is how many steps a cone
     # takes to come up, and `cycle` how many steps lie between two shots. The chance to hit is
-    # `near_pct` up to `near_range` tiles and falls evenly to `far_pct` at the full range. The
-    # keys are strings, so that a recorded match has them as they are here.
+    # `near_pct` up to `near_range` tiles and falls evenly to `far_pct` at the full range.
+    # `loud` is how many tiles away a shot is heard. The keys are strings, so that a recorded
+    # match has them as they are here.
     guns: [
       %{
         "id" => "shotgun",
@@ -60,7 +61,8 @@ config :tactics, Tactics.Sim,
         "damage" => 60,
         "near_pct" => 95,
         "near_range" => 3,
-        "far_pct" => 50
+        "far_pct" => 50,
+        "loud" => 16
       },
       %{
         "id" => "smg",
@@ -72,7 +74,8 @@ config :tactics, Tactics.Sim,
         "damage" => 25,
         "near_pct" => 80,
         "near_range" => 4,
-        "far_pct" => 35
+        "far_pct" => 35,
+        "loud" => 12
       },
       %{
         "id" => "rifle",
@@ -84,11 +87,14 @@ config :tactics, Tactics.Sim,
         "damage" => 50,
         "near_pct" => 90,
         "near_range" => 6,
-        "far_pct" => 55
+        "far_pct" => 55,
+        "loud" => 20
       }
     ],
     # What a player carries who did not pick
     default_gun: "smg",
+    # What a bot on a squad carries
+    bot_gun: "smg",
     # What each kind of hostile carries
     sentry_gun: "rifle",
     patrol_gun: "smg",
@@ -106,8 +112,13 @@ config :tactics, Tactics.Sim,
     hit_min_pct: 5,
     # Upper bound of the chance to hit
     hit_max_pct: 95,
-    # Turns without seeing anybody after which a hostile goes back to what it did
-    hostile_forget_turns: 2
+    # Turns without seeing or hearing anybody after which a hostile goes back to what it did
+    hostile_forget_turns: 2,
+    # Tiles that a patrol walks in a turn at most
+    patrol_move: 5,
+    # How many steps further a hunter goes to stay out of view for one. Without a limit it
+    # walks round the whole map to save a few
+    hunter_detour_steps: 3
   ]
 
 config :tactics, TacticsWeb.Endpoint,

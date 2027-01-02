@@ -30,7 +30,7 @@ defmodule Tactics.Sim.Resolver do
           doors: Board.open(),
           shots: [shot],
           deaths: [id],
-          # As of the moment after the moves, and with the deaths of the step
+          # As of the moment after the moves, and with the shots and the deaths of the step
           knowledge: Knowledge.t()
         }
 
@@ -102,6 +102,7 @@ defmodule Tactics.Sim.Resolver do
     knowledge = Knowledge.observe(turn.knowledge, constants, board, doors, characters, {state.turn, number})
 
     {shots, random} = shoot(constants, board, doors, characters, moves, turn.random)
+    knowledge = Knowledge.hear(knowledge, constants, board, doors, characters, shots, number)
     actions = Map.new(orders, fn {id, _} -> {id, action(moves[id], characters[id])} end)
     {characters, deaths} = damage(constants, characters, shots)
     knowledge = Knowledge.witness(knowledge, characters, deaths)

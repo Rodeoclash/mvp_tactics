@@ -4,11 +4,11 @@ defmodule Tactics.Sim.Rules do
 
   alias Tactics.Sim.Board
 
-  @positive_keys [:steps_per_turn, :move_max, :health]
+  @positive_keys [:steps_per_turn, :move_max, :health, :patrol_move]
   @number_keys @positive_keys ++
                  [:sight_range, :sight_arc_deg, :cover_penalty_pct, :moving_penalty_pct] ++
-                 [:hit_min_pct, :hit_max_pct, :hostile_forget_turns]
-  @gun_keys [:default_gun, :sentry_gun, :patrol_gun, :hunter_gun]
+                 [:hit_min_pct, :hit_max_pct, :hostile_forget_turns, :hunter_detour_steps]
+  @gun_keys [:default_gun, :bot_gun, :sentry_gun, :patrol_gun, :hunter_gun]
   @keys [:guns | @gun_keys] ++ @number_keys
 
   @sight_arcs [90, 180, 270, 360]
@@ -25,7 +25,8 @@ defmodule Tactics.Sim.Rules do
           damage: non_neg_integer,
           near_pct: non_neg_integer,
           near_range: non_neg_integer,
-          far_pct: non_neg_integer
+          far_pct: non_neg_integer,
+          loud: non_neg_integer
         }
   # Numbers by name, the ids of guns by name, and under `:guns` the guns by id.
   @type constants :: %{atom => non_neg_integer | gun_id | %{gun_id => gun}}
@@ -71,7 +72,7 @@ defmodule Tactics.Sim.Rules do
   defp valid_gun?(%{"id" => id, "name" => name, "cone" => cone, "range" => range, "arm" => arm, "cycle" => cycle} = gun) do
     is_binary(id) and is_binary(name) and cone in @widths and is_integer(range) and range >= 2 and
       Enum.all?([arm, cycle], &(is_integer(&1) and &1 > 0)) and
-      Enum.all?(["damage", "near_pct", "near_range", "far_pct"], &(is_integer(gun[&1]) and gun[&1] >= 0))
+      Enum.all?(["damage", "near_pct", "near_range", "far_pct", "loud"], &(is_integer(gun[&1]) and gun[&1] >= 0))
   end
 
   defp valid_gun?(_), do: false
@@ -89,13 +90,14 @@ defmodule Tactics.Sim.Rules do
       damage: written["damage"],
       near_pct: written["near_pct"],
       near_range: written["near_range"],
-      far_pct: written["far_pct"]
+      far_pct: written["far_pct"],
+      loud: written["loud"]
     }
   end
 
   @doc "What is shown of a gun."
   @spec describe_gun(gun) :: map
-  def describe_gun(gun), do: Map.take(gun, [:id, :name, :cone, :range, :arm, :cycle, :damage])
+  def describe_gun(gun), do: Map.take(gun, [:id, :name, :cone, :range, :arm, :cycle, :damage, :loud])
 
   @doc """
   The chance to hit in whole percent, for a target within range and in sight.
