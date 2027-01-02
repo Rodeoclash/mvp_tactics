@@ -13,8 +13,16 @@ constants = :tactics |> Application.fetch_env!(Sim) |> Keyword.fetch!(:constants
 guns = Enum.map(Sim.guns(constants), & &1.id)
 kinds = [:patrol, :hunter, :sentry, :hunter, :patrol, :sentry, :hunter, :patrol]
 
+# Each squad has three players and a bot.
+bots = [4, 8]
+players = [1, 2, 3, 5, 6, 7]
+
 roster =
-  for(id <- 1..8, do: %{id: id, side: if(id <= 4, do: :a, else: :b), kind: :player, gun: Enum.at(guns, rem(id, 3))}) ++
+  for id <- 1..8 do
+    kind = if id in bots, do: :bot, else: :player
+    gun = if id in bots, do: Sim.default_gun(constants, :bot), else: Enum.at(guns, rem(id, 3))
+    %{id: id, side: if(id <= 4, do: :a, else: :b), kind: kind, gun: gun}
+  end ++
     for {kind, id} <- Enum.with_index(kinds, 9) do
       %{id: id, side: :hostile, kind: kind, gun: Sim.default_gun(constants, kind)}
     end
@@ -34,18 +42,19 @@ draft = fn draft, state, id ->
 end
 
 turn = fn _, {state, memories} ->
-  drafts = Map.new(1..8, &{&1, draft.(draft, state, &1)})
-  hostile = Map.new(9..16, &{&1, Sim.hostile_plan(state, &1, memories[&1])})
+  drafts = Map.new(players, &{&1, draft.(draft, state, &1)})
+  bots = Map.new(Sim.bot_plans(state, memories), fn {id, %{plan: plan, memory: memory}} -> {id, {plan, memory}} end)
+  ruled = Map.merge(bots, Map.new(9..16, &{&1, Sim.hostile_plan(state, &1, memories[&1])}))
 
   plans =
-    Map.new(Map.merge(drafts, hostile), fn
-      {id, {_draft, plan}} when id <= 8 -> {id, plan}
-      {id, {plan, _memory}} -> {id, plan}
-    end)
+    Map.merge(
+      Map.new(drafts, fn {id, {_draft, plan}} -> {id, plan} end),
+      Map.new(ruled, fn {id, {plan, _memory}} -> {id, plan} end)
+    )
 
   %{state: after_turn, trace: trace} = Sim.resolve(state, plans)
   scene = %{state: state, drafts: drafts, memories: memories, plans: plans, trace: trace}
-  {scene, {after_turn, Map.new(hostile, fn {id, {_plan, memory}} -> {id, memory} end)}}
+  {scene, {after_turn, Map.new(ruled, fn {id, {_plan, memory}} -> {id, memory} end)}}
 end
 
 scenes =
@@ -65,13 +74,14 @@ Benchee.run(
     "hostile_plan/3, one hostile" => fn %{state: state, hostile: id, memory: memory} ->
       Sim.hostile_plan(state, id, memory)
     end,
+    "bot_plans/2, two bots with previews" => fn %{state: state, memories: memories} -> Sim.bot_plans(state, memories) end,
     "view/2 and trace_view/3, one squad" => fn %{state: state, trace: trace, side: side} ->
       {Sim.view(state, side), Sim.trace_view(state, trace, side)}
     end
   },
   before_each: fn _ ->
     scene = Enum.random(scenes)
-    id = Enum.random(1..8)
+    id = Enum.random(players)
     hostile = Enum.random(9..16)
     {draft, _plan} = scene.drafts[id]
 
