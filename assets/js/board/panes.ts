@@ -15,13 +15,15 @@ type Joins = (dx: number, dy: number) => boolean;
 /** A block that can be seen through. */
 export class Pane {
   readonly mesh: Mesh;
-  // It never hides anything, whatever is drawn first.
-  private readonly glass = new MeshLambertMaterial({
-    transparent: true,
-    depthWrite: false,
-  });
+  private readonly glass: MeshLambertMaterial;
 
   constructor(private readonly sides: BufferGeometry) {
+    // It never hides anything, whatever is drawn first.
+    this.glass = new MeshLambertMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexColors: sides.hasAttribute("color"),
+    });
     this.mesh = new Mesh(sides, this.glass);
   }
 

@@ -402,7 +402,8 @@ function targetsOf(scene: Scene): Tile[] {
   ];
 }
 
-const MATERIAL = new MeshLambertMaterial();
+/** A shape has white where its box gives the colour, and others for parts that keep their own. */
+const MATERIAL = new MeshLambertMaterial({ vertexColors: true });
 const NOTHING = new Matrix4().makeScale(0, 0, 0);
 
 function matrixOf({ x, y, base, height, width, turn }: Box): Matrix4 {
