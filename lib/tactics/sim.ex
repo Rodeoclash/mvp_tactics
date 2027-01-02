@@ -362,6 +362,18 @@ defmodule Tactics.Sim do
     end
   end
 
+  @doc """
+  Every tile that a move of a character can end on in this turn, from what its side knows: those for
+  which the preview of `plan/3` has a `complete` move. None for the dead.
+  """
+  @spec reach(state, char_id) :: [tile]
+  def reach(%State{} = state, char_id) do
+    case Map.fetch!(state.characters, char_id) do
+      %{health: 0} -> []
+      _ -> state |> Knowledge.percept(char_id) |> Planner.reach() |> Enum.map(&Tuple.to_list/1)
+    end
+  end
+
   @doc "A plan without a move and an aim. A cone that is up stays up, and goes on arming."
   @spec empty_plan() :: plan
   def empty_plan, do: Plan.empty()

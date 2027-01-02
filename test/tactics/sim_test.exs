@@ -199,6 +199,48 @@ defmodule Tactics.SimTest do
     end
   end
 
+  describe "reach/2" do
+    test "has the tiles to which a move previews as complete, and no others" do
+      # Next to a closed door, with somebody of the squad close by.
+      for {board, tile, beyond} <- [{yard01(), {9, 11}, [12, 11]}, {office01(), {6, 12}, [9, 12]}] do
+        {:ok, state} = Sim.new(constants(), board, 1, full_roster())
+        {x, y} = tile
+        state = put_in(state.characters[1].tile, tile)
+        state = put_in(state.characters[2].tile, {x - 1, y - 1})
+
+        complete =
+          for y <- 0..(board.height - 1),
+              x <- 0..(board.width - 1),
+              {:ok, %{preview: %{move: %{complete: true}}}} <- [Sim.plan(state, 1, draft([x, y]))],
+              do: [x, y]
+
+        assert Sim.reach(state, 1) == complete
+        assert beyond in complete
+        refute Tuple.to_list(tile) in complete
+      end
+    end
+
+    test "counts a step for each closed door, and is empty for the dead" do
+      rows = ["1+.+.+..", "########", "2......."]
+      state = start(rows, @people)
+      # The fifth tile is the door that is opened in step 7 and entered in step 8.
+      assert Sim.reach(state, 1) == for(x <- 1..5, do: [x, 0])
+      assert Sim.reach(put_in(state.characters[1].health, 0), 1) == []
+    end
+
+    test "is not widened by a door that the squad has not seen open" do
+      state = start(["1..+++2."], @people, constants: [sight_range: 2])
+      before = Sim.reach(state, 1)
+      assert before == for(x <- 1..5, do: [x, 0])
+
+      state = play(state, %{2 => way([[-1, 0]])})
+      assert MapSet.member?(state.open, {5, 0})
+      assert Sim.reach(state, 1) == before
+      # Knowing of it would save the step that it takes to get one tile further.
+      assert Sim.reach(put_in(state.knowledge[:a].open, state.open), 1) == before ++ [[6, 0]]
+    end
+  end
+
   describe "an aim" do
     # By gun: how many steps it arms, and how many after that lie between two shots.
     @guns [{"shotgun", 1, 2}, {"smg", 1, 1}, {"rifle", 2, 2}]

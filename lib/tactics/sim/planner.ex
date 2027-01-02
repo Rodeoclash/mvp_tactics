@@ -122,6 +122,24 @@ defmodule Tactics.Sim.Planner do
     end
   end
 
+  @doc """
+  Every tile that a move can end on in this turn, in rows from the top. It asks for the way to each
+  of them, as a draft does: of two ways that take as many steps, the one that `path/4` prefers may
+  have more tiles than a move has, and the other one not.
+  """
+  @spec reach(Percept.t()) :: [Board.tile()]
+  def reach(percept) do
+    %{self: %{tile: {x, y} = from}, constants: %{move_max: move_max}, board: board, open: open} = percept
+
+    for ty <- (y - move_max)..(y + move_max),
+        tx <- (x - move_max)..(x + move_max),
+        tile = {tx, ty},
+        tile != from and Board.walkable?(board, open, tile),
+        {:ok, way} <- [path(percept, open, from, tile)],
+        walk(percept, way).tile == tile,
+        do: tile
+  end
+
   defp walk_on([], _percept, run, _tiles_left), do: run
   defp walk_on(_path, _percept, run, 0), do: run
 

@@ -190,7 +190,8 @@ defmodule Tactics.Rooms.Match do
       team: team(view, id, drafts),
       ready: ready(match, side),
       seconds_left: seconds_left,
-      step_ms: step_ms
+      step_ms: step_ms,
+      reach: Sim.reach(match.state, id)
     }
   end
 
