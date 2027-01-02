@@ -4,7 +4,8 @@ defmodule Tactics.Sim.Bot do
   # place would plan from, and from its memory of a shot that the squad heard.
   #
   # - With an enemy in sight that it could shoot at from where it stands, it stands and aims.
-  # - With one that the squad knows of, or a shot that it heard, it goes there and aims.
+  # - With one that the squad knows of, or a shot that it heard, it goes towards that place until
+  #   it could shoot there, and aims.
   # - Otherwise it keeps near the nearest player of the squad and aims the way that one faces.
 
   alias Tactics.Sim.Board
@@ -105,8 +106,32 @@ defmodule Tactics.Sim.Bot do
     Enum.min_by(people, &{Board.distance_squared(self.tile, &1.tile), &1.id}, fn -> nil end)
   end
 
-  defp approach(percept, tile) do
-    Conduct.approach(percept, Planner.path(percept, percept.doors, percept.self.tile, tile), tile)
+  # To the first tile of the way from which it could shoot at the place. The last tile before it
+  # is always one.
+  defp approach(percept, target) do
+    %{self: self, board: board, doors: doors, gun: gun} = percept
+
+    if Board.sees?(board, doors, self.tile, target, gun.range) do
+      Conduct.watch(percept, target)
+    else
+      case Planner.path(percept, doors, self.tile, target) do
+        {:ok, path} ->
+          way = until_clear(path, percept, target, doors)
+          Conduct.go(percept, way, &Conduct.towards(&1.tile, target, gun.range))
+
+        {:error, :no_path} ->
+          Conduct.watch(percept, target)
+      end
+    end
+  end
+
+  # A door on the way is open once the bot has come to it.
+  defp until_clear([tile | rest], percept, target, doors) do
+    doors = MapSet.put(doors, tile)
+
+    if Board.sees?(percept.board, doors, tile, target, percept.gun.range),
+      do: [tile],
+      else: [tile | until_clear(rest, percept, target, doors)]
   end
 
   # Without a player left it stays where it is.

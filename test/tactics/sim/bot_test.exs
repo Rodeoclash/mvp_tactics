@@ -63,10 +63,11 @@ defmodule Tactics.Sim.BotTest do
       assert health(after_turn, 2) < 100_000
     end
 
-    test "goes straight for one that is too far away" do
+    test "goes straight for one that is too far away, until it is in range" do
       state = start(["3..............2", "1..............."], %{1 => :a, 2 => :b, 3 => {:bot, :a}}, @tough)
-      assert [{%{3 => {6, [15, 0]}}, after_turn} | _] = play_turns(state, [%{}])
-      assert tile(after_turn, 3) == [6, 0]
+      # An SMG reaches 10 tiles.
+      assert [{%{3 => {5, [15, 0]}}, after_turn}, {%{3 => :keep}, _}] = play_turns(state, [%{}, %{}])
+      assert tile(after_turn, 3) == [5, 0]
     end
 
     test "goes for one that only its player sees, behind a wall" do
@@ -75,7 +76,8 @@ defmodule Tactics.Sim.BotTest do
       assert [%{id: 2}] = Sim.view(state, :a).enemies
       assert [{%{3 => {moved, [5, 0]}}, after_turn}] = play_turns(state, [%{}])
       assert moved > 2
-      assert tile(after_turn, 3) == [5, 1]
+      # The first tile with a clear line, and not the one next to 2.
+      assert tile(after_turn, 3) == [4, 2]
     end
 
     test "goes where the squad saw one last" do
@@ -85,7 +87,7 @@ defmodule Tactics.Sim.BotTest do
       state = play(state, %{2 => way([[0, 1], [0, 1]])})
       assert %{enemies: [], ghosts: [%{id: 2, tile: [11, 0]}]} = Sim.view(state, :a)
       assert %{3 => %{preview: preview}} = Sim.bot_plans(state, %{})
-      assert {preview.end.tile, preview.cone.target} == {[6, 0], [11, 0]}
+      assert {preview.end.tile, preview.cone.target} == {[1, 0], [11, 0]}
     end
 
     test "leaves one alone that the squad saw die" do
