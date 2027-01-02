@@ -294,7 +294,7 @@ defmodule Tactics.Rooms.Room do
       case Match.draft(match, char_id, side, draft) do
         {:ok, preview, bots, match} ->
           send_to_squad(state, side, :team_draft, %{id: char_id, preview: preview}, token)
-          for {bot, preview} <- bots, do: send_to_squad(state, side, :team_draft, %{id: bot, preview: preview})
+          Enum.each(bots, &send_to_squad(state, side, :team_draft, &1))
           {{:ok, preview}, %{state | match: match}}
 
         {:error, reason} ->

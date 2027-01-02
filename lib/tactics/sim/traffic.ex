@@ -71,20 +71,20 @@ defmodule Tactics.Sim.Traffic do
   defp look({traffic, _, _, _, fits?} = search, step, places, found) do
     stops = for {tile, way, open, nil} <- places, can_stay?(traffic, tile, step), do: {tile, way, open}
 
-    case Enum.filter(stops, fn {tile, _, open} -> fits?.(open, tile) end) do
-      [] ->
-        found = Enum.reduce(stops, found, fn {tile, way, _}, found -> [{tile, way} | found] end)
+    fit = for {tile, way, open} <- stops, fits?.(open, tile), do: Enum.reverse(way)
+    found = Enum.reduce(stops, found, fn {tile, way, _}, found -> [{tile, way} | found] end)
 
-        if step == traffic.steps or places == [] do
-          {:others,
-           for({tile, way} <- found |> Enum.reverse() |> Enum.uniq_by(&elem(&1, 0)), do: {tile, Enum.reverse(way)})}
-        else
-          next = Enum.flat_map(places, &onwards(search, step, &1))
-          look(search, step + 1, Enum.uniq_by(next, fn {tile, _, _, door} -> {tile, door} end), found)
-        end
+    cond do
+      fit != [] ->
+        {:fit, fit}
 
-      fit ->
-        {:fit, Enum.map(fit, fn {_, way, _} -> Enum.reverse(way) end)}
+      step == traffic.steps or places == [] ->
+        nearest = found |> Enum.reverse() |> Enum.uniq_by(&elem(&1, 0))
+        {:others, Enum.map(nearest, fn {tile, way} -> {tile, Enum.reverse(way)} end)}
+
+      true ->
+        next = Enum.flat_map(places, &onwards(search, step, &1))
+        look(search, step + 1, Enum.uniq_by(next, fn {tile, _, _, door} -> {tile, door} end), found)
     end
   end
 

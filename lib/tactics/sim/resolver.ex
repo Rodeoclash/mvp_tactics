@@ -188,24 +188,24 @@ defmodule Tactics.Sim.Resolver do
           {[], random}
 
         target ->
-          shot = %{shooter: shooter.id, gun: gun.id, from: shooter.tile}
-
-          {end_of_shot, random} =
-            case Board.pane(board, open, shooter.tile, target.tile) do
-              nil ->
-                moved = match?(%{path: [_]}, moves[target.id])
-                pct = Rules.hit_chance(constants, board, gun, shooter.tile, target.tile, moved)
-                {roll, random} = :rand.uniform_s(100, random)
-                {%{to: target.tile, target: target.id, pct: pct, hit: roll <= pct, broke: nil}, random}
-
-              # It hits nobody for certain, so there is nothing to roll.
-              pane ->
-                {%{to: pane, target: nil, pct: 0, hit: false, broke: pane}, random}
-            end
-
-          {[Map.merge(shot, end_of_shot)], random}
+          moved = match?(%{path: [_]}, moves[target.id])
+          {shot, random} = fire(constants, board, open, gun, {shooter, target, moved}, random)
+          {[Map.merge(shot, %{shooter: shooter.id, gun: gun.id, from: shooter.tile})], random}
       end
     end)
+  end
+
+  defp fire(constants, board, open, gun, {shooter, target, moved}, random) do
+    case Board.pane(board, open, shooter.tile, target.tile) do
+      nil ->
+        {roll, random} = :rand.uniform_s(100, random)
+        pct = Rules.hit_chance(constants, board, gun, shooter.tile, target.tile, moved)
+        {%{to: target.tile, target: target.id, pct: pct, hit: roll <= pct, broke: nil}, random}
+
+      # It hits nobody for certain, so there is nothing to roll.
+      pane ->
+        {%{to: pane, target: nil, pct: 0, hit: false, broke: pane}, random}
+    end
   end
 
   defp target(constants, board, open, gun, %{cone: %{arming: 0, target: aim}, reload: 0} = shooter, living) do

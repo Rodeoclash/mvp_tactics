@@ -16,13 +16,14 @@ defmodule Tactics.Sim.Pathfinder do
 
   def path(board, open, avoid, from, to) do
     avoid = avoid |> MapSet.delete(from) |> MapSet.delete(to)
-    costs = flood({board, open, avoid, from}, 0, [to], [], [], %{})
+    costs = costs(board, open, avoid, from, to)
     if is_map_key(costs, from), do: {:ok, descend({board, open, &steps/1}, costs, from, to)}, else: :error
   end
 
   @doc "How many steps it takes to get to a tile, from every tile that is no further away than `from`."
-  @spec costs(Board.t(), Board.open(), from :: Board.tile(), to :: Board.tile()) :: %{Board.tile() => non_neg_integer}
-  def costs(board, open, from, to), do: flood({board, open, MapSet.new(), from}, 0, [to], [], [], %{})
+  @spec costs(Board.t(), Board.open(), avoid :: tiles, from :: Board.tile(), to :: Board.tile()) ::
+          %{Board.tile() => non_neg_integer}
+  def costs(board, open, avoid, from, to), do: flood({board, open, avoid, from}, 0, [to], [], [], %{})
 
   @doc """
   The way with the fewest steps, where entering a tile of `exposed` counts as `extra` steps more.

@@ -101,13 +101,18 @@ defmodule Tactics.Rooms.Match do
 
   @doc """
   Keeps a draft of a player if the rules allow it, and lets the bots of the squad plan anew. Returns
-  its preview, and those of the bots that changed by it as `{id, preview}`.
+  its preview, and what to tell of each bot whose own changed by it.
   """
   def draft(match, id, side, draft) do
     with {:ok, planned} <- Sim.plan(match.state, id, draft) do
       drafts = Map.put(match.drafts, id, Map.put(planned, :draft, draft))
       bots = plan_bots(match, side, drafts)
-      changed = for {bot, %{preview: preview}} <- Enum.sort(bots), preview != drafts[bot].preview, do: {bot, preview}
+
+      changed =
+        for {bot, %{preview: preview}} <- Enum.sort(bots),
+            preview != drafts[bot].preview,
+            do: %{id: bot, preview: preview}
+
       {:ok, planned.preview, changed, %{match | drafts: Map.merge(drafts, bots)}}
     end
   end

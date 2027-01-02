@@ -341,14 +341,7 @@ defmodule Tactics.Sim.ViewTest do
         for enemy <- view.enemies, do: assert(enemy |> Map.keys() |> Enum.sort() == keys)
 
         tiles = Enum.map(in_sight, &elem(&1, 1)) ++ view.visible ++ Enum.map(view.own, & &1.tile)
-        own = Enum.map(view.own, & &1.id)
-
-        for shot <- view.shots do
-          assert shot.from == nil or shot.from in tiles
-          # Who breaks a pane knows, though it may not see the tile itself.
-          assert shot.to == nil or shot.to in tiles or (shot.broke == shot.to and shot.shooter in own)
-          if shot.broke, do: assert({shot.to, shot.target, shot.hit} == {shot.broke, nil, false})
-        end
+        Enum.each(view.shots, &check_shot(&1, tiles, Enum.map(view.own, fn character -> character.id end)))
 
         Map.merge(seen, %{
           enemies: seen.enemies + length(view.enemies),
@@ -359,6 +352,13 @@ defmodule Tactics.Sim.ViewTest do
             seen.watchers + length(watchers(characters, state, step.open, side) -- Enum.map(in_sight, &elem(&1, 0)))
         })
     end
+  end
+
+  defp check_shot(shot, tiles, own) do
+    assert shot.from in [nil | tiles]
+    # Who breaks a pane knows, though it may not see the tile itself.
+    assert shot.to in [nil | tiles] or (shot.broke == shot.to and shot.shooter in own)
+    if shot.broke, do: assert({shot.to, shot.target, shot.hit} == {shot.broke, nil, false})
   end
 
   # Everybody who sees somebody of a squad, whether the squad sees them or not.

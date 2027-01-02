@@ -109,20 +109,18 @@ defmodule Tactics.Sim.View do
     # panes that it breaks itself.
     to? = (own? and shot.broke != nil) or to_list(shot.to) in visible
 
-    from =
-      if from?,
-        do: %{from: to_list(shot.from), shooter: shot.shooter, gun: shot.gun},
-        else: %{from: nil, shooter: nil, gun: nil}
-
-    to =
-      if to?,
-        do: %{to: to_list(shot.to), target: shot.target, hit: shot.hit, broke: shot.broke && to_list(shot.broke)},
-        else: %{to: nil, target: nil, hit: nil, broke: nil}
-
     # The chance gives away the distance, so it is only told of the squad's own shots.
     pct = if own? and to?, do: shot.pct
+    if from? or to?, do: [shot |> shot_from(from?) |> Map.merge(shot_to(shot, to?)) |> Map.put(:pct, pct)], else: []
+  end
 
-    if from? or to?, do: [from |> Map.merge(to) |> Map.put(:pct, pct)], else: []
+  defp shot_from(_shot, false), do: %{from: nil, shooter: nil, gun: nil}
+  defp shot_from(shot, true), do: %{from: to_list(shot.from), shooter: shot.shooter, gun: shot.gun}
+
+  defp shot_to(_shot, false), do: %{to: nil, target: nil, hit: nil, broke: nil}
+
+  defp shot_to(shot, true) do
+    %{to: to_list(shot.to), target: shot.target, hit: shot.hit, broke: shot.broke && to_list(shot.broke)}
   end
 
   defp remembered(board, characters, known) do

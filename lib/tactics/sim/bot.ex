@@ -135,23 +135,30 @@ defmodule Tactics.Sim.Bot do
     if shoots_from?.(open, self.tile) do
       Conduct.watch(percept, target)
     else
+      # It keeps off the tiles on which the others are going to end.
       ends = for mate <- before, into: occupied, do: mate.run.tile
 
       case Planner.path(%{percept | occupied: ends}, open, self.tile, target) do
         {:ok, path} ->
-          way = until_clear(path, percept, target, open)
-
-          clear? = before |> Traffic.new(percept.constants.steps_per_turn) |> Traffic.clear?(percept, way)
-          way = if clear?, do: way, else: way_round(percept, before, target, shoots_from?)
-
-          if way == [],
-            do: Conduct.watch(percept, target),
-            else: Conduct.go(percept, way, &Conduct.towards(&1.tile, target, gun.range))
+          way = path |> until_clear(percept, target, open) |> give_way(percept, before, target, shoots_from?)
+          go_and_aim(percept, way, target)
 
         {:error, :no_path} ->
           Conduct.watch(percept, target)
       end
     end
+  end
+
+  defp go_and_aim(percept, [], target), do: Conduct.watch(percept, target)
+
+  defp go_and_aim(percept, way, target) do
+    Conduct.go(percept, way, &Conduct.towards(&1.tile, target, percept.gun.range))
+  end
+
+  # The way itself if it gets in the way of nobody who has planned already, or else another one.
+  defp give_way(way, percept, before, target, fits?) do
+    clear? = before |> Traffic.new(percept.constants.steps_per_turn) |> Traffic.clear?(percept, way)
+    if clear?, do: way, else: way_round(percept, before, target, fits?)
   end
 
   # A door on the way is open once the bot has come to it.
@@ -173,18 +180,20 @@ defmodule Tactics.Sim.Bot do
   end
 
   # As far as a move goes, and aims along the way that is left. Once it is there it stays.
-  defp lead(percept, goal) do
-    case goal && Planner.path(percept, percept.open, percept.self.tile, goal) do
-      {:ok, [_ | _] = path} ->
-        Conduct.go(percept, path, fn walked ->
-          case Enum.at(path, length(walked.path)) do
-            nil -> widest_view(percept, walked, [])
-            next -> Board.ahead(percept.board, walked.tile, Board.direction(walked.tile, next), percept.gun.range)
-          end
-        end)
+  defp lead(percept, nil), do: look_around(percept, [], [])
 
-      _ ->
-        look_around(percept, [], [])
+  defp lead(percept, goal) do
+    case Planner.path(percept, percept.open, percept.self.tile, goal) do
+      {:ok, [_ | _] = path} -> Conduct.go(percept, path, &along(percept, path, &1))
+      {:ok, []} -> look_around(percept, [], [])
+      {:error, :no_path} -> look_around(percept, [], [])
+    end
+  end
+
+  defp along(percept, path, walked) do
+    case Enum.at(path, length(walked.path)) do
+      nil -> widest_view(percept, walked, [])
+      next -> Board.ahead(percept.board, walked.tile, Board.direction(walked.tile, next), percept.gun.range)
     end
   end
 
@@ -210,7 +219,7 @@ defmodule Tactics.Sim.Bot do
         end)
 
       {:others, places} ->
-        costs = Pathfinder.costs(board, open, self.tile, target)
+        costs = Pathfinder.costs(board, open, MapSet.new(), self.tile, target)
         # An atom is more than any number: of places that are further away the nearest will do.
         {_, way} = Enum.min_by(places, fn {tile, _} -> Map.get(costs, tile, :further) end, fn -> {nil, []} end)
         way

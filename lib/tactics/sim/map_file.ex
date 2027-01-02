@@ -55,27 +55,20 @@ defmodule Tactics.Sim.MapFile do
        when is_integer(height) and height >= 0 and is_binary(colour) and is_boolean(walk) and is_boolean(see) and
               is_boolean(cover) do
     # Only doors have the first, only glass the second, and only what has a model the third.
-    opens = Map.get(type, "opens", false)
-    breaks = Map.get(type, "breaks", false)
-    model = Map.get(type, "model")
+    extras = %{opens: Map.get(type, "opens", false), breaks: Map.get(type, "breaks", false), model: type["model"]}
 
-    if is_boolean(opens) and is_boolean(breaks) and colour =~ ~r/\A#[0-9a-f]{6}\z/ and
-         (model == nil or (is_binary(model) and model =~ ~r/\A[a-z0-9_]+\z/)) do
-      {id,
-       %{
-         height: height,
-         colour: colour,
-         model: model,
-         walk: walk,
-         see: see,
-         cover: cover,
-         opens: opens,
-         breaks: breaks
-       }}
+    if colour =~ ~r/\A#[0-9a-f]{6}\z/ and valid_extras?(extras) do
+      {id, Map.merge(extras, %{height: height, colour: colour, walk: walk, see: see, cover: cover})}
     end
   end
 
   defp parse_type(_), do: nil
+
+  # The name of a model goes into an address.
+  defp valid_extras?(%{opens: opens, breaks: breaks, model: model}) do
+    is_boolean(opens) and is_boolean(breaks) and
+      (model == nil or (is_binary(model) and model =~ ~r/\A[a-z0-9_]+\z/))
+  end
 
   defp parse_palette(%{} = palette, types) do
     with {:ok, entries} <- parse_all(palette, &parse_entry(&1, types), :invalid_palette), do: {:ok, Map.new(entries)}
@@ -114,10 +107,6 @@ defmodule Tactics.Sim.MapFile do
       chars = Enum.flat_map(rows, &String.graphemes/1)
 
       with {:ok, tiles} <- parse_all(chars, &palette[&1][:properties], :unknown_tile) do
-        where = fn property ->
-          for {%{^property => true}, i} <- Enum.with_index(tiles), do: {rem(i, width), div(i, width)}
-        end
-
         {:ok,
          %Board{
            name: "",
@@ -125,8 +114,8 @@ defmodule Tactics.Sim.MapFile do
            height: length(rows),
            layout: %{},
            grid: List.to_tuple(tiles),
-           doors: where.(:opens),
-           panes: where.(:breaks),
+           doors: places(tiles, width, :opens),
+           panes: places(tiles, width, :breaks),
            starts: %{a: [], b: []},
            posts: [],
            digest: ""
@@ -138,6 +127,10 @@ defmodule Tactics.Sim.MapFile do
   end
 
   defp parse_levels(_, _palette), do: {:error, :invalid_levels}
+
+  defp places(tiles, width, property) do
+    for {%{^property => true}, i} <- Enum.with_index(tiles), do: {rem(i, width), div(i, width)}
+  end
 
   defp parse_starts(board, %{"a" => a, "b" => b}) when is_list(a) and is_list(b) do
     with {:ok, a} <- parse_all(a, &parse_place(board, &1), :invalid_starts),
